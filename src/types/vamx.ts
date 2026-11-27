@@ -1,0 +1,291 @@
+export type LangCode = 'zh' | 'vi' | 'en';
+
+export type RoomStatus =
+  | '待开始'
+  | '直播中'
+  | '暂停'
+  | '已结束'
+  | '收尾中'
+  | '可审阅'
+  | '已发布';
+
+export type CapabilityTag = '已有' | '需验收' | '规划';
+
+export type RoleType = '主持人' | '发言人' | '主译员' | '替补译员' | '听众' | '组织管理员';
+
+export type ListenMode = 'interpreted' | 'original' | 'mixed';
+
+export type CaptionMode = 'bilingual' | 'source' | 'target';
+
+export type OrgId = 'org-a' | 'org-b';
+
+export type TopSection =
+  | 'workbench'
+  | 'media-assistant'
+  | 'pricing'
+  | 'referral'
+  | 'account'
+  | 'audience';
+
+export type WorkbenchTab = 'live' | 'archive';
+
+export type PlanTier = 'free' | 'pro';
+
+export interface QuotaTransaction {
+  id: string;
+  timestamp: string;
+  type: 'deduct' | 'topup' | 'referral' | 'monthly-grant';
+  bucket: 'monthly' | 'permanent';
+  minutesDelta: number; // negative for deduct, positive for grants/topups
+  balanceAfterMin: number;
+  title: string;
+  detail?: string;
+}
+
+export interface QuotaState {
+  planTier: PlanTier;
+  monthlyTotalMin: number;
+  monthlyUsedMin: number;
+  monthlyResetDate: string;
+  planExpiresAt: string;
+  permanentBonusMin: number;
+  ledger: QuotaTransaction[];
+}
+
+export interface MediaFolder {
+  id: string;
+  name: string;
+}
+
+export interface MediaSpeakerSegment {
+  id: string;
+  speaker: string;
+  time: string;
+  timeSec: number;
+  text: string;
+}
+
+export interface MediaHighlight {
+  time: string;
+  timeSec: number;
+  text: string;
+}
+
+export interface MediaSpeakerSummary {
+  speaker: string;
+  role?: string;
+  summary: string;
+}
+
+export interface MediaTranscriptItem {
+  id: string;
+  folderId: string;
+  fileName: string;
+  title?: string;
+  fileExt: string;
+  durationSec: number;
+  billedMinutes: number;
+  sourceType: 'local' | 'link' | 'recording' | 'comment';
+  sourceUrl?: string;
+  status: '成功' | '转录中' | '失败';
+  createdAt: string;
+  transcriptExcerpt: string;
+  fullTranscript: string;
+  translatedSummary?: string;
+  highlights?: MediaHighlight[];
+  notes?: string;
+  speakerSegments?: MediaSpeakerSegment[];
+  speakerSummaries?: MediaSpeakerSummary[];
+  polishedArticle?: string;
+}
+
+export interface ReferralRecord {
+  id: string;
+  inviteeName: string;
+  contactMasked: string;
+  clickedAt: string;
+  registeredAt: string;
+  status: '已注册' | '已开通专业版';
+  rewardMinutes: number;
+}
+
+export interface SpeechLine {
+  id: string;
+  name: string;
+  provider: string;
+  supportedPairs: string[];
+  avgLatencyMs: number;
+  status: '可用' | '维护中' | '降级';
+}
+
+export interface PreflightItem {
+  id: string;
+  category: string;
+  label: string;
+  status: 'passed' | 'pending' | 'failed';
+  capability: CapabilityTag;
+  failureReason?: string;
+  continueCondition: string;
+  detail: string;
+}
+
+export interface UtteranceSegment {
+  id: string;
+  timestampSec: number;
+  timeLabel: string;
+  speakerRole: string;
+  interpreterName: string;
+  sourceText: string;
+  draftTranslation: string;
+  confirmedTranslation: string;
+  status: 'draft' | 'confirmed' | 'failed' | 'retranslating';
+  terminologyMatched: string[];
+  latencyMs?: number;
+  errorMsg?: string;
+}
+
+export interface RecordingSegment {
+  id: string;
+  startSec: number;
+  endSec: number;
+  status: '录制中' | '处理中' | '可用' | '缺段';
+  gapReason?: string;
+  label: string;
+}
+
+export interface RecordingTrack {
+  trackType: 'original' | 'interpreted';
+  lang: LangCode;
+  label: string;
+  durationSec: number;
+  segments: RecordingSegment[];
+  handoverAtSec?: number;
+  handoverLabel?: string;
+}
+
+export interface MinutesConclusion {
+  conclusion: string;
+  sourceTimestamp: string;
+  sourceSegmentId: string;
+}
+
+export interface MinutesActionItem {
+  task: string;
+  owner: string;
+  deadline: string;
+  quantityOrDetail: string;
+  sourceTimestamp: string;
+  sourceSegmentId: string;
+  sourceQuote: string;
+}
+
+export interface MinutesTopicAnalysis {
+  topic: string;
+  discussionPoints: string[];
+  decisionOrOutcome: string;
+  sourceTimestamps: string[];
+}
+
+export interface MeetingMinutes {
+  version: number;
+  status: '可审阅' | '已发布';
+  generatedAt: string;
+  publishedAt?: string;
+  textVersionUsed: string;
+  summary: string;
+  topics: string[];
+  topicAnalyses?: MinutesTopicAnalysis[];
+  keyConclusions: MinutesConclusion[];
+  actionItems: MinutesActionItem[];
+  risksAndOpenQuestions?: string[];
+  shareUrl?: string;
+  shareRevoked?: boolean;
+}
+
+export interface RoomMember {
+  id: string;
+  name: string;
+  role: RoleType;
+  orgId: OrgId;
+  online: boolean;
+  micReady: boolean;
+  network: 'Wi-Fi' | '5G' | '有线';
+  device: string;
+}
+
+export interface InterpretationRoom {
+  id: string;
+  name: string;
+  orgId: OrgId;
+  creatorName: string;
+  sourceLang: LangCode;
+  targetLang: LangCode;
+  status: RoomStatus;
+  inviteCode: string;
+  shareShortCode: string;
+  entryOpen: boolean;
+  audienceCaptionsEnabled: boolean;
+  aiEnabled: boolean;
+  aiFaultSimulated: boolean;
+  speechLineId: string;
+  speechLineName: string;
+  glossaryHints: string[];
+  notes: string;
+  maxSeats: number;
+  activeAudienceCount: number;
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  inTrash: boolean;
+  trashExpireDays?: number;
+  recordingNoticeRequired: boolean;
+  accessPolicy: '公开邀请' | '仅组织成员' | '实名名单' | '受控访问';
+  activeSpeakerId: string;
+  activeInterpreterId: string;
+  members: RoomMember[];
+  preflight: PreflightItem[];
+  utterances: UtteranceSegment[];
+  tracks: {
+    original: RecordingTrack;
+    interpreted: RecordingTrack;
+  };
+  minutes?: MeetingMinutes;
+  transcriptReviewed?: boolean;
+  minutesReviewed?: boolean;
+  archivedAt?: string;
+}
+
+export interface SpecTask {
+  id: string;
+  terminal: '后端' | 'PC 端' | '手机端';
+  priority: 'P0' | 'P1' | 'P2';
+  title: string;
+  existing: string;
+  todo: string;
+  dependencies: string;
+  acceptance: string;
+  done: boolean;
+}
+
+export interface RehearsalStep {
+  id: string;
+  phase: '会前与会中' | '会后与放行';
+  title: string;
+  actors: string;
+  action: string;
+  expectedEvidence: string;
+  status: '待测' | '通过' | '失败' | '受阻';
+  measuredValue: string;
+  evidenceNote: string;
+  owner: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  orgId: OrgId;
+  actor: string;
+  actionType: '建房与配置' | '录制告知确认' | '入场策略变更' | '角色指派与换人' | '导出与分享' | '回收站与删除';
+  roomName: string;
+  detail: string;
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Remix VAMX 同声传译会议工作台",
+  "description": "VAMX 双语同声传译会议系统与产品评审平台（2026 年 11 月 17 日）— 支持建房控场、双轨直播、免登录听众收听、双轨归档回放与组织治理。",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

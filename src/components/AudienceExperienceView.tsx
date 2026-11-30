@@ -115,7 +115,32 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   const [inviteInput, setInviteInput] = useState(room?.inviteCode || '842916');
   const [manualJoinCodeInput, setManualJoinCodeInput] = useState(joinNotFoundCode || requestedJoinCode || '');
   const [retryingJoinLookup, setRetryingJoinLookup] = useState(false);
-  const [nickname, setNickname] = useState(requestedSpeakerName || '海防仓培训学员');
+  const guestSessionRef = useRef<{ memberId: string; defaultNickname: string } | null>(null);
+  if (!guestSessionRef.current) {
+    let tag = '';
+    if (typeof window !== 'undefined') {
+      try {
+        const storedTag = window.sessionStorage.getItem('vamx_guest_tag');
+        if (storedTag) {
+          tag = storedTag;
+        } else {
+          tag = Math.random().toString(36).slice(2, 6).toUpperCase();
+          window.sessionStorage.setItem('vamx_guest_tag', tag);
+        }
+      } catch {
+        tag = Math.random().toString(36).slice(2, 6).toUpperCase();
+      }
+    } else {
+      tag = '0001';
+    }
+    guestSessionRef.current = {
+      memberId: `guest-${tag.toLowerCase()}`,
+      defaultNickname: `听众访客-${tag}`,
+    };
+  }
+  const [nickname, setNickname] = useState(
+    requestedSpeakerName || guestSessionRef.current.defaultNickname
+  );
   const [agreedRecordingNotice, setAgreedRecordingNotice] = useState(true);
   const [joinedRoomId, setJoinedRoomId] = useState<string | null>(() =>
     isStandaloneJoin ? null : room?.id || null
@@ -222,15 +247,22 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       });
   }, []);
 
+  const lastRoomSyncKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (room?.inviteCode) {
       setInviteInput(room.inviteCode);
     }
-    if (embeddedPreview && room?.id) {
+  }, [room?.id, room?.inviteCode]);
+
+  useEffect(() => {
+    if (!room) return;
+    if (embeddedPreview) {
       setJoinedRoomId(room.id);
     }
-    if (room) {
-      const mode = normalizeRoomLanguageMode(room);
+    const mode = normalizeRoomLanguageMode(room);
+    if (lastRoomSyncKeyRef.current !== room.id) {
+      lastRoomSyncKeyRef.current = room.id;
       setSelectedAudienceSubLang(
         mode === 'bilingual' ? '__mutual__' : room.activeSubtitleLang || room.targetLang
       );
@@ -239,17 +271,20 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       setViewerPwdError('');
       setViewerPwdInput('');
     }
-  }, [
-    room?.id,
-    room?.inviteCode,
-    room?.activeSubtitleLang,
-    room?.targetLang,
-    room?.humanInterpretationEnabled,
-    room?.inputLanguageMode,
-    room?.bilingualPair,
-    room?.supportedSpeakerLanguages,
-    embeddedPreview,
-  ]);
+  }, [room?.id, embeddedPreview]);
+
+  useEffect(() => {
+    if (!room) return;
+    setListenMode(room.humanInterpretationEnabled ? 'interpreted' : 'original');
+  }, [room?.id, room?.humanInterpretationEnabled]);
+
+  useEffect(() => {
+    if (!room) return;
+    const mode = normalizeRoomLanguageMode(room);
+    if (mode !== 'bilingual' && selectedAudienceSubLang === '__mutual__') {
+      setSelectedAudienceSubLang(room.activeSubtitleLang || room.targetLang);
+    }
+  }, [room?.id, room?.inputLanguageMode, room?.activeSubtitleLang, room?.targetLang, selectedAudienceSubLang]);
 
   useEffect(() => {
     if (!room || joinedRoomId !== room.id) return;
@@ -267,6 +302,10 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       setEntrySim('ended');
       setRecoveryLog('房间已结束，您已退出实时音频链路');
       return;
+    }
+    if (room.status === '暂停' && remoteMicActive) {
+      stopRemoteMicCapture();
+      setRemoteMicError('主持人已暂停会议，麦克风已自动关闭，恢复后可重新开麦。');
     }
     const trackedGuest = wasJoinedGuestRef.current;
     if (
@@ -427,10 +466,14 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       setEntrySim('ended');
       return false;
     }
-    const cleanGuestName = nickname.trim() || '听众访客';
+    const cleanGuestName = nickname.trim() || guestSessionRef.current?.defaultNickname || '听众访客';
     if (
       targetRoom.activeAudienceCount >= targetRoom.maxSeats &&
-      !targetRoom.members.some((m) => m.name === cleanGuestName)
+      !targetRoom.members.some(
+        (m) =>
+          m.id === guestSessionRef.current?.memberId ||
+          (Boolean(requestedSpeakerName) && m.name === cleanGuestName)
+      )
     ) {
       setEntrySim('full');
       return false;
@@ -444,8 +487,14 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       Boolean((targetRoom.speakerInvites || []).some((inv) => inv.name === cleanGuestName)) ||
       Boolean(targetRoom.members.some((m) => m.name === cleanGuestName && m.role === '发言人'));
 
-    const existingGuest = targetRoom.members.find((m) => m.name === cleanGuestName);
-    const guestMemberId = existingGuest?.id || `guest-${Date.now()}`;
+    const existingGuest =
+      targetRoom.members.find((m) => m.id === (joinedMemberId || guestSessionRef.current?.memberId)) ||
+      (isInvitedSpeaker ? targetRoom.members.find((m) => m.name === cleanGuestName) : undefined);
+    const guestMemberId =
+      existingGuest?.id ||
+      (isInvitedSpeaker
+        ? `guest-${Date.now()}`
+        : guestSessionRef.current?.memberId || `guest-${Date.now()}`);
 
     hasLeftManuallyRef.current = false;
     setEntrySim('ok');
@@ -455,7 +504,9 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     const selectedDeviceLabel =
       outputDevices.find((d) => d.id === selectedOutputDeviceId)?.label || '系统默认音频输出';
     onUpdateRoom(targetRoom.id, (prev) => {
-      const exists = prev.members.some((m) => m.id === guestMemberId || m.name === cleanGuestName);
+      const exists = prev.members.some(
+        (m) => m.id === guestMemberId || (isInvitedSpeaker && m.name === cleanGuestName)
+      );
       const nextSpeakerInvites = (prev.speakerInvites || []).map((inv) =>
         inv.name === cleanGuestName ? { ...inv, status: '已入席' as const } : inv
       );
@@ -631,6 +682,18 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   const submitRemoteUtterance = async (rawText: string) => {
     const cleanText = rawText.trim();
     if (!cleanText || !isApprovedSpeaker) return;
+    if (
+      room.status === '已结束' ||
+      room.status === '可审阅' ||
+      room.status === '已发布'
+    ) {
+      setRemoteMicError('会议已结束，无法继续发送发言。');
+      return;
+    }
+    if (room.status === '暂停') {
+      setRemoteMicError('当前会议已暂停，请等待主持人恢复会议后再发言。');
+      return;
+    }
 
     const id = `utt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const sec = (room.utterances.length + 1) * 20;
@@ -739,6 +802,18 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
 
   const handleStartRemoteMic = async () => {
     setRemoteMicError(null);
+    if (
+      room.status === '已结束' ||
+      room.status === '可审阅' ||
+      room.status === '已发布'
+    ) {
+      setRemoteMicError('会议已结束，无法开启麦克风。');
+      return;
+    }
+    if (room.status === '暂停') {
+      setRemoteMicError('当前会议已暂停，请等待主持人恢复会议后再开麦。');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setRemoteMicError('当前环境不支持麦克风采集，请使用下方文字输入发送发言内容。');
       return;
@@ -1583,7 +1658,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                 <span>{t.audience.audienceCaptionsTitle}</span>
               </div>
 
-              {room.audienceCaptionsEnabled && (
+              {(!room.humanInterpretationEnabled || room.audienceCaptionsEnabled) && (
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {roomLangMode === 'multilingual' && (
                     <span className="text-[11px] text-slate-500">输出语言:</span>
@@ -1639,7 +1714,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               )}
             </div>
 
-            {!room.audienceCaptionsEnabled ? (
+            {room.humanInterpretationEnabled && !room.audienceCaptionsEnabled ? (
               <div className="py-8 text-center space-y-1">
                 <p className="text-xs font-medium text-slate-600">
                   {t.audience.captionsDisabledTitle}
@@ -2102,7 +2177,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
         )}
         {renderListenerPlayerCard()}
 
-        {largeCaptionOverlay && room.audienceCaptionsEnabled && (
+        {largeCaptionOverlay && (!room.humanInterpretationEnabled || room.audienceCaptionsEnabled) && (
           <div className="fixed inset-0 z-50 bg-slate-950 text-white p-6 flex flex-col justify-between">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>

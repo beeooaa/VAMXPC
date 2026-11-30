@@ -463,9 +463,25 @@ function VamxAppContent() {
   ) => {
     const base = roomsRef.current.find((r) => r.id === roomId);
     if (!base) return;
+    const baseUpdatedAt = base.updatedAt || 0;
+    const updatedRaw = updater(base);
+    if (updatedRaw === base) return;
+
+    const changedKeys = (Object.keys(updatedRaw) as Array<keyof InterpretationRoom>).filter(
+      (k) => k !== 'updatedAt' && updatedRaw[k] !== base[k]
+    );
+    const removedMemberIds = base.members
+      .filter((m) => !updatedRaw.members.some((u) => u.id === m.id))
+      .map((m) => m.id);
+    const removedRequestIds = (base.speakerRequests || [])
+      .filter((r) => !(updatedRaw.speakerRequests || []).some((u) => u.id === r.id))
+      .map((r) => r.id);
+    const audienceCountDelta =
+      (updatedRaw.activeAudienceCount || 0) - (base.activeAudienceCount || 0);
+
     const updated: InterpretationRoom = {
-      ...updater(base),
-      updatedAt: Date.now(),
+      ...updatedRaw,
+      updatedAt: Math.max(Date.now(), baseUpdatedAt + 1),
     };
     const next = roomsRef.current.map((r) => (r.id === roomId ? updated : r));
     roomsRef.current = next;
@@ -474,8 +490,22 @@ function VamxAppContent() {
     fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room: updated }),
-    }).catch(() => {});
+      body: JSON.stringify({
+        room: updated,
+        baseUpdatedAt,
+        changedKeys,
+        removedMemberIds,
+        removedRequestIds,
+        audienceCountDelta,
+      }),
+    })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data: { room?: InterpretationRoom } | null) => {
+        if (data?.room) {
+          upsertServerRoom(data.room);
+        }
+      })
+      .catch(() => {});
   };
 
   const handleCreateRoom = (newRoom: InterpretationRoom) => {

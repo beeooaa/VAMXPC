@@ -336,7 +336,21 @@ async function startServer() {
 
   app.put('/api/rooms/:id', (req, res) => {
     const roomId = req.params.id;
-    const { room } = req.body as { room?: ServerRoomRecord };
+    const {
+      room,
+      baseUpdatedAt,
+      changedKeys,
+      removedMemberIds,
+      removedRequestIds,
+      audienceCountDelta,
+    } = req.body as {
+      room?: ServerRoomRecord;
+      baseUpdatedAt?: number;
+      changedKeys?: string[];
+      removedMemberIds?: string[];
+      removedRequestIds?: string[];
+      audienceCountDelta?: number;
+    };
     if (!room || typeof room.id !== 'string') {
       res.status(400).json({ error: 'room object with id required' });
       return;
@@ -345,13 +359,94 @@ async function startServer() {
       res.status(404).json({ error: 'room deleted' });
       return;
     }
+
     const existing = roomStore.get(roomId);
-    const incomingTs = typeof room.updatedAt === 'number' ? room.updatedAt : Date.now();
     const existingTs = typeof existing?.updatedAt === 'number' ? existing.updatedAt : 0;
+    const isConcurrent =
+      Boolean(existing) &&
+      typeof baseUpdatedAt === 'number' &&
+      baseUpdatedAt > 0 &&
+      existingTs > baseUpdatedAt &&
+      Array.isArray(changedKeys);
+
+    let merged: ServerRoomRecord;
+    if (isConcurrent && existing) {
+      merged = { ...existing };
+      const removedMembersSet = new Set(Array.isArray(removedMemberIds) ? removedMemberIds : []);
+      const removedReqsSet = new Set(Array.isArray(removedRequestIds) ? removedRequestIds : []);
+
+      for (const key of changedKeys!) {
+        if (key === 'id' || key === 'updatedAt') continue;
+
+        if (key === 'utterances') {
+          const existingUtts = Array.isArray(existing.utterances)
+            ? (existing.utterances as Array<{ id: string; status?: string }>)
+            : [];
+          const incomingUtts = Array.isArray(room.utterances)
+            ? (room.utterances as Array<{ id: string; status?: string }>)
+            : [];
+          const incomingMap = new Map(incomingUtts.map((u) => [u.id, u]));
+          const mergedList = existingUtts.map((eu) => incomingMap.get(eu.id) || eu);
+          const existingIdSet = new Set(existingUtts.map((u) => u.id));
+          for (const iu of incomingUtts) {
+            if (!existingIdSet.has(iu.id)) {
+              mergedList.push(iu);
+            }
+          }
+          merged.utterances = mergedList;
+        } else if (key === 'members') {
+          const existingMembers = Array.isArray(existing.members)
+            ? (existing.members as Array<{ id: string }>)
+            : [];
+          const incomingMembers = Array.isArray(room.members)
+            ? (room.members as Array<{ id: string }>)
+            : [];
+          const incomingMap = new Map(incomingMembers.map((m) => [m.id, m]));
+          const keptExisting = existingMembers
+            .filter((em) => !removedMembersSet.has(em.id))
+            .map((em) => incomingMap.get(em.id) || em);
+          const keptIds = new Set(keptExisting.map((m) => m.id));
+          for (const im of incomingMembers) {
+            if (!keptIds.has(im.id)) {
+              keptExisting.push(im);
+            }
+          }
+          merged.members = keptExisting;
+        } else if (key === 'speakerRequests') {
+          const existingReqs = Array.isArray(existing.speakerRequests)
+            ? (existing.speakerRequests as Array<{ id: string }>)
+            : [];
+          const incomingReqs = Array.isArray(room.speakerRequests)
+            ? (room.speakerRequests as Array<{ id: string }>)
+            : [];
+          const incomingMap = new Map(incomingReqs.map((r) => [r.id, r]));
+          const keptExisting = existingReqs
+            .filter((er) => !removedReqsSet.has(er.id))
+            .map((er) => incomingMap.get(er.id) || er);
+          const keptIds = new Set(keptExisting.map((r) => r.id));
+          for (const ir of incomingReqs) {
+            if (!keptIds.has(ir.id)) {
+              keptExisting.push(ir);
+            }
+          }
+          merged.speakerRequests = keptExisting;
+        } else if (key === 'activeAudienceCount' && typeof audienceCountDelta === 'number') {
+          const baseCount =
+            typeof existing.activeAudienceCount === 'number' ? existing.activeAudienceCount : 0;
+          merged.activeAudienceCount = Math.max(0, baseCount + audienceCountDelta);
+        } else {
+          merged[key] = room[key];
+        }
+      }
+    } else {
+      merged = { ...room };
+    }
+
+    const incomingTs = typeof room.updatedAt === 'number' ? room.updatedAt : 0;
     const saved: ServerRoomRecord = {
-      ...room,
+      ...merged,
       id: roomId,
-      updatedAt: Math.max(incomingTs, existingTs + 1),
+      updatedAt: Math.max(Date.now(), existingTs + 1, incomingTs),
     };
     roomStore.set(roomId, saved);
     saveRoomsToDisk(roomStore, deletedRoomIds);

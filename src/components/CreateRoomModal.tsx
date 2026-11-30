@@ -279,7 +279,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
       inviteCode,
       shareShortCode: `vx.io/${inviteCode.slice(0, 4)}`,
       entryOpen: true,
-      audienceCaptionsEnabled: allowAudienceCaptions,
+      audienceCaptionsEnabled: humanInterpEnabled ? allowAudienceCaptions : true,
       aiEnabled: true,
       aiFaultSimulated: false,
       humanInterpretationEnabled: humanInterpEnabled,

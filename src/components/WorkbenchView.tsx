@@ -397,13 +397,20 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           ? getRoomBilingualPair(room)[0]
           : getRoomMultiLangs(room)[0] || 'zh'
       );
-      if (!room.humanInterpretationEnabled && (roleView === '主译员' || roleView === '替补译员')) {
-        setRoleView('主持人');
-      }
     }
     prevUtteranceCountRef.current = room?.utterances.length || 0;
     setHasNewUnreadCaptions(false);
-  }, [room?.id, room?.humanInterpretationEnabled]);
+  }, [room?.id]);
+
+  useEffect(() => {
+    if (
+      room &&
+      !room.humanInterpretationEnabled &&
+      (roleView === '主译员' || roleView === '替补译员')
+    ) {
+      setRoleView('主持人');
+    }
+  }, [room?.id, room?.humanInterpretationEnabled, roleView]);
 
   // Auto-scroll live list
   useEffect(() => {
@@ -620,6 +627,12 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     }));
     if (nextStatus === '暂停') {
       setInterpreterBroadcasting(false);
+      if (isVoiceListening) {
+        voiceShouldContinueRef.current = false;
+        recognitionRef.current?.stop();
+        setIsVoiceListening(false);
+        setInterimSpeech('');
+      }
     }
     if (nextStatus === '直播中' && isHumanInterp) {
       audioEngine.playTestTone('interpreter', 0.18);
@@ -1016,6 +1029,14 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const handleSpeakSentence = async (textToSpeak: string, fallbackVi?: string) => {
     const cleanText = textToSpeak.trim();
     if (!cleanText) return;
+    if (isEnded) {
+      showToast('会议已结束，无法继续发言');
+      return;
+    }
+    if (room.status === '暂停') {
+      showToast('会议暂停中，请先点击「恢复会议」后再发言');
+      return;
+    }
 
     setAiErrorBanner(null);
     const id = `utt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
@@ -1424,6 +1445,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         : editMultiLangs,
       activeSubtitleLang: nextActiveSub,
       humanInterpretationEnabled: effectiveHumanInterp,
+      audienceCaptionsEnabled: effectiveHumanInterp ? prev.audienceCaptionsEnabled : true,
       viewerPassword: cleanPwd,
       accessPolicy: cleanPwd ? '受控访问' : '公开邀请',
     }));
@@ -2169,6 +2191,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                             onUpdateRoom(room.id, (prev) => ({
                               ...prev,
                               humanInterpretationEnabled: next,
+                              audienceCaptionsEnabled: next ? prev.audienceCaptionsEnabled : true,
                             }));
                             setShowMoreMenu(false);
                             showToast(next ? '已开启人工同传控制项' : '已切回纯 AI 字幕模式');

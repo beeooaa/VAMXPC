@@ -24,9 +24,12 @@ import {
   Share2,
   Sparkles,
   Trash2,
+  UserPlus,
+  Users,
   Volume2,
   X,
 } from 'lucide-react';
+import { SUBTITLE_LANGUAGE_CATALOG, getCatalogLangLabel } from '../data/vamxSpec';
 import { useI18n } from '../i18n/I18nContext';
 import {
   InterpretationRoom,
@@ -37,7 +40,7 @@ import {
 import { audioEngine } from '../utils/audioEngine';
 
 export type ArchiveStage = 'pending' | 'processing' | 'completed' | 'archived';
-type DetailTab = 'playback' | 'transcript' | 'minutes';
+type DetailTab = 'playback' | 'transcript' | 'members' | 'minutes';
 type PlaybackState = 'ready' | 'playing' | 'paused' | 'ended';
 
 export function formatArchiveSec(sec: number): string {
@@ -48,9 +51,14 @@ export function formatArchiveSec(sec: number): string {
 }
 
 export function getRoomDurationSec(room: InterpretationRoom): number {
+  const lastUttSec =
+    room.utterances.length > 0
+      ? room.utterances[room.utterances.length - 1].timestampSec + 15
+      : 0;
   return Math.max(
     room.tracks?.original?.durationSec || 0,
     room.tracks?.interpreted?.durationSec || 0,
+    lastUttSec,
     1
   );
 }
@@ -104,11 +112,21 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
   const [detailTab, setDetailTab] = useState<DetailTab>('playback');
   const [playerTimeSec, setPlayerTimeSec] = useState(0);
   const [playbackState, setPlaybackState] = useState<PlaybackState>('ready');
-  const [activeTrackMode, setActiveTrackMode] = useState<ListenMode>('interpreted');
+  const [activeTrackMode, setActiveTrackMode] = useState<ListenMode>(
+    room.humanInterpretationEnabled ? 'interpreted' : 'original'
+  );
   const [highlightedUtteranceId, setHighlightedUtteranceId] = useState<string | null>(null);
   const playbackTimerRef = useRef<number | null>(null);
 
   const [transcriptFilter, setTranscriptFilter] = useState<'all' | 'issues'>('all');
+  const [transcriptDisplayMode, setTranscriptDisplayMode] = useState<'bilingual' | 'source' | 'target'>('bilingual');
+  const [transcriptGranularity, setTranscriptGranularity] = useState<'sentence' | 'raw'>('sentence');
+  const [transcriptSearch, setTranscriptSearch] = useState('');
+  const [selectedArchiveSubLang, setSelectedArchiveSubLang] = useState<string>(
+    room.activeSubtitleLang || room.targetLang
+  );
+  const [showAccessShareModal, setShowAccessShareModal] = useState(false);
+  const [collaboratorInput, setCollaboratorInput] = useState('');
   const [editingUttId, setEditingUttId] = useState<string | null>(null);
   const [uttTranslationDraft, setUttTranslationDraft] = useState('');
 
@@ -150,7 +168,9 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
     setMinutesError(null);
     setMinutesSuccessToast(null);
     setFeedbackBanner(null);
-  }, [room.id]);
+    setSelectedArchiveSubLang(room.activeSubtitleLang || room.targetLang);
+    setActiveTrackMode(room.humanInterpretationEnabled ? 'interpreted' : 'original');
+  }, [room.id, room.humanInterpretationEnabled]);
 
   useEffect(() => {
     if (playbackState !== 'playing') {
@@ -459,6 +479,10 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
           ? {
               ...u,
               confirmedTranslation: cleaned,
+              translationsByLang: {
+                ...(u.translationsByLang || {}),
+                [selectedArchiveSubLang]: cleaned,
+              },
               status: 'confirmed',
               errorMsg: undefined,
             }
@@ -469,12 +493,79 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
     setUttTranslationDraft('');
   };
 
+  const handleRetranslateArchiveUtterance = async (u: UtteranceSegment) => {
+    onUpdateRoom(room.id, (prev) => ({
+      ...prev,
+      utterances: prev.utterances.map((item) =>
+        item.id === u.id ? { ...item, status: 'retranslating' } : item
+      ),
+    }));
+    try {
+      const resp = await fetch('/api/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: u.sourceText,
+          sourceLang: u.detectedSourceLang || 'auto',
+          targetLang: selectedArchiveSubLang,
+          glossaryHints: room.glossaryHints,
+          instructionNote: '会后归档复核重译，请精准自然地翻译原文。',
+        }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.translation) {
+        onUpdateRoom(room.id, (prev) => ({
+          ...prev,
+          utterances: prev.utterances.map((item) =>
+            item.id === u.id
+              ? {
+                  ...item,
+                  detectedSourceLang: data.detectedSourceLang || item.detectedSourceLang,
+                  status: 'confirmed',
+                  confirmedTranslation: data.translation,
+                  translationsByLang: {
+                    ...(item.translationsByLang || {}),
+                    [selectedArchiveSubLang]: data.translation,
+                  },
+                  errorMsg: undefined,
+                }
+              : item
+          ),
+        }));
+        setFeedbackBanner('已完成单句重新翻译');
+      } else {
+        onUpdateRoom(room.id, (prev) => ({
+          ...prev,
+          utterances: prev.utterances.map((item) =>
+            item.id === u.id ? { ...item, status: 'failed', errorMsg: data.error } : item
+          ),
+        }));
+      }
+    } catch {
+      onUpdateRoom(room.id, (prev) => ({
+        ...prev,
+        utterances: prev.utterances.map((item) =>
+          item.id === u.id ? { ...item, status: 'failed' } : item
+        ),
+      }));
+    }
+  };
+
   const roomStage = getArchiveStage(room);
   const isArchived = roomStage === 'archived';
+  const archiveSubtitleLangs = SUBTITLE_LANGUAGE_CATALOG.map((l) => l.code);
   const roomIssuesCount = room.utterances.filter((u) => getSegmentIssueKind(u) !== null).length;
-  const displayedUtterances = room.utterances.filter((u) =>
-    transcriptFilter === 'issues' ? getSegmentIssueKind(u) !== null : true
-  );
+  const displayedUtterances = room.utterances.filter((u) => {
+    if (transcriptFilter === 'issues' && getSegmentIssueKind(u) === null) return false;
+    const q = transcriptSearch.trim().toLowerCase();
+    if (!q) return true;
+    const transText = (
+      u.translationsByLang?.[selectedArchiveSubLang] ||
+      u.confirmedTranslation ||
+      u.draftTranslation
+    ).toLowerCase();
+    return u.sourceText.toLowerCase().includes(q) || transText.includes(q);
+  });
 
   return (
     <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
@@ -496,7 +587,7 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {roomStage === 'completed' && (
             <button
               type="button"
@@ -507,6 +598,14 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
               {t.archive.confirmArchiveBtn}
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowAccessShareModal(true)}
+            className="h-8 px-3 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Users className="w-3.5 h-3.5" />
+            管理档案访问
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -580,11 +679,57 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
             <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2563EB]" />
           )}
         </button>
+
+        <button
+          type="button"
+          onClick={() => setDetailTab('members')}
+          className={`relative py-3 text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
+            detailTab === 'members' ? 'text-[#2563EB]' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          参与成员 ({room.members.length})
+          {detailTab === 'members' && (
+            <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2563EB]" />
+          )}
+        </button>
       </div>
 
       {/* TAB 1: AUDIO PLAYBACK */}
       {detailTab === 'playback' && (
         <div className="p-6 space-y-6">
+          {room.recordingEnabled === false &&
+          room.tracks.original.segments.length === 0 &&
+          room.tracks.interpreted.segments.length === 0 ? (
+            <div className="py-10 px-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 text-center space-y-3">
+              <Headphones className="w-7 h-7 text-slate-400 mx-auto" />
+              <div className="space-y-1">
+                <div className="text-sm font-semibold text-slate-800">
+                  本次会议未录制音频轨道（仅保留双语字幕与会议纪要）
+                </div>
+                <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                  根据主机无默认录音权限规则，本场会议仅保存了实时识别与译文文本及参会成员记录。
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDetailTab('transcript')}
+                  className="h-8 px-3.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg"
+                >
+                  查看双语字幕（{room.utterances.length} 条）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailTab('minutes')}
+                  className="h-8 px-3.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+                >
+                  查看智能纪要
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -624,26 +769,33 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                 </div>
               </div>
 
-              <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg self-start">
-                {[
-                  { id: 'original', label: t.archive.modeOriginal },
-                  { id: 'interpreted', label: t.archive.modeInterpreted },
-                  { id: 'mixed', label: t.archive.modeMixed },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleTrackModeChange(m.id as ListenMode)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                      activeTrackMode === m.id
-                        ? 'bg-white text-[#2563EB] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
+              {room.humanInterpretationEnabled ? (
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg self-start">
+                  {[
+                    { id: 'original', label: t.archive.modeOriginal },
+                    { id: 'interpreted', label: t.archive.modeInterpreted },
+                    { id: 'mixed', label: t.archive.modeMixed },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleTrackModeChange(m.id as ListenMode)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        activeTrackMode === m.id
+                          ? 'bg-white text-[#2563EB] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs font-medium text-slate-600 self-start whitespace-nowrap">
+                  <Volume2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>原声回放</span>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -672,7 +824,10 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
           <div className="pt-5 border-t border-slate-100 space-y-4">
             <div className="text-xs font-semibold text-slate-700">{t.archive.trackSegmentsTitle}</div>
 
-            {[room.tracks.original, room.tracks.interpreted].map((track) => (
+            {(room.humanInterpretationEnabled
+              ? [room.tracks.original, room.tracks.interpreted]
+              : [room.tracks.original]
+            ).map((track) => (
               <div key={track.trackType} className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-slate-700">{track.label}</span>
@@ -746,73 +901,161 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
               </div>
             ))}
           </div>
+            </>
+          )}
         </div>
       )}
 
       {/* TAB 2: SIDE-BY-SIDE TRANSCRIPT & TRANSLATION */}
       {detailTab === 'transcript' && (
         <div className="divide-y divide-slate-100">
-          <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg self-start">
-              <button
-                type="button"
-                onClick={() => setTranscriptFilter('all')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                  transcriptFilter === 'all'
-                    ? 'bg-white text-[#2563EB] shadow-xs'
-                    : 'text-slate-600'
-                }`}
-              >
-                {t.archive.filterAllSegments} ({room.utterances.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTranscriptFilter('issues')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 ${
-                  transcriptFilter === 'issues'
-                    ? 'bg-white text-amber-700 shadow-xs'
-                    : 'text-slate-600'
-                }`}
-              >
-                <Filter className="w-3 h-3" />
-                {t.archive.filterIssueSegments} ({roomIssuesCount})
-              </button>
-            </div>
-
-            {!isArchived && room.utterances.length > 0 && (
-              <div>
-                {room.transcriptReviewed && roomIssuesCount === 0 ? (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {t.archive.transcriptConfirmedTag}
-                  </span>
-                ) : (
+          <div className="p-4 space-y-3 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg">
                   <button
                     type="button"
-                    onClick={() =>
-                      onUpdateRoom(room.id, (prev) => ({
-                        ...prev,
-                        transcriptReviewed: true,
-                      }))
-                    }
-                    className="h-8 px-3 text-xs font-medium bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] rounded-lg inline-flex items-center gap-1.5"
+                    onClick={() => setTranscriptGranularity('sentence')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      transcriptGranularity === 'sentence'
+                        ? 'bg-white text-[#2563EB] shadow-xs'
+                        : 'text-slate-600'
+                    }`}
                   >
-                    <Check className="w-3.5 h-3.5" />
-                    {t.archive.markTranscriptOk}
+                    完整句
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setTranscriptGranularity('raw')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      transcriptGranularity === 'raw'
+                        ? 'bg-white text-[#2563EB] shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    原始分段
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setTranscriptFilter('all')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      transcriptFilter === 'all'
+                        ? 'bg-white text-[#2563EB] shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    {t.archive.filterAllSegments} ({room.utterances.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTranscriptFilter('issues')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1 ${
+                      transcriptFilter === 'issues'
+                        ? 'bg-white text-amber-700 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <Filter className="w-3 h-3" />
+                    {t.archive.filterIssueSegments} ({roomIssuesCount})
+                  </button>
+                </div>
               </div>
-            )}
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg">
+                  {(
+                    [
+                      { id: 'bilingual', label: '双语对照' },
+                      { id: 'source', label: '原文' },
+                      { id: 'target', label: '译文' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setTranscriptDisplayMode(m.id)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                        transcriptDisplayMode === m.id
+                          ? 'bg-white text-[#2563EB] shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  aria-label="归档字幕语言"
+                  value={selectedArchiveSubLang}
+                  onChange={(e) => setSelectedArchiveSubLang(e.target.value)}
+                  className="h-8 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600 cursor-pointer"
+                >
+                  {archiveSubtitleLangs.map((code) => (
+                    <option key={code} value={code}>
+                      {getCatalogLangLabel(code, locale)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={transcriptSearch}
+                  onChange={(e) => setTranscriptSearch(e.target.value)}
+                  placeholder="输入原文或译文关键词搜索..."
+                  className="w-full h-9 pl-8 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              {!isArchived && room.utterances.length > 0 && (
+                <div>
+                  {room.transcriptReviewed && roomIssuesCount === 0 ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {t.archive.transcriptConfirmedTag}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateRoom(room.id, (prev) => ({
+                          ...prev,
+                          transcriptReviewed: true,
+                        }))
+                      }
+                      className="h-9 px-3 text-xs font-medium bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      {t.archive.markTranscriptOk}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {displayedUtterances.length > 0 && (
-            <div className="hidden md:grid grid-cols-2 gap-6 px-5 py-2.5 bg-slate-50/60 text-xs font-semibold text-slate-500">
-              <div>
-                {t.archive.colOriginal} ({langName(room.sourceLang)})
-              </div>
-              <div>
-                {t.archive.colTranslation} ({langName(room.targetLang)})
-              </div>
+            <div
+              className={`hidden md:grid ${
+                transcriptDisplayMode === 'bilingual' ? 'grid-cols-2' : 'grid-cols-1'
+              } gap-6 px-5 py-2.5 bg-slate-50/60 text-xs font-semibold text-slate-500`}
+            >
+              {transcriptDisplayMode !== 'target' && (
+                <div>{t.archive.colOriginal}</div>
+              )}
+              {transcriptDisplayMode !== 'source' && (
+                <div>
+                  {t.archive.colTranslation} ({getCatalogLangLabel(selectedArchiveSubLang, locale)})
+                </div>
+              )}
             </div>
           )}
 
@@ -830,12 +1073,20 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                 const isHighlighted = highlightedUtteranceId === u.id;
                 const isEditing = editingUttId === u.id;
                 const translationDisplay =
-                  u.confirmedTranslation.trim() || u.draftTranslation.trim();
+                  u.translationsByLang?.[selectedArchiveSubLang] ||
+                  u.confirmedTranslation.trim() ||
+                  u.draftTranslation.trim();
+                const detectedSrcLabel = getCatalogLangLabel(
+                  u.detectedSourceLang || room.sourceLang,
+                  locale
+                );
 
                 return (
                   <div
                     key={u.id}
-                    className={`p-5 grid grid-cols-1 md:grid-cols-2 gap-5 transition-colors ${
+                    className={`p-5 grid grid-cols-1 ${
+                      transcriptDisplayMode === 'bilingual' ? 'md:grid-cols-2' : ''
+                    } gap-5 transition-colors ${
                       isHighlighted
                         ? 'bg-[#EEF4FF]/50'
                         : issueKind === 'missing'
@@ -845,97 +1096,114 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                         : 'hover:bg-slate-50/50'
                     }`}
                   >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                        <button
-                          type="button"
-                          onClick={() => jumpToTimestamp(u.timestampSec, u.id)}
-                          className="font-mono font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1"
-                        >
-                          <Play className="w-2.5 h-2.5" />
-                          {u.timeLabel}
-                        </button>
-                        <span aria-hidden="true">·</span>
-                        <span>{u.speakerRole}</span>
-                      </div>
-                      <p className="text-sm text-slate-900 leading-relaxed">{u.sourceText}</p>
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2 text-[11px]">
-                          <span className="text-slate-400">{u.interpreterName}</span>
-                          {issueKind === 'missing' && (
-                            <span className="text-rose-700 font-medium inline-flex items-center gap-1">
-                              · <AlertTriangle className="w-3 h-3" />
-                              {t.archive.missingTranslationTag}
-                            </span>
-                          )}
-                          {issueKind === 'draft' && (
-                            <span className="text-amber-700 font-medium inline-flex items-center gap-1">
-                              · <AlertCircle className="w-3 h-3" />
-                              {t.archive.abnormalTranslationTag}
-                            </span>
-                          )}
-                        </div>
-
-                        {!isArchived && !isEditing && (
+                    {transcriptDisplayMode !== 'target' && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2 text-[11px] text-slate-400">
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditingUttId(u.id);
-                              setUttTranslationDraft(translationDisplay);
-                            }}
-                            className="text-xs font-medium text-[#2563EB] hover:underline inline-flex items-center gap-1"
+                            onClick={() => jumpToTimestamp(u.timestampSec, u.id)}
+                            className="font-mono font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1"
                           >
-                            <Edit3 className="w-3 h-3" />
-                            {t.archive.editTranslation}
+                            <Play className="w-2.5 h-2.5" />
+                            {u.timeLabel}
                           </button>
+                          <span aria-hidden="true">·</span>
+                          <span>{u.speakerRole}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>原文 · {detectedSrcLabel}</span>
+                        </div>
+                        <p className="text-sm text-slate-900 leading-relaxed">{u.sourceText}</p>
+                      </div>
+                    )}
+
+                    {transcriptDisplayMode !== 'source' && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2 text-[11px]">
+                            <span className="text-slate-400">{u.interpreterName}</span>
+                            {issueKind === 'missing' && (
+                              <span className="text-rose-700 font-medium inline-flex items-center gap-1">
+                                · <AlertTriangle className="w-3 h-3" />
+                                {t.archive.missingTranslationTag}
+                              </span>
+                            )}
+                            {issueKind === 'draft' && (
+                              <span className="text-amber-700 font-medium inline-flex items-center gap-1">
+                                · <AlertCircle className="w-3 h-3" />
+                                {t.archive.abnormalTranslationTag}
+                              </span>
+                            )}
+                          </div>
+
+                          {!isArchived && !isEditing && (
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingUttId(u.id);
+                                  setUttTranslationDraft(translationDisplay);
+                                }}
+                                className="text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                {t.archive.editTranslation}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRetranslateArchiveUtterance(u)}
+                                disabled={u.status === 'retranslating'}
+                                className="text-xs font-medium text-[#2563EB] hover:underline inline-flex items-center gap-1 disabled:opacity-50"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                重新翻译
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {isEditing ? (
+                          <div className="space-y-2">
+                            <textarea
+                              rows={2}
+                              value={uttTranslationDraft}
+                              onChange={(e) => setUttTranslationDraft(e.target.value)}
+                              className="w-full p-2.5 text-sm bg-white border border-blue-300 rounded-lg focus:outline-none focus:border-blue-600"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleSaveUtteranceEdit(u.id)}
+                                className="h-7 px-3 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-md"
+                              >
+                                {t.archive.saveConfirmTranslation}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingUttId(null);
+                                  setUttTranslationDraft('');
+                                }}
+                                className="h-7 px-2.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md"
+                              >
+                                {t.archive.cancelEdit}
+                              </button>
+                            </div>
+                          </div>
+                        ) : translationDisplay ? (
+                          <p
+                            className={`text-sm leading-relaxed ${
+                              issueKind ? 'text-slate-700 italic' : 'text-slate-800'
+                            }`}
+                          >
+                            {translationDisplay}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-rose-700">
+                            {u.errorMsg || t.archive.missingTranslationPlaceholder}
+                          </p>
                         )}
                       </div>
-
-                      {isEditing ? (
-                        <div className="space-y-2">
-                          <textarea
-                            rows={2}
-                            value={uttTranslationDraft}
-                            onChange={(e) => setUttTranslationDraft(e.target.value)}
-                            className="w-full p-2.5 text-sm bg-white border border-blue-300 rounded-lg focus:outline-none focus:border-blue-600"
-                          />
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleSaveUtteranceEdit(u.id)}
-                              className="h-7 px-3 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-md"
-                            >
-                              {t.archive.saveConfirmTranslation}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingUttId(null);
-                                setUttTranslationDraft('');
-                              }}
-                              className="h-7 px-2.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-md"
-                            >
-                              {t.archive.cancelEdit}
-                            </button>
-                          </div>
-                        </div>
-                      ) : translationDisplay ? (
-                        <p
-                          className={`text-sm leading-relaxed ${
-                            issueKind ? 'text-slate-700 italic' : 'text-slate-800'
-                          }`}
-                        >
-                          {translationDisplay}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-rose-700">
-                          {u.errorMsg || t.archive.missingTranslationPlaceholder}
-                        </p>
-                      )}
-                    </div>
+                    )}
                   </div>
                 );
               })}
@@ -1472,6 +1740,139 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
           )}
         </div>
       )}
+
+      {/* TAB 4: PARTICIPANTS */}
+      {detailTab === 'members' && (
+        <div className="p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">
+              参与成员与席位 ({room.members.length})
+            </h3>
+            <span className="text-xs text-slate-500">
+              {room.humanInterpretationEnabled ? '含人工同传席位' : 'AI 字幕会议模式'}
+            </span>
+          </div>
+
+          {room.members.length === 0 ? (
+            <p className="text-xs text-slate-400 py-8 text-center">暂无记录的参与成员</p>
+          ) : (
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+              {room.members.map((m) => (
+                <div
+                  key={m.id}
+                  className="px-4 py-3 flex items-center justify-between gap-3 bg-white hover:bg-slate-50/70"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">{m.name}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {m.role} · {m.device} · {m.network}
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-500 shrink-0">
+                    {m.micReady ? '麦控就绪' : '仅收听'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MANAGE ARCHIVE ACCESS MODAL */}
+      {showAccessShareModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-900">管理档案访问</h3>
+              <button
+                type="button"
+                onClick={() => setShowAccessShareModal(false)}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const clean = collaboratorInput.trim();
+                  if (!clean) return;
+                  onUpdateRoom(room.id, (prev) => ({
+                    ...prev,
+                    sharedWithMe: true,
+                    sharedCollaborators: Array.from(
+                      new Set([...(prev.sharedCollaborators || []), clean])
+                    ),
+                  }));
+                  setCollaboratorInput('');
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={collaboratorInput}
+                  onChange={(e) => setCollaboratorInput(e.target.value)}
+                  placeholder="输入组织成员姓名或邮箱授权查看"
+                  className="flex-1 h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                />
+                <button
+                  type="submit"
+                  className="h-9 px-3.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg inline-flex items-center gap-1"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  授权
+                </button>
+              </form>
+
+              <div className="space-y-2">
+                {(room.sharedCollaborators || []).length === 0 ? (
+                  <p className="text-xs text-slate-400 py-3 text-center">
+                    当前仅会议创建人可查看该归档
+                  </p>
+                ) : (
+                  (room.sharedCollaborators || []).map((person) => (
+                    <div
+                      key={person}
+                      className="px-3 py-2 rounded-lg border border-slate-200 flex items-center justify-between text-xs"
+                    >
+                      <span className="font-medium text-slate-800">{person}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateRoom(room.id, (prev) => ({
+                            ...prev,
+                            sharedCollaborators: (prev.sharedCollaborators || []).filter(
+                              (c) => c !== person
+                            ),
+                          }))
+                        }
+                        className="text-rose-600 hover:underline text-[11px]"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="pt-2 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowAccessShareModal(false)}
+                  className="h-9 px-4 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg"
+                >
+                  完成
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -1673,9 +2074,9 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
   onDeletePermanent,
   onRecordAudit,
 }) => {
-  const { t, langName } = useI18n();
+  const { locale, t } = useI18n();
 
-  const [viewMode, setViewMode] = useState<'active' | 'trash'>('active');
+  const [viewMode, setViewMode] = useState<'active' | 'shared' | 'trash'>('active');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ArchiveStage>('all');
   const [dateFilter, setDateFilter] = useState<string>('all');
@@ -1696,20 +2097,26 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
     () => rooms.filter((r) => !r.inTrash && r.status !== '待开始'),
     [rooms]
   );
+  const sharedRoomsAll = useMemo(
+    () => rooms.filter((r) => !r.inTrash && r.status !== '待开始' && Boolean(r.sharedWithMe)),
+    [rooms]
+  );
   const trashRoomsAll = useMemo(() => rooms.filter((r) => r.inTrash), [rooms]);
+
+  const baseListRooms = viewMode === 'shared' ? sharedRoomsAll : activeRoomsAll;
 
   const availableDates = useMemo(() => {
     const dates = new Set<string>();
-    activeRoomsAll.forEach((r) => {
+    baseListRooms.forEach((r) => {
       const datePart = (r.endedAt || r.createdAt || '').slice(0, 10);
       if (datePart) dates.add(datePart);
     });
     return Array.from(dates).sort((a, b) => b.localeCompare(a));
-  }, [activeRoomsAll]);
+  }, [baseListRooms]);
 
   const filteredActiveRooms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = activeRoomsAll.filter((r) => {
+    const list = baseListRooms.filter((r) => {
       if (statusFilter !== 'all' && getArchiveStage(r) !== statusFilter) return false;
       const roomDate = (r.endedAt || r.createdAt || '').slice(0, 10);
       if (dateFilter !== 'all' && roomDate !== dateFilter) return false;
@@ -1729,7 +2136,7 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
       const timeB = b.endedAt || b.createdAt || '';
       return sortOrder === 'newest' ? timeB.localeCompare(timeA) : timeA.localeCompare(timeB);
     });
-  }, [activeRoomsAll, searchQuery, statusFilter, dateFilter, sortOrder]);
+  }, [baseListRooms, searchQuery, statusFilter, dateFilter, sortOrder]);
 
   const room = useMemo(
     () =>
@@ -1779,6 +2186,13 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
     }
   };
 
+  const formatLangSummary = (item: InterpretationRoom) => {
+    if (item.humanInterpretationEnabled) {
+      return `${getCatalogLangLabel(item.sourceLang, locale)} → ${getCatalogLangLabel(item.targetLang, locale)}`;
+    }
+    return `自动识别 · 主字幕 ${getCatalogLangLabel(item.activeSubtitleLang || item.targetLang, locale)}`;
+  };
+
   const handleSelectRoom = (nextId: string) => {
     if (nextId === room?.id) return;
     setLocalSelectedRoomId(nextId);
@@ -1797,11 +2211,11 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
           <p className="text-xs text-slate-500 mt-1">{t.archive.subtitle}</p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200/90 rounded-lg self-start">
+        <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200/90 rounded-lg self-start flex-wrap">
           <button
             type="button"
             onClick={() => setViewMode('active')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 ${
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
               viewMode === 'active'
                 ? 'bg-[#2563EB] text-white'
                 : 'text-slate-600 hover:text-slate-900'
@@ -1812,8 +2226,20 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setViewMode('shared')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+              viewMode === 'shared'
+                ? 'bg-[#2563EB] text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            授权给我的 ({sharedRoomsAll.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setViewMode('trash')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 ${
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
               viewMode === 'trash'
                 ? 'bg-rose-600 text-white'
                 : 'text-slate-600 hover:text-slate-900'
@@ -1909,10 +2335,12 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
               </div>
             </div>
 
-            {activeRoomsAll.length === 0 ? (
+            {baseListRooms.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <Archive className="w-7 h-7 text-slate-300 mx-auto" />
-                <div className="text-xs font-medium text-slate-700">{t.archive.emptyNoMeetings}</div>
+                <div className="text-xs font-medium text-slate-700">
+                  {viewMode === 'shared' ? '暂无其他成员授权给您的归档' : t.archive.emptyNoMeetings}
+                </div>
               </div>
             ) : filteredActiveRooms.length === 0 ? (
               <div className="p-10 text-center space-y-2">
@@ -1953,20 +2381,22 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
                         >
                           {item.name}
                         </span>
-                        <span className={`text-[11px] font-medium shrink-0 ${stageTextClass(stage)}`}>
+                        <span className={`text-[11px] font-medium shrink-0 whitespace-nowrap ${stageTextClass(stage)}`}>
                           {stageLabel(stage)}
                         </span>
                       </div>
 
-                      <div className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-500 tabular-nums">
-                        <span>
-                          {langName(item.sourceLang)} → {langName(item.targetLang)}
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 tabular-nums">
+                        <span className="min-w-0 truncate">{formatLangSummary(item)}</span>
+                        <span className="shrink-0 whitespace-nowrap font-mono">
+                          {formatArchiveSec(getRoomDurationSec(item))} · {(item.endedAt || item.createdAt).slice(0, 10)}
                         </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{formatArchiveSec(getRoomDurationSec(item))}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="truncate">{(item.endedAt || item.createdAt).slice(0, 10)}</span>
                       </div>
+                      {item.humanInterpretationEnabled && (
+                        <div className="mt-1 text-[11px] font-medium text-[#2563EB]">
+                          含人工同传
+                        </div>
+                      )}
                     </button>
                   );
                 })}
@@ -1990,16 +2420,21 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
               <>
                 <div className="bg-white rounded-xl border border-slate-200/90 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1 min-w-0">
-                    <h2 className="text-base font-bold text-slate-900 truncate">{room.name}</h2>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="text-base font-bold text-slate-900 truncate">{room.name}</h2>
+                      {room.humanInterpretationEnabled && (
+                        <span className="text-xs font-medium text-[#2563EB] shrink-0 whitespace-nowrap">
+                          · 含人工同传声道
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap tabular-nums">
                       <span className="inline-flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5 text-slate-400" />
                         {room.endedAt || room.createdAt}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>
-                        {langName(room.sourceLang)} → {langName(room.targetLang)}
-                      </span>
+                      <span>{formatLangSummary(room)}</span>
                       <span aria-hidden="true">·</span>
                       <span className="inline-flex items-center gap-1 font-mono">
                         <Clock className="w-3.5 h-3.5 text-slate-400" />

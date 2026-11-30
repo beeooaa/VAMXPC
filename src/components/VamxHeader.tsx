@@ -58,6 +58,7 @@ export const VamxHeader: React.FC<VamxHeaderProps> = ({
   const totalAvailableMin = monthlyRemaining + quota.permanentBonusMin;
 
   const navItems: Array<{ id: TopSection; label: string }> = [
+    { id: 'realtime-translate', label: t.header.navRealtimeTranslate },
     { id: 'workbench', label: t.header.navWorkbench },
     { id: 'media-assistant', label: t.header.navMediaAssistant },
     { id: 'pricing', label: t.header.navPricing },
@@ -116,8 +117,8 @@ export const VamxHeader: React.FC<VamxHeaderProps> = ({
         )}
       </div>
 
-      {/* Zone 2: Language, Actor Context, Minute Balance, Avatar, Create CTA */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Zone 2: Language, Minute Balance, Avatar, Create CTA */}
+      <div className="flex items-center gap-2.5 shrink-0">
         <div className="relative hidden sm:flex items-center">
           <Languages className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
           <select
@@ -134,21 +135,15 @@ export const VamxHeader: React.FC<VamxHeaderProps> = ({
           </select>
         </div>
 
-        <label className="sr-only" htmlFor="actor-context-select">
-          Actor Context
-        </label>
-        <select
-          id="actor-context-select"
-          value={activeActorContext}
-          onChange={(e) =>
-            onChangeActorContext(e.target.value as 'org-a-host' | 'org-b-admin' | 'guest')
-          }
-          className="hidden lg:block h-9 px-2.5 max-w-[152px] truncate text-xs font-medium text-slate-600 bg-transparent hover:bg-slate-50 border border-slate-200/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <option value="org-a-host">{t.header.actorOrgA}</option>
-          <option value="org-b-admin">{t.header.actorOrgB}</option>
-          <option value="guest">{t.header.actorGuest}</option>
-        </select>
+        {activeActorContext === 'guest' && (
+          <button
+            type="button"
+            onClick={() => onChangeActorContext('org-a-host')}
+            className="h-9 px-3 text-xs font-medium text-[#2563EB] bg-[#EEF4FF] hover:bg-blue-100/80 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+          >
+            返回主持人工作台
+          </button>
+        )}
 
         {/* Transcription Minutes Balance Badge + Breakdown Popover */}
         {activeActorContext === 'org-a-host' && (
@@ -234,11 +229,11 @@ export const VamxHeader: React.FC<VamxHeaderProps> = ({
               className="w-8 h-8 rounded-full bg-slate-900 text-white text-xs font-bold flex items-center justify-center hover:bg-slate-800 transition-colors shrink-0"
               aria-label={t.header.myPlanMenu}
             >
-              张
+              {activeActorContext === 'org-b-admin' ? '管' : '张'}
             </button>
 
             {showUserMenu && (
-              <div className="absolute right-0 mt-2 w-44 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-40 text-xs">
+              <div className="absolute right-0 mt-2 w-52 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-40 text-xs">
                 <button
                   type="button"
                   onClick={() => handleOpenAccount('profile')}
@@ -271,13 +266,42 @@ export const VamxHeader: React.FC<VamxHeaderProps> = ({
                   <Radio className="w-3.5 h-3.5 text-slate-400" />
                   {t.header.speechLineMenu}
                 </button>
+
+                <div className="my-1.5 border-t border-slate-100" />
+                <div className="px-3.5 py-1 text-[11px] font-medium text-slate-400">
+                  体验视角切换
+                </div>
+                {(
+                  [
+                    { id: 'org-a-host', label: t.header.actorOrgA },
+                    { id: 'org-b-admin', label: t.header.actorOrgB },
+                    { id: 'guest', label: t.header.actorGuest },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      onChangeActorContext(opt.id);
+                    }}
+                    className={`w-full px-3.5 py-1.5 text-left flex items-center justify-between hover:bg-slate-50 ${
+                      activeActorContext === opt.id
+                        ? 'text-[#2563EB] font-semibold'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    {activeActorContext === opt.id && <span className="text-[10px]">当前</span>}
+                  </button>
+                ))}
               </div>
             )}
           </div>
         )}
 
-        {/* Create Room CTA on Workbench */}
-        {activeActorContext === 'org-a-host' && activeSection === 'workbench' && (
+        {/* Global Create Room CTA */}
+        {activeActorContext === 'org-a-host' && (
           <button
             type="button"
             onClick={onOpenCreateRoom}

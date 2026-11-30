@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -29,6 +30,19 @@ const LANG_LABEL: Record<string, string> = {
   zh: '简体中文',
   vi: '越南语 (Tiếng Việt，必须准确保留完整声调与变音符号)',
   en: '英语 (English)',
+  ja: '日语 (日本語)',
+  ko: '韩语 (한국어)',
+  th: '泰语 (ภาษาไทย)',
+  id: '印度尼西亚语 (Bahasa Indonesia)',
+  ms: '马来语 (Bahasa Melayu)',
+  fr: '法语 (Français)',
+  de: '德语 (Deutsch)',
+  es: '西班牙语 (Español)',
+  pt: '葡萄牙语 (Português)',
+  it: '意大利语 (Italiano)',
+  ru: '俄语 (Русский)',
+  ar: '阿拉伯语 (العربية)',
+  yue: '粤语',
 };
 
 const UI_LOCALE_INSTRUCTION: Record<string, { langName: string; pendingToken: string }> = {
@@ -132,9 +146,77 @@ async function generateStructuredJsonWithRetry(
   throw lastError;
 }
 
+interface ServerRoomRecord {
+  id: string;
+  inviteCode?: string;
+  inTrash?: boolean;
+  status?: string;
+  updatedAt?: number;
+  [key: string]: unknown;
+}
+
+const ROOMS_STORE_FILE = path.join(os.tmpdir(), 'vamx-rooms-store.json');
+
+interface PersistedRoomsState {
+  rooms: ServerRoomRecord[];
+  deletedIds: string[];
+}
+
+function loadRoomsFromDisk(): { map: Map<string, ServerRoomRecord>; deletedIds: Set<string> } {
+  const map = new Map<string, ServerRoomRecord>();
+  const deletedIds = new Set<string>();
+  try {
+    if (fs.existsSync(ROOMS_STORE_FILE)) {
+      const raw = fs.readFileSync(ROOMS_STORE_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PersistedRoomsState>;
+      if (Array.isArray(parsed.rooms)) {
+        for (const r of parsed.rooms) {
+          if (r && typeof r.id === 'string') {
+            map.set(r.id, r);
+          }
+        }
+      }
+      if (Array.isArray(parsed.deletedIds)) {
+        for (const id of parsed.deletedIds) {
+          if (typeof id === 'string') deletedIds.add(id);
+        }
+      }
+    }
+  } catch {
+    // ignore corrupt temp store
+  }
+  return { map, deletedIds };
+}
+
+function saveRoomsToDisk(map: Map<string, ServerRoomRecord>, deletedIds: Set<string>) {
+  try {
+    const payload: PersistedRoomsState = {
+      rooms: Array.from(map.values()),
+      deletedIds: Array.from(deletedIds),
+    };
+    fs.writeFileSync(ROOMS_STORE_FILE, JSON.stringify(payload), 'utf8');
+  } catch {
+    // ignore disk write issues
+  }
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '5mb' }));
+
+  const { map: roomStore, deletedIds: deletedRoomIds } = loadRoomsFromDisk();
+  const roomSubscribers = new Set<express.Response>();
+
+  const broadcastRoomEvent = (event: Record<string, unknown>) => {
+    const line = `data: ${JSON.stringify(event)}\n\n`;
+    for (const client of roomSubscribers) {
+      try {
+        client.write(line);
+      } catch {
+        roomSubscribers.delete(client);
+      }
+    }
+  };
 
   app.get('/api/health', (_req, res) => {
     const hasKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
@@ -142,19 +224,169 @@ async function startServer() {
       ok: true,
       service: 'vamx-interpretation-server',
       aiConfigured: hasKey,
+      roomCount: roomStore.size,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  app.get('/api/rooms', (_req, res) => {
+    res.json({ rooms: Array.from(roomStore.values()) });
+  });
+
+  app.get('/api/rooms/events', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    roomSubscribers.add(res);
+    res.write(`data: ${JSON.stringify({ type: 'connected', rooms: Array.from(roomStore.values()) })}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+        roomSubscribers.delete(res);
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      roomSubscribers.delete(res);
+    });
+  });
+
+  app.get('/api/rooms/join', (req, res) => {
+    const code = String(req.query.code || '').trim();
+    const roomId = String(req.query.room || '').trim();
+    const allRooms = Array.from(roomStore.values()).filter((r) => !r.inTrash);
+
+    const exactMatch =
+      code && roomId
+        ? allRooms.find((r) => r.id === roomId && String(r.inviteCode || '').trim() === code)
+        : undefined;
+    const codeMatch = code
+      ? allRooms.find((r) => String(r.inviteCode || '').trim() === code)
+      : undefined;
+    const idMatch = roomId ? allRooms.find((r) => r.id === roomId) : undefined;
+    const matched = exactMatch || codeMatch || idMatch;
+
+    if (!matched) {
+      res.status(404).json({
+        found: false,
+        error: '未找到对应邀请码的会议房间，可能未在当前环境创建或已删除。',
+      });
+      return;
+    }
+
+    res.json({ found: true, room: matched });
+  });
+
+  app.post('/api/rooms/bootstrap', (req, res) => {
+    const { rooms } = req.body as { rooms?: ServerRoomRecord[] };
+    if (!Array.isArray(rooms)) {
+      res.status(400).json({ error: 'rooms array required' });
+      return;
+    }
+    let changed = false;
+    for (const incoming of rooms) {
+      if (!incoming || typeof incoming.id !== 'string') continue;
+      if (deletedRoomIds.has(incoming.id)) continue;
+      const existing = roomStore.get(incoming.id);
+      if (!existing) {
+        roomStore.set(incoming.id, {
+          ...incoming,
+          updatedAt: typeof incoming.updatedAt === 'number' ? incoming.updatedAt : Date.now(),
+        });
+        changed = true;
+      } else {
+        const incomingTs = typeof incoming.updatedAt === 'number' ? incoming.updatedAt : 0;
+        const existingTs = typeof existing.updatedAt === 'number' ? existing.updatedAt : 0;
+        if (incomingTs > existingTs) {
+          roomStore.set(incoming.id, incoming);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      saveRoomsToDisk(roomStore, deletedRoomIds);
+      broadcastRoomEvent({ type: 'sync', rooms: Array.from(roomStore.values()) });
+    }
+    res.json({ rooms: Array.from(roomStore.values()) });
+  });
+
+  app.post('/api/rooms', (req, res) => {
+    const { room } = req.body as { room?: ServerRoomRecord };
+    if (!room || typeof room.id !== 'string') {
+      res.status(400).json({ error: 'room object with id required' });
+      return;
+    }
+    deletedRoomIds.delete(room.id);
+    const saved: ServerRoomRecord = {
+      ...room,
+      updatedAt: typeof room.updatedAt === 'number' ? room.updatedAt : Date.now(),
+    };
+    roomStore.set(saved.id, saved);
+    saveRoomsToDisk(roomStore, deletedRoomIds);
+    broadcastRoomEvent({ type: 'upsert', room: saved });
+    res.json({ room: saved });
+  });
+
+  app.put('/api/rooms/:id', (req, res) => {
+    const roomId = req.params.id;
+    const { room } = req.body as { room?: ServerRoomRecord };
+    if (!room || typeof room.id !== 'string') {
+      res.status(400).json({ error: 'room object with id required' });
+      return;
+    }
+    if (deletedRoomIds.has(roomId)) {
+      res.status(404).json({ error: 'room deleted' });
+      return;
+    }
+    const existing = roomStore.get(roomId);
+    const incomingTs = typeof room.updatedAt === 'number' ? room.updatedAt : Date.now();
+    const existingTs = typeof existing?.updatedAt === 'number' ? existing.updatedAt : 0;
+    const saved: ServerRoomRecord = {
+      ...room,
+      id: roomId,
+      updatedAt: Math.max(incomingTs, existingTs + 1),
+    };
+    roomStore.set(roomId, saved);
+    saveRoomsToDisk(roomStore, deletedRoomIds);
+    broadcastRoomEvent({ type: 'upsert', room: saved });
+    res.json({ room: saved });
+  });
+
+  app.delete('/api/rooms/:id', (req, res) => {
+    const roomId = req.params.id;
+    roomStore.delete(roomId);
+    deletedRoomIds.add(roomId);
+    saveRoomsToDisk(roomStore, deletedRoomIds);
+    broadcastRoomEvent({ type: 'delete', roomId });
+    res.json({ ok: true, roomId });
   });
 
   app.post('/api/translate', async (req, res) => {
     const startedAt = Date.now();
     try {
-      const { text, sourceLang, targetLang, glossaryHints, instructionNote } = req.body as {
+      const {
+        text,
+        sourceLang,
+        targetLang,
+        glossaryHints,
+        instructionNote,
+        bilingualPair,
+        candidateSourceLangs,
+      } = req.body as {
         text?: string;
         sourceLang?: string;
         targetLang?: string;
         glossaryHints?: string[];
         instructionNote?: string;
+        bilingualPair?: string[];
+        candidateSourceLangs?: string[];
       };
 
       if (!text || !text.trim()) {
@@ -170,22 +402,62 @@ async function startServer() {
         return;
       }
 
-      const srcLabel = LANG_LABEL[sourceLang || 'zh'] || sourceLang || '简体中文';
+      const hasBilingualPair =
+        Array.isArray(bilingualPair) &&
+        bilingualPair.length === 2 &&
+        bilingualPair[0] &&
+        bilingualPair[1] &&
+        bilingualPair[0] !== bilingualPair[1];
+
+      const srcLabel =
+        sourceLang === 'auto'
+          ? '自动识别实际发言语种'
+          : LANG_LABEL[sourceLang || 'zh'] || sourceLang || '简体中文';
       const tgtLabel = LANG_LABEL[targetLang || 'vi'] || targetLang || '越南语';
       const glossaryText =
         glossaryHints && glossaryHints.length > 0
           ? `术语与专名提示（务必严格匹配或保留数字/日期）：${glossaryHints.join('、')}`
           : '无额外术语提示';
 
-      const responseText = await generateStructuredJsonWithRetry(ai, {
-        contents: `请将以下同声传译会议发言从【${srcLabel}】精准翻译为【${tgtLabel}】。\n${glossaryText}\n${
+      let promptContents = '';
+      if (hasBilingualPair) {
+        const [pairA, pairB] = bilingualPair as [string, string];
+        const labelA = LANG_LABEL[pairA] || pairA;
+        const labelB = LANG_LABEL[pairB] || pairB;
+        promptContents = `本场会议为【${pairA} (${labelA}) ↔ ${pairB} (${labelB})】双语言互转模式。
+请先判断原文实际使用的语言（${pairA} 或 ${pairB}）：
+- 若发言为 ${pairA}（${labelA}），请将 detectedSourceLang 设为 "${pairA}"，resolvedTargetLang 设为 "${pairB}"，并将原文精准翻译为【${labelB}】；
+- 若发言为 ${pairB}（${labelB}），请将 detectedSourceLang 设为 "${pairB}"，resolvedTargetLang 设为 "${pairA}"，并将原文精准翻译为【${labelA}】；
+- 若发言夹杂或偏其他语种，请按最接近的主导语种判定并互转为另一方语种，绝不可原样回显同语种文本。
+${glossaryText}
+${instructionNote ? `补充要求：${instructionNote}\n` : ''}原文：${text}`;
+      } else {
+        const candidateLabels =
+          Array.isArray(candidateSourceLangs) && candidateSourceLangs.length > 0
+            ? `本场会议预设的多语输入语种范围：${candidateSourceLangs
+                .map((c) => `${c}(${LANG_LABEL[c] || c})`)
+                .join('、')}。`
+            : '';
+        promptContents = `请先准确识别下面这段会议发言实际使用的语言代码（如 zh, en, vi, ja, ko, fr, de, es 等），再将其精准翻译为【${tgtLabel}】（参考源语言设置：${srcLabel}；${candidateLabels}如果发言者实际说的是另一语种，如在中文房间说了英语，请按实际语种识别并翻译为目标语，不要因为源语言标签而原样回显或拒译）。\n${glossaryText}\n${
           instructionNote ? `补充要求：${instructionNote}\n` : ''
-        }原文：${text}`,
+        }原文：${text}`;
+      }
+
+      const responseText = await generateStructuredJsonWithRetry(ai, {
+        contents: promptContents,
         systemInstruction:
-          '你是 VAMX 企业级同声传译会议的实时字幕翻译引擎。输出 JSON 格式，准确保留人名、地名（如 海防仓 -> kho Hải Phòng）、日期时间与数字数量（如 25 箱 -> 25 thùng），确保越南语变音符号完整无误。',
+          '你是 VAMX 企业级实时会议字幕与同声传译引擎。输出 JSON 格式，准确返回 detectedSourceLang（ISO 语种短代码：zh/en/vi/ja/ko/fr/de/es/th/id 等）、resolvedTargetLang（实际翻译输出的目标语种短代码）与 translation，准确保留人名、地名、日期时间与数字数量，确保越南语变音符号及日韩语文字完整无误。',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
+            detectedSourceLang: {
+              type: Type.STRING,
+              description: '实际发言文本的 ISO 语种短代码，例如 zh, en, vi, ja, ko。',
+            },
+            resolvedTargetLang: {
+              type: Type.STRING,
+              description: '实际输出译文对应的目标语种短代码。',
+            },
             translation: {
               type: Type.STRING,
               description: '准确流畅的目标语译文，保留完整变音符号和数字。',
@@ -196,12 +468,27 @@ async function startServer() {
               description: '命中的专有术语或关键实体（例如 kho Hải Phòng, Lâm Lam, 25 thùng）。',
             },
           },
-          required: ['translation', 'terminologyMatched'],
+          required: ['detectedSourceLang', 'translation', 'terminologyMatched'],
         },
       });
 
-      const parsed = parseAiJson<{ translation?: string; terminologyMatched?: string[] }>(responseText);
+      const parsed = parseAiJson<{
+        detectedSourceLang?: string;
+        resolvedTargetLang?: string;
+        translation?: string;
+        terminologyMatched?: string[];
+      }>(responseText);
+
+      const rawDetected = (parsed.detectedSourceLang || sourceLang || 'zh').toLowerCase().split('-')[0];
+      let resolvedTargetLang = parsed.resolvedTargetLang || targetLang || 'en';
+      if (hasBilingualPair) {
+        const [pairA, pairB] = bilingualPair as [string, string];
+        resolvedTargetLang = rawDetected === pairA ? pairB : rawDetected === pairB ? pairA : resolvedTargetLang;
+      }
+
       res.json({
+        detectedSourceLang: parsed.detectedSourceLang || sourceLang || 'zh',
+        resolvedTargetLang,
         translation: parsed.translation ?? '',
         terminologyMatched: Array.isArray(parsed.terminologyMatched) ? parsed.terminologyMatched : [],
         latencyMs: Date.now() - startedAt,

@@ -1,4 +1,5 @@
 export type LangCode = 'zh' | 'vi' | 'en';
+export type SubtitleLangCode = string;
 
 export type RoomStatus =
   | '待开始'
@@ -20,6 +21,7 @@ export type CaptionMode = 'bilingual' | 'source' | 'target';
 export type OrgId = 'org-a' | 'org-b';
 
 export type TopSection =
+  | 'realtime-translate'
   | 'workbench'
   | 'media-assistant'
   | 'pricing'
@@ -28,6 +30,45 @@ export type TopSection =
   | 'audience';
 
 export type WorkbenchTab = 'live' | 'archive';
+
+export type RealtimeMode = 'single' | 'bilingual';
+
+export type RealtimeProjectionMode = 'none' | 'fullscreen' | 'window' | 'floating';
+
+export interface RealtimeUtterance {
+  id: string;
+  timeLabel: string;
+  timestampSec: number;
+  sourceLang: LangCode;
+  targetLang: LangCode;
+  sourceText: string;
+  translatedText: string;
+  status: 'translating' | 'done' | 'error';
+  terminologyMatched?: string[];
+}
+
+export interface RealtimeSession {
+  id: string;
+  title: string;
+  deviceType: 'mic' | 'file' | 'hardware';
+  sourceLang: LangCode;
+  targetLang: LangCode;
+  mode: RealtimeMode;
+  createdAt: string; // YYYY/MM/DD HH:mm
+  durationSec: number;
+  status: '已结束' | '已中断';
+  utterances: RealtimeUtterance[];
+}
+
+export interface RealtimeTranslationSettings {
+  autoRead: boolean;
+  ttsLangMode: 'target' | 'source';
+  voicePreset: string;
+  listenRoute: 'speaker-pause' | 'earpiece-continuous';
+  speechRate: number;
+  micLabel: string;
+  glossaryHints: string[];
+}
 
 export type PlanTier = 'free' | 'pro';
 
@@ -136,12 +177,44 @@ export interface UtteranceSegment {
   speakerRole: string;
   interpreterName: string;
   sourceText: string;
+  detectedSourceLang?: string;
+  targetLang?: string;
   draftTranslation: string;
   confirmedTranslation: string;
+  translationsByLang?: Record<string, string>;
   status: 'draft' | 'confirmed' | 'failed' | 'retranslating';
   terminologyMatched: string[];
   latencyMs?: number;
   errorMsg?: string;
+}
+
+export interface SpeakerInvite {
+  id: string;
+  name: string;
+  lang: string;
+  status: '待入席' | '已入席';
+  inviteUrl: string;
+  createdAt: string;
+}
+
+export interface SpeakerRequest {
+  id: string;
+  memberId?: string;
+  requesterName: string;
+  requestedAt: string;
+  network: 'Wi-Fi' | '5G' | '有线';
+  status: 'pending' | 'approved' | 'rejected' | 'ended';
+}
+
+export interface ProjectionDisplaySettings {
+  theme: 'dark' | 'light';
+  targetFontSize: number;
+  sourceFontSize: number;
+  fontWeight: number;
+  showSource: boolean;
+  showQrCard: boolean;
+  showDraftTranslation: boolean;
+  qrOffset: { x: number; y: number };
 }
 
 export interface RecordingSegment {
@@ -239,9 +312,23 @@ export interface InterpretationRoom {
   inTrash: boolean;
   trashExpireDays?: number;
   recordingNoticeRequired: boolean;
+  recordingEnabled?: boolean;
   accessPolicy: '公开邀请' | '仅组织成员' | '实名名单' | '受控访问';
   activeSpeakerId: string;
   activeInterpreterId: string;
+  humanInterpretationEnabled?: boolean;
+  subtitleLanguages?: string[];
+  supportedSpeakerLanguages?: string[];
+  activeSubtitleLang?: string;
+  speakerSeatLimit?: number;
+  speakerInvites?: SpeakerInvite[];
+  speakerRequests?: SpeakerRequest[];
+  inputLanguageMode?: 'fixed' | 'auto' | 'multilingual' | 'bilingual';
+  bilingualPair?: [string, string];
+  outputDecidedByAudience?: boolean;
+  viewerPassword?: string;
+  sharedWithMe?: boolean;
+  sharedCollaborators?: string[];
   members: RoomMember[];
   preflight: PreflightItem[];
   utterances: UtteranceSegment[];
@@ -253,6 +340,7 @@ export interface InterpretationRoom {
   transcriptReviewed?: boolean;
   minutesReviewed?: boolean;
   archivedAt?: string;
+  updatedAt?: number;
 }
 
 export interface SpecTask {

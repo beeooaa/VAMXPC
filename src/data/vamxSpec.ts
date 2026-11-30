@@ -13,6 +13,114 @@ export const LANG_NAMES: Record<LangCode, string> = {
   en: '英语',
 };
 
+export interface SubtitleLanguageItem {
+  code: string;
+  zh: string;
+  en: string;
+  vi: string;
+  speechLocale: string;
+  common?: boolean;
+}
+
+export const SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageItem[] = [
+  { code: 'zh', zh: '中文', en: 'Chinese', vi: 'Tiếng Trung', speechLocale: 'zh-CN', common: true },
+  { code: 'en', zh: '英语', en: 'English', vi: 'Tiếng Anh', speechLocale: 'en-US', common: true },
+  { code: 'vi', zh: '越南语', en: 'Vietnamese', vi: 'Tiếng Việt', speechLocale: 'vi-VN', common: true },
+  { code: 'ja', zh: '日语', en: 'Japanese', vi: 'Tiếng Nhật', speechLocale: 'ja-JP', common: true },
+  { code: 'ko', zh: '韩语', en: 'Korean', vi: 'Tiếng Hàn', speechLocale: 'ko-KR', common: true },
+  { code: 'th', zh: '泰语', en: 'Thai', vi: 'Tiếng Thái', speechLocale: 'th-TH' },
+  { code: 'id', zh: '印度尼西亚语', en: 'Indonesian', vi: 'Tiếng Indonesia', speechLocale: 'id-ID' },
+  { code: 'ms', zh: '马来语', en: 'Malay', vi: 'Tiếng Mã Lai', speechLocale: 'ms-MY' },
+  { code: 'fr', zh: '法语', en: 'French', vi: 'Tiếng Pháp', speechLocale: 'fr-FR' },
+  { code: 'de', zh: '德语', en: 'German', vi: 'Tiếng Đức', speechLocale: 'de-DE' },
+  { code: 'es', zh: '西班牙语', en: 'Spanish', vi: 'Tiếng Tây Ban Nha', speechLocale: 'es-ES' },
+  { code: 'pt', zh: '葡萄牙语', en: 'Portuguese', vi: 'Tiếng Bồ Đào Nha', speechLocale: 'pt-PT' },
+  { code: 'it', zh: '意大利语', en: 'Italian', vi: 'Tiếng Ý', speechLocale: 'it-IT' },
+  { code: 'ru', zh: '俄语', en: 'Russian', vi: 'Tiếng Nga', speechLocale: 'ru-RU' },
+  { code: 'ar', zh: '阿拉伯语', en: 'Arabic', vi: 'Tiếng Ả Rập', speechLocale: 'ar-SA' },
+  { code: 'yue', zh: '粤语', en: 'Cantonese', vi: 'Tiếng Quảng Đông', speechLocale: 'zh-HK' },
+];
+
+export function getCatalogLangLabel(code: string, uiLocale: 'zh' | 'en' | 'vi' = 'zh'): string {
+  const item = SUBTITLE_LANGUAGE_CATALOG.find((l) => l.code === code);
+  if (!item) return code;
+  return item[uiLocale] || item.zh;
+}
+
+export function getSpeechLocaleForLang(code: string): string {
+  return SUBTITLE_LANGUAGE_CATALOG.find((l) => l.code === code)?.speechLocale || 'zh-CN';
+}
+
+export type NormalizedRoomLangMode = 'fixed' | 'multilingual' | 'bilingual';
+
+export function normalizeRoomLanguageMode(room: InterpretationRoom): NormalizedRoomLangMode {
+  if (room.humanInterpretationEnabled) return 'fixed';
+  if (room.inputLanguageMode === 'bilingual') return 'bilingual';
+  if (room.inputLanguageMode === 'multilingual' || room.inputLanguageMode === 'auto') {
+    return 'multilingual';
+  }
+  if (room.inputLanguageMode === 'fixed') return 'fixed';
+  const supported = (room.supportedSpeakerLanguages || []).filter((c) => c !== 'auto');
+  return supported.length > 1 || (room.supportedSpeakerLanguages || []).includes('auto')
+    ? 'multilingual'
+    : 'fixed';
+}
+
+export function getRoomFixedInputLang(room: InterpretationRoom): string {
+  const first = (room.supportedSpeakerLanguages || []).find((c) => c && c !== 'auto');
+  return first || room.sourceLang || 'zh';
+}
+
+export function getRoomMultiLangs(room: InterpretationRoom): string[] {
+  const list = (room.supportedSpeakerLanguages || []).filter((c) => c && c !== 'auto');
+  return list.length > 0 ? list : ['zh', 'en', 'vi'];
+}
+
+export function getRoomBilingualPair(room: InterpretationRoom): [string, string] {
+  if (room.bilingualPair && room.bilingualPair.length === 2 && room.bilingualPair[0] !== room.bilingualPair[1]) {
+    return [room.bilingualPair[0], room.bilingualPair[1]];
+  }
+  const list = (room.supportedSpeakerLanguages || []).filter((c) => c && c !== 'auto');
+  if (list.length >= 2 && list[0] !== list[1]) {
+    return [list[0], list[1]];
+  }
+  return [room.sourceLang || 'zh', room.targetLang === room.sourceLang ? 'en' : room.targetLang || 'en'];
+}
+
+export function detectTextLangCode(text: string, fallback: string): string {
+  const clean = text.trim();
+  if (!clean) return fallback;
+  if (/[\u3040-\u30ff]/.test(clean)) return 'ja';
+  if (/[\uac00-\ud7af]/.test(clean)) return 'ko';
+  if (/[\u0e00-\u0e7f]/.test(clean)) return 'th';
+  if (/[\u0600-\u06ff]/.test(clean)) return 'ar';
+  if (/[\u0400-\u04ff]/.test(clean)) return 'ru';
+  if (/[\u4e00-\u9fff]/.test(clean)) return 'zh';
+  if (/[ăâđêôơưĂÂĐÊÔƠƯáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/.test(clean)) {
+    return 'vi';
+  }
+  if (/^[a-zA-Z0-9\s.,?!'"’—-]+$/.test(clean)) return 'en';
+  return fallback;
+}
+
+export function formatRoomLanguageSummary(
+  room: InterpretationRoom,
+  uiLocale: 'zh' | 'en' | 'vi' = 'zh'
+): string {
+  const mode = normalizeRoomLanguageMode(room);
+  if (mode === 'bilingual') {
+    const [a, b] = getRoomBilingualPair(room);
+    return `${getCatalogLangLabel(a, uiLocale)} ↔ ${getCatalogLangLabel(b, uiLocale)}`;
+  }
+  if (mode === 'multilingual') {
+    const langs = getRoomMultiLangs(room);
+    return `多语(${langs.map((c) => getCatalogLangLabel(c, uiLocale)).join('/')}) · 听众自选`;
+  }
+  const src = getRoomFixedInputLang(room);
+  const tgt = room.activeSubtitleLang || room.targetLang || 'en';
+  return `${getCatalogLangLabel(src, uiLocale)} → ${getCatalogLangLabel(tgt, uiLocale)}`;
+}
+
 export const SPEECH_LINES: SpeechLine[] = [
   {
     id: 'line-asean-pro',
@@ -58,6 +166,130 @@ export const REHEARSAL_SAMPLE_SENTENCES = [
 
 export const INITIAL_ROOMS: InterpretationRoom[] = [
   {
+    id: 'room-subtitle-global-sync',
+    name: '亚太产品发布会（AI 多语字幕）',
+    orgId: 'org-a',
+    creatorName: '张明（主持人）',
+    sourceLang: 'zh',
+    targetLang: 'en',
+    status: '待开始',
+    inviteCode: '760318',
+    shareShortCode: 'vx.io/sub-01',
+    entryOpen: true,
+    audienceCaptionsEnabled: true,
+    aiEnabled: true,
+    aiFaultSimulated: false,
+    humanInterpretationEnabled: false,
+    subtitleLanguages: ['en', 'ja', 'vi', 'zh'],
+    supportedSpeakerLanguages: ['zh', 'en', 'ja', 'vi'],
+    activeSubtitleLang: 'en',
+    speakerSeatLimit: 2,
+    speakerInvites: [
+      {
+        id: 'sp-inv-1',
+        name: '张明（主持人）',
+        lang: 'zh',
+        status: '待入席',
+        inviteUrl: 'https://vamx.ai/speaker?room=760318',
+        createdAt: '2026-11-27 15:35',
+      },
+    ],
+    viewerPassword: '',
+    speechLineId: 'line-asean-pro',
+    speechLineName: '线路 A · 东盟中越低延迟专线',
+    glossaryHints: ['VAMX', '实时字幕', 'AI 会议工作台'],
+    notes: '默认 AI 实时字幕会议：支持多语观众扫码切换字幕语言、独立大屏投屏及按需开启人工同传席位。',
+    maxSeats: 30,
+    activeAudienceCount: 2,
+    createdAt: '2026-11-27 15:35',
+    inTrash: false,
+    recordingNoticeRequired: true,
+    accessPolicy: '公开邀请',
+    activeSpeakerId: 'm-sub-sp1',
+    activeInterpreterId: '',
+    members: [
+      {
+        id: 'm-sub-host',
+        name: '张明（主持人）',
+        role: '主持人',
+        orgId: 'org-a',
+        online: true,
+        micReady: true,
+        network: '有线',
+        device: 'PC Chrome · 会议工作台',
+      },
+      {
+        id: 'm-sub-sp1',
+        name: 'M（主讲发言人）',
+        role: '发言人',
+        orgId: 'org-a',
+        online: true,
+        micReady: true,
+        network: 'Wi-Fi',
+        device: 'PC 浏览器 · 近讲麦',
+      },
+    ],
+    preflight: [],
+    utterances: [
+      {
+        id: 'utt-sub-1',
+        timestampSec: 15,
+        timeLabel: '00:15',
+        speakerRole: 'M',
+        interpreterName: 'AI 字幕引擎',
+        sourceText: '嗯，你好，欢迎参加今天的亚太产品沟通会。',
+        detectedSourceLang: 'zh',
+        draftTranslation: 'Um, hello, welcome to today’s APAC product briefing.',
+        confirmedTranslation: 'Um, hello, welcome to today’s APAC product briefing.',
+        translationsByLang: {
+          en: 'Um, hello, welcome to today’s APAC product briefing.',
+          ja: 'ええと、こんにちは。本日のAPAC製品説明会へようこそ。',
+          vi: 'Ừm, xin chào, chào mừng đến với buổi giới thiệu sản phẩm APAC hôm nay.',
+          zh: '嗯，你好，欢迎参加今天的亚太产品沟通会。',
+        },
+        status: 'confirmed',
+        terminologyMatched: ['APAC'],
+      },
+      {
+        id: 'utt-sub-2',
+        timestampSec: 36,
+        timeLabel: '00:36',
+        speakerRole: 'M',
+        interpreterName: 'AI 字幕引擎',
+        sourceText: 'Hello, it’s Tony speaking. Can everyone hear me clearly?',
+        detectedSourceLang: 'en',
+        draftTranslation: '大家好，我是 Tony，大家能听清楚我的声音吗？',
+        confirmedTranslation: '大家好，我是 Tony，大家能听清楚我的声音吗？',
+        translationsByLang: {
+          en: 'Hello, it’s Tony speaking. Can everyone hear me clearly?',
+          ja: 'こんにちは、トニーです。皆さん、私の声ははっきり聞こえていますか？',
+          vi: 'Xin chào, tôi là Tony. Mọi người có nghe rõ giọng tôi không?',
+          zh: '大家好，我是 Tony，大家能听清楚我的声音吗？',
+        },
+        status: 'confirmed',
+        terminologyMatched: ['Tony'],
+      },
+    ],
+    tracks: {
+      original: {
+        trackType: 'original',
+        lang: 'zh',
+        label: '原声轨 · 多语自适应',
+        durationSec: 48,
+        segments: [
+          { id: 'sub-o-1', startSec: 0, endSec: 48, status: '可用', label: '会议原声记录' },
+        ],
+      },
+      interpreted: {
+        trackType: 'interpreted',
+        lang: 'en',
+        label: '译音轨 · 英语 (en)',
+        durationSec: 48,
+        segments: [],
+      },
+    },
+  },
+  {
     id: 'room-zh-vi-rehearsal',
     name: '中译越培训彩排',
     orgId: 'org-a',
@@ -71,6 +303,11 @@ export const INITIAL_ROOMS: InterpretationRoom[] = [
     audienceCaptionsEnabled: false,
     aiEnabled: true,
     aiFaultSimulated: false,
+    humanInterpretationEnabled: true,
+    subtitleLanguages: ['vi', 'en', 'zh'],
+    supportedSpeakerLanguages: ['zh', 'vi', 'en'],
+    activeSubtitleLang: 'vi',
+    speakerSeatLimit: 2,
     speechLineId: 'line-asean-pro',
     speechLineName: '线路 A · 东盟中越低延迟专线',
     glossaryHints: ['海防仓', '林岚', '双语清单', '25箱', 'VAMX'],
@@ -332,6 +569,11 @@ export const INITIAL_ROOMS: InterpretationRoom[] = [
     audienceCaptionsEnabled: true,
     aiEnabled: true,
     aiFaultSimulated: false,
+    humanInterpretationEnabled: true,
+    subtitleLanguages: ['vi', 'en', 'zh'],
+    supportedSpeakerLanguages: ['zh', 'vi'],
+    activeSubtitleLang: 'vi',
+    speakerSeatLimit: 2,
     speechLineId: 'line-asean-pro',
     speechLineName: '线路 A · 东盟中越低延迟专线',
     glossaryHints: ['胡志明港', '清关回执', 'VAMX'],
@@ -434,6 +676,12 @@ export const INITIAL_ROOMS: InterpretationRoom[] = [
     audienceCaptionsEnabled: false,
     aiEnabled: true,
     aiFaultSimulated: false,
+    humanInterpretationEnabled: true,
+    subtitleLanguages: ['en', 'zh', 'ja'],
+    supportedSpeakerLanguages: ['zh', 'en'],
+    activeSubtitleLang: 'en',
+    sharedWithMe: true,
+    sharedCollaborators: ['法务合规组 · 周敏', '区域运营 · 李哲'],
     speechLineId: 'line-global-std',
     speechLineName: '线路 B · 全球多语通用线路',
     glossaryHints: ['PDPA', '跨境数据传输', 'SLA'],

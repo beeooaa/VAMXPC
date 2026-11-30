@@ -21,6 +21,20 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+  .projection-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .projection-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .projection-scroll::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.25);
+    border-radius: 9999px;
+  }
+  .projection-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.45);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

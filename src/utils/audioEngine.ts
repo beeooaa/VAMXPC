@@ -1,3 +1,4 @@
+import { getSpeechLocaleForLang } from '../data/vamxSpec';
 import { ListenMode } from '../types/vamx';
 
 class VamxAudioEngine {
@@ -64,9 +65,10 @@ class VamxAudioEngine {
 
   public speakUtterance(
     text: string,
-    lang: 'zh' | 'vi' | 'en',
+    lang: string,
     volume = 0.85,
-    onEnd?: () => void
+    onEnd?: () => void,
+    rate = 1.02
   ) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       if (onEnd) setTimeout(onEnd, 900);
@@ -75,9 +77,9 @@ class VamxAudioEngine {
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = lang === 'vi' ? 'vi-VN' : lang === 'en' ? 'en-US' : 'zh-CN';
+      utter.lang = getSpeechLocaleForLang(lang);
       utter.volume = Math.min(1, Math.max(0, volume));
-      utter.rate = 1.02;
+      utter.rate = Math.min(2, Math.max(0.6, rate));
       utter.onend = () => onEnd?.();
       utter.onerror = () => onEnd?.();
       window.speechSynthesis.speak(utter);
@@ -92,12 +94,13 @@ class VamxAudioEngine {
     interpretedVol: number,
     originalText: string,
     interpretedText: string,
-    targetLang: 'vi' | 'en' | 'zh'
+    targetLang: string,
+    sourceLang = 'zh'
   ) {
     this.stopAllTones();
     if (mode === 'original') {
       this.playTestTone('speaker', originalVol / 100);
-      this.speakUtterance(originalText, 'zh', originalVol / 100);
+      this.speakUtterance(originalText, sourceLang, originalVol / 100);
     } else if (mode === 'interpreted') {
       this.playTestTone('interpreter', interpretedVol / 100);
       this.speakUtterance(interpretedText, targetLang, interpretedVol / 100);

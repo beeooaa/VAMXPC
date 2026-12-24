@@ -57,7 +57,11 @@ export const VamxHeader: React.FC<VamxHeaderProps> = ({
   const monthlyRemaining = Math.max(0, quota.monthlyTotalMin - quota.monthlyUsedMin);
   const totalAvailableMin = monthlyRemaining + quota.permanentBonusMin;
 
+  const navAiNotesLabel =
+    locale === 'en' ? 'AI Notes' : locale === 'vi' ? 'Ghi chú AI' : 'AI会议笔记';
+
   const navItems: Array<{ id: TopSection; label: string }> = [
+    { id: 'ai-notes', label: navAiNotesLabel },
     { id: 'realtime-translate', label: t.header.navRealtimeTranslate },
     { id: 'workbench', label: t.header.navWorkbench },
     { id: 'media-assistant', label: t.header.navMediaAssistant },

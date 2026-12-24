@@ -34,7 +34,10 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { INITIAL_MEETING_TEMPLATES } from '../data/meetingNotesSpec';
+import { MeetingNoteRecord, MeetingTemplateItem } from '../types/meetingNotes';
 import { MediaFolder, MediaTranscriptItem } from '../types/vamx';
+import { MediaDetailWorkspace } from './MediaDetailWorkspace';
 
 type DetailSectionKey =
   | 'highlights'
@@ -47,9 +50,22 @@ type DetailSectionKey =
 interface MediaAssistantViewProps {
   folders: MediaFolder[];
   items: MediaTranscriptItem[];
+  meetingNotes?: MeetingNoteRecord[];
+  templates?: MeetingTemplateItem[];
+  onCreateCustomTemplate?: (tpl: MeetingTemplateItem) => void;
   availableMinutes: number;
+  linkedNoteIds?: Record<string, string>;
+  showMeetingRecordings?: boolean;
+  onToggleShowMeetingRecordings?: () => void;
+  initialSelectedItemId?: string | null;
+  onConsumeInitialItem?: () => void;
   onAddFolder: (name: string) => void;
   onUpdateMediaItem: (itemId: string, patch: Partial<MediaTranscriptItem>) => void;
+  onDeleteMediaItem?: (itemId: string) => void;
+  onOpenInAiNotes?: (item: MediaTranscriptItem) => void;
+  onOpenMeetingNote?: (noteId: string) => void;
+  onAskInVamx?: (item: MediaTranscriptItem) => void;
+  onStartAiRecordingInFolder?: (folderId: string) => void;
   onTranscribeImport: (params: {
     folderId: string;
     fileName: string;
@@ -57,6 +73,7 @@ interface MediaAssistantViewProps {
     sourceType: 'local' | 'link' | 'recording';
     sourceUrl?: string;
     sampleText?: string;
+    linkOptions?: MediaTranscriptItem['linkOptions'];
   }) => { ok: boolean; error?: string };
   onGoToPricing: () => void;
 }
@@ -90,26 +107,47 @@ const DETAIL_TABS: Array<{ key: DetailSectionKey; label: string }> = [
 export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   folders,
   items,
+  meetingNotes = [],
+  templates = INITIAL_MEETING_TEMPLATES,
+  onCreateCustomTemplate,
   availableMinutes,
+  linkedNoteIds,
+  showMeetingRecordings = false,
+  onToggleShowMeetingRecordings,
+  initialSelectedItemId,
+  onConsumeInitialItem,
   onAddFolder,
   onUpdateMediaItem,
+  onDeleteMediaItem,
+  onOpenInAiNotes,
+  onOpenMeetingNote,
+  onAskInVamx,
+  onStartAiRecordingInFolder,
   onTranscribeImport,
   onGoToPricing,
 }) => {
   const { t } = useI18n();
   const [selectedFolderId, setSelectedFolderId] = useState<string>('folder-all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'meeting' | 'import' | 'device'>('all');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renamingValue, setRenamingValue] = useState('');
 
   const [importModalType, setImportModalType] = useState<'local' | 'link' | 'recording' | null>(null);
   const [importFileName, setImportFileName] = useState('跨国项目周例会录音.mp3');
   const [importUrl, setImportUrl] = useState('https://meeting.vamx.ai/rec/20261123');
   const [importDurationSec, setImportDurationSec] = useState<number>(325);
   const [importFolderId, setImportFolderId] = useState<string>('folder-meeting');
+  const [importLinkLang, setImportLinkLang] = useState<string>('auto');
+  const [importDiarize, setImportDiarize] = useState<boolean>(true);
+  const [importDownloadComments, setImportDownloadComments] = useState<boolean>(false);
+  const [importDownloadAudio, setImportDownloadAudio] = useState<boolean>(true);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -139,6 +177,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   }, [activeDetailId]);
 
   useEffect(() => {
+    if (initialSelectedItemId) {
+      setActiveDetailId(initialSelectedItemId);
+      setDetailTab('transcript');
+      onConsumeInitialItem?.();
+    }
+  }, [initialSelectedItemId, onConsumeInitialItem]);
+
+  useEffect(() => {
     if (!isPlaying || !activeItem) return;
     const timer = window.setInterval(() => {
       setPlaybackSec((prev) => {
@@ -152,13 +198,49 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     return () => window.clearInterval(timer);
   }, [isPlaying, activeItem]);
 
+  // Count of meeting-linked or meeting-only recordings hidden when toggle is OFF
+  const hiddenMeetingCount = useMemo(() => {
+    const linkedSet = new Set(Object.values(linkedNoteIds || {}));
+    const linkedMediaCount = items.filter((it) => Boolean(it.linkedNoteId)).length;
+    const unlinkedNotesCount = meetingNotes.filter((n) => {
+      if (n.inTrash) return false;
+      if (linkedSet.has(n.id)) return false;
+      if (n.linkedMediaId && items.some((it) => it.id === n.linkedMediaId)) return false;
+      return true;
+    }).length;
+    return linkedMediaCount + unlinkedNotesCount;
+  }, [items, meetingNotes, linkedNoteIds]);
+
+  // Visible media items respect the user's opt-in preference (default OFF: do not forcibly mix meeting recordings)
+  const visibleItems = useMemo(() => {
+    if (showMeetingRecordings) return items;
+    return items.filter((it) => !it.linkedNoteId);
+  }, [items, showMeetingRecordings]);
+
+  // Unlinked meeting notes (not already mirrored from a media item) only show when user enables the toggle
+  const unifiedMeetingOnlyNotes = useMemo(() => {
+    if (!showMeetingRecordings) return [];
+    const linkedSet = new Set(Object.values(linkedNoteIds || {}));
+    return meetingNotes.filter((n) => {
+      if (n.inTrash) return false;
+      if (linkedSet.has(n.id)) return false;
+      if (n.linkedMediaId && items.some((it) => it.id === n.linkedMediaId)) return false;
+      return true;
+    });
+  }, [meetingNotes, linkedNoteIds, items, showMeetingRecordings]);
+
   const folderCounts = useMemo(() => {
-    const map: Record<string, number> = { 'folder-all': items.length };
-    items.forEach((it) => {
+    const map: Record<string, number> = {
+      'folder-all': visibleItems.length + unifiedMeetingOnlyNotes.length,
+    };
+    visibleItems.forEach((it) => {
       map[it.folderId] = (map[it.folderId] || 0) + 1;
     });
+    unifiedMeetingOnlyNotes.forEach((n) => {
+      map[n.folderId] = (map[n.folderId] || 0) + 1;
+    });
     return map;
-  }, [items]);
+  }, [visibleItems, unifiedMeetingOnlyNotes]);
 
   const folderNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -170,10 +252,13 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((it) => {
+    return visibleItems.filter((it) => {
       if (selectedFolderId !== 'folder-all' && it.folderId !== selectedFolderId) {
         return false;
       }
+      if (sourceFilter === 'meeting' && it.sourceType !== 'recording') return false;
+      if (sourceFilter === 'import' && it.sourceType !== 'local' && it.sourceType !== 'link') return false;
+      if (sourceFilter === 'device') return false;
       if (!q) return true;
       return (
         it.fileName.toLowerCase().includes(q) ||
@@ -182,7 +267,27 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
         it.fullTranscript.toLowerCase().includes(q)
       );
     });
-  }, [items, selectedFolderId, searchQuery]);
+  }, [visibleItems, selectedFolderId, searchQuery, sourceFilter]);
+
+  const filteredMeetingOnlyNotes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return unifiedMeetingOnlyNotes.filter((n) => {
+      if (selectedFolderId !== 'folder-all' && n.folderId !== selectedFolderId) return false;
+      if (sourceFilter === 'import') return false;
+      if (sourceFilter === 'device' && n.source !== 'app-recording' && n.source !== 'hardware-card') return false;
+      if (sourceFilter === 'meeting' && (n.source === 'app-recording' || n.source === 'hardware-card' || n.source === 'media-import')) return false;
+      if (!q) return true;
+      return (
+        n.title.toLowerCase().includes(q) ||
+        n.manualNotes.toLowerCase().includes(q) ||
+        n.rawTranscript.some(
+          (s) =>
+            s.sourceText.toLowerCase().includes(q) ||
+            (s.translatedText || '').toLowerCase().includes(q)
+        )
+      );
+    });
+  }, [unifiedMeetingOnlyNotes, selectedFolderId, searchQuery, sourceFilter]);
 
   const selectedFolder = folders.find((f) => f.id === selectedFolderId) || folders[0];
   const billedMinutesPreview = Math.max(1, Math.ceil(Math.max(1, importDurationSec) / 60));
@@ -235,6 +340,15 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       durationSec: Math.max(1, importDurationSec),
       sourceType: importModalType || 'local',
       sourceUrl: importModalType === 'link' ? importUrl.trim() : undefined,
+      linkOptions:
+        importModalType === 'link'
+          ? {
+              targetLang: importLinkLang,
+              diarize: importDiarize,
+              downloadComments: importDownloadComments,
+              downloadAudio: importDownloadAudio,
+            }
+          : undefined,
     });
 
     if (!res.ok) {
@@ -466,561 +580,75 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   );
 
   return (
-    <div className="min-h-[calc(100vh-56px)] flex flex-col lg:flex-row relative">
-      {/* Column 1: Collapsible Folder Sidebar */}
-      {FolderSidebar}
+    <div className="min-h-screen flex flex-col lg:flex-row relative bg-[#F7F9FC]">
+      {/* Column 1: Collapsible Folder Sidebar (hidden in detail reading mode to prevent crowding) */}
+      {!activeItem && FolderSidebar}
 
-      {/* Collapse / Expand Sidebar Toggle Handle (Desktop) */}
-      <button
-        type="button"
-        onClick={() => setSidebarCollapsed((v) => !v)}
-        aria-label={sidebarCollapsed ? '展开文件夹' : '收起文件夹'}
-        className="hidden lg:flex items-center justify-center w-5 h-10 bg-white border border-slate-200/90 rounded-r-md shadow-2xs text-slate-400 hover:text-[#2563EB] absolute top-14 z-20 transition-all"
-        style={{ left: sidebarCollapsed ? 0 : 216 }}
-      >
-        {sidebarCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
-      </button>
+      {/* Collapse / Expand Sidebar Toggle Handle (Desktop overview mode only) */}
+      {!activeItem && (
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed((v) => !v)}
+          aria-label={sidebarCollapsed ? '展开文件夹' : '收起文件夹'}
+          className="hidden lg:flex items-center justify-center w-5 h-10 bg-white border border-slate-200/90 rounded-r-md shadow-2xs text-slate-400 hover:text-[#2563EB] absolute top-14 z-20 transition-all"
+          style={{ left: sidebarCollapsed ? 0 : 216 }}
+        >
+          {sidebarCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
+        </button>
+      )}
 
-      {/* Either 4-Column Detail Workspace OR Grid/List Overview */}
+      {/* Either spacious 2-Pane Detail Workspace OR Grid/List Overview */}
       {activeItem && resolvedDetail ? (
-        <div className="flex-1 min-w-0 flex flex-col lg:flex-row min-h-[calc(100vh-56px)] bg-white">
-          {/* Column 2: File List Rail */}
-          <section className="w-full lg:w-[272px] shrink-0 bg-[#F8FAFC] border-b lg:border-b-0 lg:border-r border-slate-200/80 flex flex-col max-h-[420px] lg:max-h-[calc(100vh-56px)]">
-            {/* Folder Header + Blue Close Button */}
-            <div className="px-3.5 pt-3.5 pb-2.5 flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 min-w-0">
-                <Folder className="w-4 h-4 text-slate-600 shrink-0" />
-                <span className="text-sm font-bold text-slate-900 truncate">
-                  {selectedFolder?.name}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveDetailId(null)}
-                title="返回列表视图"
-                className="w-7 h-7 rounded bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shrink-0 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Search Input */}
-            <div className="px-3.5 pb-3">
-              <div className="relative">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t.platform.searchFilePlaceholder}
-                  className="w-full h-8 pl-3 pr-8 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-[#2563EB]"
-                />
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-              </div>
-            </div>
-
-            {/* Scrollable File Cards */}
-            <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-2.5">
-              {filteredItems.map((item) => {
-                const isSelected = item.id === activeItem.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveDetailId(item.id)}
-                    className={`w-full text-left rounded-lg border p-3 transition-all space-y-2 ${
-                      isSelected
-                        ? 'bg-white border-[#2563EB] ring-1 ring-[#2563EB]/20 shadow-2xs'
-                        : 'bg-white border-slate-200/80 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900 truncate">
-                        {item.fileName}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 text-[10px] font-medium rounded shrink-0 ${
-                          item.status === '失败'
-                            ? 'bg-rose-50 text-rose-600'
-                            : 'bg-emerald-50 text-emerald-700'
-                        }`}
-                      >
-                        {item.status === '失败' ? '解析失败' : t.platform.statusSuccess}
-                      </span>
-                    </div>
-
-                    <p className="text-[11px] text-slate-500 leading-relaxed line-clamp-3">
-                      {item.transcriptExcerpt || '无内容'}
-                    </p>
-
-                    <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-                      <span>
-                        {t.platform.durationLabel}: {formatDurationLabel(item.durationSec)}
-                      </span>
-                      <span>{item.createdAt}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Bottom File Count */}
-            <div className="px-3.5 py-2.5 border-t border-slate-200/80 bg-[#F8FAFC] text-[11px] text-slate-500 flex items-center gap-1.5 tabular-nums">
-              <Mic className="w-3 h-3 text-slate-400" />
-              <span>
-                {t.platform.totalFilesPrefix}: {filteredItems.length}
-              </span>
-            </div>
-          </section>
-
-          {/* Column 3: Vertical Section Stepper Rail */}
-          <nav
-            aria-label="内容整理目录"
-            className="w-full lg:w-[124px] shrink-0 bg-[#F8FAFC] border-b lg:border-b-0 lg:border-r border-slate-200/80 px-2.5 py-4 flex lg:flex-col gap-1.5 overflow-x-auto"
-          >
-            {DETAIL_TABS.map((tab) => {
-              const active = detailTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => {
-                    setDetailTab(tab.key);
-                    setIsEditingText(false);
-                  }}
-                  className={`relative px-3 py-2 rounded-lg text-xs whitespace-nowrap flex items-center justify-between gap-2 transition-all shrink-0 ${
-                    active
-                      ? 'bg-white text-slate-900 font-bold shadow-2xs border border-slate-200/80'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/60 font-medium'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span
-                    className={`hidden lg:inline-block w-1.5 h-1.5 rounded-full transition-colors ${
-                      active ? 'bg-[#2563EB]' : 'bg-slate-300'
-                    }`}
-                  />
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Column 4: Main Document & Player Workspace */}
-          <main className="flex-1 min-w-0 flex flex-col bg-white">
-            {/* Top Title & Quick Actions Bar */}
-            <div className="px-6 py-3.5 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-medium shrink-0">
-                  {folderNameMap[activeItem.folderId] || '全部'}
-                </span>
-                <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                  {activeItem.title || activeItem.fileName}
-                </h1>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="px-2 py-1 rounded-md bg-[#EEF4FF] text-[#2563EB] text-[11px] font-mono font-semibold tabular-nums mr-1">
-                  -{activeItem.billedMinutes} {t.header.minutesUnit}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyDoc}
-                  title="复制当前内容"
-                  className="h-8 px-2.5 rounded-md border border-slate-200 hover:bg-slate-50 text-xs text-slate-600 inline-flex items-center gap-1"
-                >
-                  {copiedDoc ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      <span className="text-emerald-700">已复制</span>
-                    </>
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadDoc}
-                  title="导出 Markdown"
-                  className="h-8 w-8 rounded-md border border-slate-200 hover:bg-slate-50 text-slate-600 inline-flex items-center justify-center"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                </button>
-                {(detailTab === 'transcript' || detailTab === 'polished') && (
-                  <button
-                    type="button"
-                    onClick={() => setIsEditingText((v) => !v)}
-                    title={isEditingText ? '完成编辑' : '编辑文本'}
-                    className={`h-8 w-8 rounded-md border inline-flex items-center justify-center transition-colors ${
-                      isEditingText
-                        ? 'bg-[#EEF4FF] border-[#2563EB] text-[#2563EB]'
-                        : 'border-slate-200 hover:bg-slate-50 text-slate-600'
-                    }`}
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Audio Player & Source Link Row */}
-            <div className="px-6 py-3 border-b border-slate-200/70 bg-white flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-              {/* Left Audio Scrubber */}
-              <div className="flex-1 min-w-0 flex items-center gap-3">
-                <span className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
-                  {activeItem.sourceType === 'link' ? (
-                    <Link2 className="w-4 h-4" />
-                  ) : activeItem.sourceType === 'recording' ? (
-                    <Mic className="w-4 h-4" />
-                  ) : (
-                    <FileAudio className="w-4 h-4" />
-                  )}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => setIsPlaying((v) => !v)}
-                  aria-label={isPlaying ? '暂停播放' : '播放音频'}
-                  className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-900 text-white flex items-center justify-center shrink-0 transition-colors"
-                >
-                  {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPlaybackSec((s) => Math.max(0, s - 15))}
-                  title="快退 15 秒"
-                  className="text-slate-500 hover:text-slate-900 p-1 rounded shrink-0"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPlaybackSec((s) => Math.min(activeItem.durationSec, s + 15))
-                  }
-                  title="快进 15 秒"
-                  className="text-slate-500 hover:text-slate-900 p-1 rounded shrink-0"
-                >
-                  <RotateCw className="w-4 h-4" />
-                </button>
-
-                <input
-                  type="range"
-                  min={0}
-                  max={activeItem.durationSec}
-                  value={playbackSec}
-                  onChange={(e) => setPlaybackSec(Number(e.target.value))}
-                  aria-label="播放进度"
-                  className="flex-1 min-w-[120px] accent-[#2563EB] h-1.5 cursor-pointer"
-                />
-
-                <span className="text-xs font-mono text-slate-600 tabular-nums shrink-0">
-                  {formatClockTime(playbackSec)} / {formatClockTime(activeItem.durationSec)}
-                </span>
-              </div>
-
-              {/* Right Source Link + Copy */}
-              <div className="xl:w-[330px] shrink-0 flex flex-col gap-1 xl:pl-5 xl:border-l border-slate-200">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-[#2563EB] truncate font-mono">
-                    {resolvedDetail.shareLink}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(resolvedDetail.shareLink).catch(() => {});
-                      setCopiedLink(true);
-                      window.setTimeout(() => setCopiedLink(false), 1800);
-                    }}
-                    className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-[#2563EB] shrink-0 font-medium"
-                  >
-                    {copiedLink ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span className="text-emerald-700">已复制</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>复制</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  {activeItem.fileName} · {activeItem.createdAt}
-                </div>
-              </div>
-            </div>
-
-            {/* Rich Text Formatting Toolbar */}
-            <div className="px-6 py-2 border-b border-slate-200/70 bg-[#FAFBFD] flex items-center gap-1 flex-wrap text-slate-600">
-              <button
-                type="button"
-                onClick={() => setIsEditingText(false)}
-                title="还原阅读视图"
-                className="p-1.5 rounded hover:bg-slate-200/60"
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsEditingText(true)}
-                title="进入编辑模式"
-                className="p-1.5 rounded hover:bg-slate-200/60"
-              >
-                <Redo2 className="w-3.5 h-3.5" />
-              </button>
-              <span className="w-px h-4 bg-slate-200 mx-1" />
-              {['H', 'H1', 'H2', 'H3'].map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  onClick={() => handleInsertFormatting(`## `)}
-                  className="px-1.5 py-1 text-[11px] font-semibold rounded hover:bg-slate-200/60"
-                >
-                  {h}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => handleInsertFormatting('**重点** ')}
-                className="p-1.5 rounded hover:bg-slate-200/60"
-                title="加粗"
-              >
-                <Bold className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleInsertFormatting('*斜体* ')}
-                className="p-1.5 rounded hover:bg-slate-200/60"
-                title="斜体"
-              >
-                <Italic className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleInsertFormatting('~~删除~~ ')}
-                className="p-1.5 rounded hover:bg-slate-200/60"
-                title="删除线"
-              >
-                <Strikethrough className="w-3.5 h-3.5" />
-              </button>
-              <span className="w-px h-4 bg-slate-200 mx-1" />
-              <button
-                type="button"
-                onClick={() => handleInsertFormatting('- ')}
-                className="p-1.5 rounded hover:bg-slate-200/60"
-                title="无序列表"
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleInsertFormatting('1. ')}
-                className="p-1.5 rounded hover:bg-slate-200/60"
-                title="有序列表"
-              >
-                <ListOrdered className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setTextAlignCenter(false)}
-                className={`p-1.5 rounded hover:bg-slate-200/60 ${!textAlignCenter ? 'bg-slate-200/70 text-slate-900' : ''}`}
-                title="左对齐"
-              >
-                <AlignLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setTextAlignCenter(true)}
-                className={`p-1.5 rounded hover:bg-slate-200/60 ${textAlignCenter ? 'bg-slate-200/70 text-slate-900' : ''}`}
-                title="居中对齐"
-              >
-                <AlignCenter className="w-3.5 h-3.5" />
-              </button>
-              <span className="w-px h-4 bg-slate-200 mx-1" />
-              <button
-                type="button"
-                onClick={handleDownloadDoc}
-                className="p-1.5 rounded hover:bg-slate-200/60 inline-flex items-center gap-1 text-[11px]"
-                title="导出 Markdown"
-              >
-                <FileText className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Scrollable Document Body */}
-            <div className="flex-1 overflow-y-auto px-7 sm:px-10 py-6 bg-white">
-              {detailTab === 'transcript' && (
-                <div className={`max-w-4xl space-y-4 ${textAlignCenter ? 'text-center mx-auto' : ''}`}>
-                  {isEditingText ? (
-                    <textarea
-                      value={activeItem.fullTranscript}
-                      onChange={(e) =>
-                        onUpdateMediaItem(activeItem.id, {
-                          fullTranscript: e.target.value,
-                          transcriptExcerpt: e.target.value.slice(0, 90),
-                        })
-                      }
-                      rows={18}
-                      className="w-full p-4 text-sm text-slate-800 leading-7 bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB]"
-                    />
-                  ) : (
-                    activeItem.fullTranscript
-                      .split(/\n+/)
-                      .filter(Boolean)
-                      .map((para, idx) => (
-                        <p key={idx} className="text-[14px] text-slate-800 leading-7">
-                          {para}
-                        </p>
-                      ))
-                  )}
-                </div>
-              )}
-
-              {detailTab === 'highlights' && (
-                <div className="max-w-3xl space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-2">
-                    <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                    <span>核心重点与时间戳溯源（点击时间可定位音频播放）</span>
-                  </div>
-                  {resolvedDetail.highlights.map((hl, idx) => (
-                    <div
-                      key={idx}
-                      className="p-4 rounded-xl bg-[#F8FAFC] border border-slate-200/80 flex items-start gap-3"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPlaybackSec(hl.timeSec);
-                          setIsPlaying(true);
-                        }}
-                        className="px-2 py-0.5 rounded bg-[#EEF4FF] text-[#2563EB] font-mono text-[11px] font-semibold shrink-0 hover:bg-blue-100 tabular-nums"
-                      >
-                        {hl.time}
-                      </button>
-                      <p className="text-sm text-slate-800 leading-relaxed">{hl.text}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {detailTab === 'notes' && (
-                <div className="max-w-3xl space-y-3">
-                  <div className="text-xs font-semibold text-slate-500">
-                    个人笔记（修改后自动保存）
-                  </div>
-                  <textarea
-                    value={activeItem.notes || ''}
-                    onChange={(e) => onUpdateMediaItem(activeItem.id, { notes: e.target.value })}
-                    placeholder="在此记录会议待办、关键决策或个人批注..."
-                    rows={14}
-                    className="w-full p-4 text-sm text-slate-800 leading-7 bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-              )}
-
-              {detailTab === 'diarization' && (
-                <div className="max-w-3xl space-y-4">
-                  {resolvedDetail.speakerSegments.map((seg, idx) => (
-                    <div
-                      key={seg.id}
-                      className="p-4 rounded-xl border border-slate-200/80 bg-[#FAFBFD] space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center ${
-                              idx % 2 === 0
-                                ? 'bg-[#EEF4FF] text-[#2563EB]'
-                                : 'bg-emerald-50 text-emerald-700'
-                            }`}
-                          >
-                            {seg.speaker.slice(0, 1)}
-                          </span>
-                          <span className="text-xs font-bold text-slate-900">{seg.speaker}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPlaybackSec(seg.timeSec);
-                            setIsPlaying(true);
-                          }}
-                          className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-mono text-[#2563EB] hover:bg-[#EEF4FF] tabular-nums"
-                        >
-                          {seg.time}
-                        </button>
-                      </div>
-                      <p className="text-sm text-slate-700 leading-relaxed pl-8">{seg.text}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {detailTab === 'speaker-summary' && (
-                <div className="max-w-3xl space-y-4">
-                  {resolvedDetail.speakerSummaries.map((sp, idx) => (
-                    <div
-                      key={idx}
-                      className="p-5 rounded-xl border border-slate-200/80 bg-white shadow-2xs space-y-2"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-slate-900">{sp.speaker}</span>
-                        {sp.role && (
-                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px]">
-                            {sp.role}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-sm text-slate-700 leading-relaxed">{sp.summary}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {detailTab === 'polished' && (
-                <div className="max-w-3xl space-y-4">
-                  {isEditingText ? (
-                    <textarea
-                      value={resolvedDetail.polishedArticle}
-                      onChange={(e) =>
-                        onUpdateMediaItem(activeItem.id, { polishedArticle: e.target.value })
-                      }
-                      rows={18}
-                      className="w-full p-4 text-sm text-slate-800 leading-7 bg-[#FAFBFD] border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB]"
-                    />
-                  ) : (
-                    resolvedDetail.polishedArticle
-                      .split(/\n+/)
-                      .filter(Boolean)
-                      .map((para, idx) => (
-                        <p key={idx} className="text-[14px] text-slate-800 leading-7">
-                          {para}
-                        </p>
-                      ))
-                  )}
-                </div>
-              )}
-            </div>
-          </main>
-        </div>
+        <MediaDetailWorkspace
+          item={activeItem}
+          folders={folders}
+          items={filteredItems}
+          templates={templates}
+          resolvedDetail={resolvedDetail}
+          folderName={folderNameMap[activeItem.folderId] || selectedFolder?.name || '全部文件'}
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          onBack={() => setActiveDetailId(null)}
+          onSelectItem={(id) => setActiveDetailId(id)}
+          onUpdateItem={onUpdateMediaItem}
+          onCreateCustomTemplate={(tpl) => onCreateCustomTemplate?.(tpl)}
+          onOpenInAiNotes={onOpenInAiNotes}
+          onStartAiRecordingInFolder={onStartAiRecordingInFolder}
+          isLinked={Boolean(linkedNoteIds?.[activeItem.id] || activeItem.linkedNoteId)}
+        />
       ) : (
         /* Overview Grid / List Mode */
         <main className="flex-1 px-6 py-6 flex flex-col gap-5 min-w-0">
           {/* Top Action Bar */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <h1 className="text-lg font-bold text-slate-900 truncate">{selectedFolder?.name}</h1>
+              <h1 className="text-lg font-bold text-slate-900 truncate">
+                {selectedFolder?.id === 'folder-all' ? '全部文件' : selectedFolder?.name}
+              </h1>
               <span className="text-xs text-slate-400 tabular-nums shrink-0">
-                {t.platform.totalFilesPrefix}: {filteredItems.length}
+                {t.platform.totalFilesPrefix}: {filteredItems.length + filteredMeetingOnlyNotes.length}
               </span>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              {onStartAiRecordingInFolder && (
+                <button
+                  type="button"
+                  onClick={() => onStartAiRecordingInFolder(selectedFolderId)}
+                  className="h-9 px-3.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  新建会议记录
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleOpenImport('local')}
-                className="h-9 px-3.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                className={`h-9 px-3.5 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 transition-colors ${
+                  onStartAiRecordingInFolder
+                    ? 'text-slate-700 bg-white hover:bg-slate-50 border border-slate-200'
+                    : 'text-white bg-[#2563EB] hover:bg-[#1D4ED8] font-semibold'
+                }`}
               >
                 <Upload className="w-3.5 h-3.5" />
                 {t.platform.localImport}
@@ -1044,20 +672,75 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
             </div>
           </div>
 
-          {/* Search + View Toggle */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t.platform.searchFilePlaceholder}
-                className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-blue-600"
-              />
+          {/* Search + Source Filter Chips + View Toggle */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 flex-1 min-w-[260px] flex-wrap">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索会议记录、导入音视频、APP或硬件录音..."
+                  className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="inline-flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200/80 text-[11px]">
+                {(
+                  [
+                    ['all', '全部来源'],
+                    ['meeting', '实时会议'],
+                    ['import', '导入音视频'],
+                    ['device', 'APP / 硬件'],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setSourceFilter(k)}
+                    className={`h-7 px-2.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                      sourceFilter === k
+                        ? 'bg-[#EEF4FF] text-[#2563EB]'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {onToggleShowMeetingRecordings && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showMeetingRecordings}
+                  onClick={onToggleShowMeetingRecordings}
+                  title="默认将会议录音仅保留在 AI 会议笔记；开启后可在此统一查看与处理，不重复存储或计费"
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    showMeetingRecordings
+                      ? 'bg-[#EEF4FF] border-[#2563EB]/40 text-[#2563EB]'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span
+                    className={`w-6 h-3.5 rounded-full p-0.5 transition-colors inline-flex items-center ${
+                      showMeetingRecordings ? 'bg-[#2563EB] justify-end' : 'bg-slate-300 justify-start'
+                    }`}
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-white shadow-xs" />
+                  </span>
+                  <span>显示会议录音</span>
+                  {!showMeetingRecordings && hiddenMeetingCount > 0 && (
+                    <span className="text-[10px] text-slate-400 tabular-nums">
+                      ({hiddenMeetingCount})
+                    </span>
+                  )}
+                </button>
+              )}
+
               <div className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-lg">
                 <button
                   type="button"
@@ -1083,79 +766,284 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
             </div>
           </div>
 
+          {!showMeetingRecordings && hiddenMeetingCount > 0 && (
+            <div className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>
+                已默认隐藏 {hiddenMeetingCount} 条会议录音（保存在 AI 会议笔记，两者共享底层文件、不重复存储或计费）。
+              </span>
+              {onToggleShowMeetingRecordings && (
+                <button
+                  type="button"
+                  onClick={onToggleShowMeetingRecordings}
+                  className="text-[#2563EB] hover:underline font-medium shrink-0"
+                >
+                  展开查看
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Unified Meeting Records Band (reuses the same folders, Ask VAMX & AI note tools) */}
+          {filteredMeetingOnlyNotes.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-medium text-slate-400 px-0.5">
+                会议记录 / APP 与硬件同步（{filteredMeetingOnlyNotes.length}）
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                {filteredMeetingOnlyNotes.map((note) => {
+                  const srcLabel =
+                    note.source === 'hardware-card'
+                      ? '硬件录音'
+                      : note.source === 'app-recording'
+                      ? 'APP录音'
+                      : note.source === 'interpretation-archive'
+                      ? '同传归档'
+                      : note.source === 'media-import'
+                      ? '音视频导入'
+                      : note.source === 'text-note'
+                      ? '文字笔记'
+                      : '实时会议';
+                  return (
+                    <button
+                      key={note.id}
+                      type="button"
+                      onClick={() => onOpenMeetingNote?.(note.id)}
+                      className="text-left bg-white hover:bg-[#FAFBFD] rounded-xl border border-slate-200/85 hover:border-blue-300 px-4 py-3 flex items-center justify-between gap-3 transition-all"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-[#0F172A] truncate">
+                            {note.title}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#EEF4FF] text-[#2563EB] text-[10px] font-medium shrink-0">
+                            {srcLabel}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 flex items-center gap-1.5 truncate">
+                          <span>{folderNameMap[note.folderId] || '会议记录'}</span>
+                          <span>·</span>
+                          <span>{formatDurationLabel(note.durationSec || 60)}</span>
+                          <span>·</span>
+                          <span>{note.timeLabel}</span>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Grid or List View */}
           {viewMode === 'grid' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {filteredItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveDetailId(item.id);
-                    setDetailTab('transcript');
-                  }}
-                  className="text-left bg-white rounded-xl border border-slate-200/90 hover:border-blue-300 hover:shadow-sm p-4 flex flex-col justify-between gap-3 transition-all h-[224px]"
-                >
-                  <div className="space-y-2.5 min-h-0 flex-1 overflow-hidden">
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900 truncate">{item.fileName}</span>
-                      <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 text-emerald-700 shrink-0">
-                        {t.platform.statusSuccess}
-                      </span>
+              {filteredItems.map((item) => {
+                const isLinked = Boolean(linkedNoteIds?.[item.id] || item.linkedNoteId);
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => {
+                      setActiveDetailId(item.id);
+                      setDetailTab('transcript');
+                    }}
+                    className="text-left bg-white rounded-xl border border-slate-200/90 hover:border-blue-300 hover:shadow-sm p-4 flex flex-col justify-between gap-3 transition-all h-[236px] cursor-pointer group"
+                  >
+                    <div className="space-y-2 min-h-0 flex-1 overflow-hidden">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 truncate">
+                          {item.title || item.fileName}
+                        </span>
+                        <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 text-emerald-700 shrink-0">
+                          {t.platform.statusSuccess}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                        <span>{folderNameMap[item.folderId] || '全部'}</span>
+                        {isLinked && (
+                          <span className="px-1.5 py-0.2 rounded bg-[#EEF4FF] text-[#2563EB] font-medium">
+                            已关联AI笔记
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-4">
+                        {item.transcriptExcerpt}
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-600 leading-relaxed line-clamp-5">
-                      {item.transcriptExcerpt}
-                    </p>
-                  </div>
 
-                  <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0">
-                    <span>
-                      {t.platform.durationLabel}: {formatDurationLabel(item.durationSec)}
-                    </span>
-                    <span className="font-mono font-medium text-[#2563EB]">
-                      -{item.billedMinutes} {t.header.minutesUnit}
-                    </span>
+                    <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0 gap-2">
+                      <span>{formatDurationLabel(item.durationSec)}</span>
+                      <div className="flex items-center gap-2">
+                        {onOpenInAiNotes && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenInAiNotes(item);
+                            }}
+                            className="text-[11px] font-medium text-[#2563EB] hover:underline"
+                          >
+                            AI 笔记
+                          </button>
+                        )}
+                        <span className="font-mono font-medium text-slate-500">
+                          -{item.billedMinutes}{t.header.minutesUnit}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                </button>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="bg-white rounded-xl border border-slate-200/90 overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-100 text-slate-500">
-                    <th className="py-3 px-4 font-medium">文件名</th>
-                    <th className="py-3 px-4 font-medium">{t.platform.durationLabel}</th>
-                    <th className="py-3 px-4 font-medium">{t.platform.billedMinLabel}</th>
-                    <th className="py-3 px-4 font-medium">创建时间</th>
-                    <th className="py-3 px-4 font-medium">状态</th>
+                  <tr className="border-b border-slate-100 text-slate-500 bg-slate-50/60">
+                    <th className="py-3 px-4 font-medium">文件名称</th>
+                    <th className="py-3 px-3 font-medium">来源</th>
+                    <th className="py-3 px-3 font-medium">{t.platform.durationLabel}</th>
+                    <th className="py-3 px-3 font-medium">状态</th>
+                    <th className="py-3 px-3 font-medium">创建时间</th>
+                    <th className="py-3 px-4 font-medium text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredItems.map((item) => (
-                    <tr
-                      key={item.id}
-                      onClick={() => {
-                        setActiveDetailId(item.id);
-                        setDetailTab('transcript');
-                      }}
-                      className="hover:bg-slate-50 cursor-pointer"
-                    >
-                      <td className="py-3 px-4 font-semibold text-slate-900">{item.fileName}</td>
-                      <td className="py-3 px-4 text-slate-600 tabular-nums">
-                        {formatDurationLabel(item.durationSec)}
-                      </td>
-                      <td className="py-3 px-4 font-mono font-semibold text-[#2563EB] tabular-nums">
-                        -{item.billedMinutes} {t.header.minutesUnit}
-                      </td>
-                      <td className="py-3 px-4 text-slate-500 tabular-nums">{item.createdAt}</td>
-                      <td className="py-3 px-4">
-                        <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-emerald-50 text-emerald-700">
-                          {t.platform.statusSuccess}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredItems.map((item) => {
+                    const isLinked = Boolean(linkedNoteIds?.[item.id] || item.linkedNoteId);
+                    const sourceLabel =
+                      item.sourceType === 'link'
+                        ? '链接导入'
+                        : item.sourceType === 'recording'
+                        ? '录音导入'
+                        : '本地导入';
+                    return (
+                      <tr
+                        key={item.id}
+                        onClick={() => {
+                          if (renamingId === item.id) return;
+                          setActiveDetailId(item.id);
+                          setDetailTab('transcript');
+                        }}
+                        className="hover:bg-slate-50/80 cursor-pointer"
+                      >
+                        <td className="py-3 px-4 min-w-[220px]">
+                          {renamingId === item.id ? (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const clean = renamingValue.trim();
+                                if (clean) onUpdateMediaItem(item.id, { title: clean, fileName: clean });
+                                setRenamingId(null);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex items-center gap-1.5"
+                            >
+                              <input
+                                type="text"
+                                autoFocus
+                                value={renamingValue}
+                                onChange={(e) => setRenamingValue(e.target.value)}
+                                className="h-7 px-2 border border-blue-400 rounded text-xs flex-1 focus:outline-none"
+                              />
+                              <button type="submit" className="h-7 px-2 rounded bg-[#2563EB] text-white text-[11px]">
+                                保存
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRenamingId(null)}
+                                className="h-7 px-2 rounded border border-slate-200 text-slate-600 text-[11px]"
+                              >
+                                取消
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="space-y-0.5">
+                              <div className="font-semibold text-[#2563EB] hover:underline truncate max-w-[320px]">
+                                {item.title || item.fileName}
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                                <span>{folderNameMap[item.folderId] || '全部'}</span>
+                                {isLinked && (
+                                  <span className="px-1.5 py-0.2 rounded bg-[#EEF4FF] text-[#2563EB] font-medium">
+                                    已关联AI笔记
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap text-slate-600">
+                          <span className="inline-flex items-center gap-1">
+                            {item.sourceType === 'link' ? (
+                              <Link2 className="w-3 h-3 text-blue-500" />
+                            ) : item.sourceType === 'recording' ? (
+                              <Mic className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <FileAudio className="w-3 h-3 text-amber-500" />
+                            )}
+                            {sourceLabel}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-slate-600 tabular-nums whitespace-nowrap">
+                          {formatDurationLabel(item.durationSec)}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-emerald-50 text-emerald-700">
+                            {t.platform.statusSuccess}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap">
+                          {item.createdAt}
+                        </td>
+                        <td
+                          className="py-3 px-4 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-2.5 text-[11px] font-medium">
+                            {onOpenInAiNotes && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenInAiNotes(item)}
+                                className="text-stone-800 hover:text-[#2563EB] inline-flex items-center gap-0.5"
+                              >
+                                <FileText className="w-3 h-3" />
+                                AI笔记
+                              </button>
+                            )}
+                            {onAskInVamx && (
+                              <button
+                                type="button"
+                                onClick={() => onAskInVamx(item)}
+                                className="text-[#2563EB] hover:underline"
+                              >
+                                问AI
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingId(item.id);
+                                setRenamingValue(item.title || item.fileName);
+                              }}
+                              className="text-slate-500 hover:text-slate-900"
+                            >
+                              重命名
+                            </button>
+                            {onDeleteMediaItem && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteMediaItem(item.id)}
+                                className="text-rose-500 hover:text-rose-700"
+                              >
+                                删除
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1208,17 +1096,86 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 </div>
               )}
 
+              {importModalType === 'recording' && onStartAiRecordingInFolder && (
+                <div className="p-3.5 rounded-xl bg-[#EEF4FF] border border-blue-200 space-y-2 text-xs">
+                  <div className="font-semibold text-[#1E3A8A] flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+                    推荐：使用 AI 会议实时记录（含悬浮转写与问答）
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    直接在当前文件夹「{folderNameMap[importFolderId] || '会议记录'}」发起系统音频/麦克风实时录音、实时翻译、人工笔记、重点标记与 Ask VAMX 问答，结束后自动统一归入全部文件。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fid = importFolderId;
+                      setImportModalType(null);
+                      onStartAiRecordingInFolder(fid);
+                    }}
+                    className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Mic className="w-3.5 h-3.5 text-white" />
+                    立即开启 AI 会议记录
+                  </button>
+                </div>
+              )}
+
               {importModalType === 'link' && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    {t.platform.modalUrlLabel}
-                  </label>
-                  <input
-                    type="url"
-                    value={importUrl}
-                    onChange={(e) => setImportUrl(e.target.value)}
-                    className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                  />
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                      {t.platform.modalUrlLabel}
+                    </label>
+                    <input
+                      type="url"
+                      value={importUrl}
+                      onChange={(e) => setImportUrl(e.target.value)}
+                      placeholder="支持抖音、B站、快手、YouTube、Facebook、Twitter 公开链接"
+                      className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-600">目标语言</span>
+                    <select
+                      value={importLinkLang}
+                      onChange={(e) => setImportLinkLang(e.target.value)}
+                      className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
+                    >
+                      <option value="auto">不确定 / 混合</option>
+                      <option value="zh">中文</option>
+                      <option value="en">English</option>
+                      <option value="vi">Tiếng Việt</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1.5 text-xs text-slate-600">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importDiarize}
+                        onChange={(e) => setImportDiarize(e.target.checked)}
+                        className="rounded border-slate-300 text-[#2563EB]"
+                      />
+                      发言人区分及发言总结（适用于会议分析与总结）
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importDownloadComments}
+                        onChange={(e) => setImportDownloadComments(e.target.checked)}
+                        className="rounded border-slate-300 text-[#2563EB]"
+                      />
+                      下载评论（仅适用于 YouTube）
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importDownloadAudio}
+                        onChange={(e) => setImportDownloadAudio(e.target.checked)}
+                        className="rounded border-slate-300 text-[#2563EB]"
+                      />
+                      同时下载音频文件
+                    </label>
+                  </div>
                 </div>
               )}
 

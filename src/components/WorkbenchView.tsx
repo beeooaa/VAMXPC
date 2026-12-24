@@ -50,9 +50,11 @@ import {
 } from '../data/vamxSpec';
 import { useI18n } from '../i18n/I18nContext';
 import {
+  BillingConfig,
   CaptionMode,
   InterpretationRoom,
   LangCode,
+  MeteredServiceKey,
   ProjectionDisplaySettings,
   RoleType,
   SpeakerInvite,
@@ -60,8 +62,10 @@ import {
   UtteranceSegment,
 } from '../types/vamx';
 import { audioEngine } from '../utils/audioEngine';
+import { DEFAULT_BILLING_CONFIG, getThresholdAlertLevel } from '../utils/billingEngine';
 import { AudienceExperienceView } from './AudienceExperienceView';
 import { QrCodeDisplay, buildRoomJoinUrl } from './QrCodeDisplay';
+import { QuickRechargeModal } from './QuickRechargeModal';
 
 interface WorkbenchViewProps {
   rooms: InterpretationRoom[];
@@ -75,6 +79,17 @@ interface WorkbenchViewProps {
     detail: string
   ) => void;
   onGoToArchive: () => void;
+  billingConfig?: BillingConfig;
+  availableMinutes?: number;
+  onDeductMinutes?: (params: {
+    serviceKey: MeteredServiceKey;
+    rawMinutes: number;
+    rawDurationSec: number;
+    sessionKey: string;
+    title: string;
+    detailPrefix?: string;
+  }) => { ok: boolean; consumedMin: number; breakdownText?: string };
+  onBuyMinutesPack?: (minutes: number, priceLabel: string) => void;
 }
 
 interface SpeechRecognitionInstance {
@@ -145,6 +160,10 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   onUpdateRoom,
   onRecordAudit,
   onGoToArchive,
+  billingConfig = DEFAULT_BILLING_CONFIG,
+  availableMinutes = 3000,
+  onDeductMinutes,
+  onBuyMinutesPack,
 }) => {
   const { locale, t, statusName, roleName } = useI18n();
   const currentOrgId = activeActorContext === 'org-b-admin' ? 'org-b' : 'org-a';
@@ -225,6 +244,20 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     DEFAULT_PROJECTION_SETTINGS
   );
   const [showFloatingCaption, setShowFloatingCaption] = useState(false);
+  const [showRechargeModal, setShowRechargeModal] = useState(false);
+  const [dismissedWarnLevel, setDismissedWarnLevel] = useState<30 | 10 | 5 | null>(null);
+  const [activeInterpSec, setActiveInterpSec] = useState(0);
+  const [interpSummary, setInterpSummary] = useState<{
+    roomName: string;
+    durationSec: number;
+    consumedMin: number;
+    multiplier: number;
+    reason?: string;
+  } | null>(null);
+  const interpSessionKeyRef = useRef<string>('');
+  const interpMultiplier = billingConfig.multipliers.interpretation;
+  const estInterpRemainingMin =
+    interpMultiplier > 0 ? Math.floor(Math.max(0, availableMinutes) / interpMultiplier) : availableMinutes;
   const projectionContainerRef = useRef<HTMLDivElement | null>(null);
   const projectionScrollRef = useRef<HTMLDivElement | null>(null);
   const projectionIdleTimerRef = useRef<number | null>(null);
@@ -618,8 +651,72 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     );
   };
 
+  // Track actual active interpretation duration (stops immediately when paused or ended)
+  useEffect(() => {
+    if (!room || room.status !== '直播中') return;
+    if (!interpSessionKeyRef.current) {
+      interpSessionKeyRef.current = `interp-${room.id}-${Date.now()}`;
+    }
+    const timer = window.setInterval(() => {
+      setActiveInterpSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [room?.id, room?.status]);
+
+  const interpWarnLevel =
+    room?.status === '直播中'
+      ? getThresholdAlertLevel(estInterpRemainingMin, billingConfig.warningThresholdsMin)
+      : null;
+
+  // Non-blocking auto-pause when balance hits zero (keeps all transcripts & viewing intact)
+  useEffect(() => {
+    if (!room || room.status !== '直播中' || interpMultiplier <= 0) return;
+    if (availableMinutes <= 0) {
+      onUpdateRoom(room.id, (prev) => ({ ...prev, status: '暂停' }));
+      setInterpreterBroadcasting(false);
+      setInterpSummary({
+        roomName: room.name,
+        durationSec: activeInterpSec,
+        consumedMin: 0,
+        multiplier: interpMultiplier,
+        reason: '额度已耗尽，已自动暂停同传计费服务（已有录音、字幕与纪要完整保留，支持查看与导出）',
+      });
+      setShowRechargeModal(true);
+    }
+  }, [availableMinutes, room?.id, room?.status, interpMultiplier, activeInterpSec, onUpdateRoom]);
+
+  const settleInterpretationUsage = (durationSec: number, label: string) => {
+    if (durationSec <= 0 || !onDeductMinutes) return;
+    const rawMin = Math.max(1, Math.ceil(durationSec / 60));
+    const key = interpSessionKeyRef.current || `interp-${room.id}-${Date.now()}`;
+    const res = onDeductMinutes({
+      serviceKey: 'interpretation',
+      rawMinutes: rawMin,
+      rawDurationSec: durationSec,
+      sessionKey: `${key}-${rawMin}`,
+      title: `会议同声传译 · ${label}`,
+      detailPrefix: `实际开启时长 ${Math.floor(durationSec / 60)}分${durationSec % 60}秒（不按人数/语言数叠加）`,
+    });
+    setInterpSummary({
+      roomName: label,
+      durationSec,
+      consumedMin: res.consumedMin,
+      multiplier: interpMultiplier,
+    });
+  };
+
   const executeStartOrResume = () => {
     const nextStatus = room.status === '待开始' || room.status === '暂停' ? '直播中' : '暂停';
+    if (nextStatus === '直播中' && interpMultiplier > 0 && availableMinutes < interpMultiplier) {
+      setShowRechargeModal(true);
+      showToast('当前 AI 服务分钟不足，充值后即可开启同传（历史字幕与导出不受影响）');
+      return;
+    }
+    if (nextStatus === '直播中' && !interpSessionKeyRef.current) {
+      interpSessionKeyRef.current = `interp-${room.id}-${Date.now()}`;
+      setDismissedWarnLevel(null);
+      setInterpSummary(null);
+    }
     onUpdateRoom(room.id, (prev) => ({
       ...prev,
       status: nextStatus,
@@ -632,6 +729,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         recognitionRef.current?.stop();
         setIsVoiceListening(false);
         setInterimSpeech('');
+      }
+      if (activeInterpSec > 0) {
+        settleInterpretationUsage(activeInterpSec, room.name);
       }
     }
     if (nextStatus === '直播中' && isHumanInterp) {
@@ -837,6 +937,11 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     setInterimSpeech('');
     setShowEndConfirmModal(false);
     audioEngine.stopAllTones();
+    if (activeInterpSec > 0) {
+      settleInterpretationUsage(activeInterpSec, room.name);
+      setActiveInterpSec(0);
+      interpSessionKeyRef.current = '';
+    }
     const endedTs = formatCurrentTimestamp();
     const allowAudioRecording = room.recordingEnabled === true;
 
@@ -2061,6 +2166,81 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   </button>
                 )}
               </div>
+            </div>
+
+            {/* Unified Simultaneous Interpretation Billing Rule + Non-Blocking Warning */}
+            <div className="space-y-1.5 pt-1">
+              <div className="px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-slate-200/75 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-600">
+                  扣费标准：<strong className="text-[#2563EB] font-mono">{interpMultiplier} AI 服务分钟 / 分钟</strong>
+                  （按实际开启时长计费，不按听众人数或目标语言数量叠加，切换语言不额外扣费，暂停/结束即停）
+                </span>
+                <span className="flex items-center gap-2.5 tabular-nums text-slate-500 shrink-0">
+                  {activeInterpSec > 0 && (
+                    <span className="font-mono text-emerald-700">
+                      本次已开启 {Math.floor(activeInterpSec / 60)}:{String(activeInterpSec % 60).padStart(2, '0')}
+                    </span>
+                  )}
+                  <span>
+                    余额 <strong className="font-mono text-[#0F172A]">{availableMinutes.toLocaleString()}</strong> 分
+                    （≈同传 <strong className="font-mono text-[#2563EB]">{estInterpRemainingMin}</strong> 分）
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowRechargeModal(true)}
+                    className="font-semibold text-[#2563EB] hover:underline"
+                  >
+                    充值
+                  </button>
+                </span>
+              </div>
+
+              {interpWarnLevel && dismissedWarnLevel !== interpWarnLevel && (
+                <div
+                  className={`px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    interpWarnLevel <= 5
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  <span>
+                    提醒：预计剩余同传时长不足 <strong>{interpWarnLevel} 分钟</strong>（不中断会议），可立即充值继续使用。
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowRechargeModal(true)}
+                      className="h-6 px-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold"
+                    >
+                      立即充值
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDismissedWarnLevel(interpWarnLevel)}
+                      className="text-[11px] opacity-70 hover:opacity-100"
+                    >
+                      关闭
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {interpSummary && (
+                <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span>
+                    {interpSummary.reason
+                      ? interpSummary.reason
+                      : `同传已结算（${interpSummary.roomName}）：实际开启 ${Math.floor(interpSummary.durationSec / 60)}分${interpSummary.durationSec % 60}秒，按 ${interpSummary.multiplier}x 共消耗 ${interpSummary.consumedMin} AI 服务分钟。`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setInterpSummary(null)}
+                    className="text-[11px] text-emerald-700 hover:underline shrink-0"
+                  >
+                    知道了
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Second Row: Streamlined Role-Scoped Action Toolbar + Non-Squeezing Remote Speaker Queue on Right */}
@@ -4777,6 +4957,19 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
             </div>
           )}
         </main>
+      )}
+
+      {onBuyMinutesPack && (
+        <QuickRechargeModal
+          isOpen={showRechargeModal}
+          config={billingConfig}
+          contextHint="充值完成后立即到账，可在不退出当前同传会议的情况下继续使用。"
+          onClose={() => setShowRechargeModal(false)}
+          onBuyPack={(mins, price) => {
+            onBuyMinutesPack(mins, price);
+            showToast(`已充值 +${mins.toLocaleString()} 分钟，当前同传会议可无缝继续`);
+          }}
+        />
       )}
     </div>
   );

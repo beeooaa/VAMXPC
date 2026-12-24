@@ -21,6 +21,7 @@ export type CaptionMode = 'bilingual' | 'source' | 'target';
 export type OrgId = 'org-a' | 'org-b';
 
 export type TopSection =
+  | 'ai-notes'
   | 'realtime-translate'
   | 'workbench'
   | 'media-assistant'
@@ -71,25 +72,93 @@ export interface RealtimeTranslationSettings {
 }
 
 export type PlanTier = 'free' | 'pro';
+export type BillingCycle = 'monthly' | 'yearly';
+export type QuotaBucketSource = 'free' | 'membership' | 'topup' | 'referral' | 'legacy';
+export type MeteredServiceKey =
+  | 'transcription'
+  | 'realtimeText'
+  | 'realtimeVoice'
+  | 'interpretation'
+  | 'askVamx'
+  | 'summaryFirst'
+  | 'summaryRegenerate';
+
+export interface QuotaBucket {
+  id: string;
+  source: QuotaBucketSource;
+  label: string;
+  totalMin: number;
+  remainingMin: number;
+  /** YYYY-MM-DD expiry date, or null for permanent bucket (consumed last). */
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface BillingTopupPack {
+  id: string;
+  minutes: number;
+  priceCny: number;
+  label: string;
+}
+
+export interface BillingMultipliers {
+  transcription: number;
+  realtimeText: number;
+  realtimeVoice: number;
+  interpretation: number;
+  askVamx: number;
+  summaryFirst: number;
+  summaryRegenerate: number;
+}
+
+export interface BillingConfig {
+  version: string;
+  note: string;
+  freeMonthlyMin: number;
+  proMonthlyPriceCny: number;
+  proYearlyPriceCny: number;
+  proMonthlyMin: number;
+  topupValidityMonths: number;
+  topupPacks: BillingTopupPack[];
+  multipliers: BillingMultipliers;
+  warningThresholdsMin: [number, number, number];
+}
+
+export type TestPersonaKey =
+  | 'free'
+  | 'pro-monthly'
+  | 'pro-yearly'
+  | 'topup-only'
+  | 'expired'
+  | 'exhausted';
 
 export interface QuotaTransaction {
   id: string;
   timestamp: string;
-  type: 'deduct' | 'topup' | 'referral' | 'monthly-grant';
-  bucket: 'monthly' | 'permanent';
+  type: 'deduct' | 'topup' | 'referral' | 'monthly-grant' | 'upgrade' | 'expire' | 'legacy-migrate';
+  bucket: 'monthly' | 'permanent' | 'topup' | 'legacy';
   minutesDelta: number; // negative for deduct, positive for grants/topups
   balanceAfterMin: number;
   title: string;
   detail?: string;
+  serviceKey?: MeteredServiceKey;
+  rawDurationSec?: number;
+  multiplier?: number;
+  sessionKey?: string;
 }
 
 export interface QuotaState {
   planTier: PlanTier;
+  billingCycle?: BillingCycle;
   monthlyTotalMin: number;
   monthlyUsedMin: number;
   monthlyResetDate: string;
   planExpiresAt: string;
   permanentBonusMin: number;
+  buckets?: QuotaBucket[];
+  processedSessionKeys?: string[];
+  legacyPoints?: number;
+  legacyNote?: string;
   ledger: QuotaTransaction[];
 }
 
@@ -138,6 +207,24 @@ export interface MediaTranscriptItem {
   speakerSegments?: MediaSpeakerSegment[];
   speakerSummaries?: MediaSpeakerSummary[];
   polishedArticle?: string;
+  enhancedMarkdown?: string;
+  appliedTemplateId?: string;
+  appliedTemplateName?: string;
+  askHistory?: Array<{
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    createdAt: string;
+    citations?: Array<{ sourceTitle: string; timestamp?: string; quote: string }>;
+    suggestedFollowUps?: string[];
+  }>;
+  linkedNoteId?: string;
+  linkOptions?: {
+    diarize?: boolean;
+    downloadComments?: boolean;
+    downloadAudio?: boolean;
+    targetLang?: string;
+  };
 }
 
 export interface ReferralRecord {

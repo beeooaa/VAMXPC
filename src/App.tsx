@@ -5,11 +5,26 @@ import { ArchiveAndMinutesView } from './components/ArchiveAndMinutesView';
 import { AudienceExperienceView } from './components/AudienceExperienceView';
 import { CreateRoomModal } from './components/CreateRoomModal';
 import { MediaAssistantView } from './components/MediaAssistantView';
+import {
+  FloatingMeetingWidget,
+  TopActiveRecordingPill,
+} from './components/meetingNotes/FloatingMeetingWidget';
+import { MeetingNotesModule } from './components/meetingNotes/MeetingNotesModule';
 import { PricingView } from './components/PricingView';
 import { RealtimeTranslateView } from './components/RealtimeTranslateView';
 import { ReferralCenterView } from './components/ReferralCenterView';
-import { VamxHeader } from './components/VamxHeader';
+import { VamxSidebar } from './components/VamxSidebar';
 import { WorkbenchView } from './components/WorkbenchView';
+import {
+  INITIAL_CALENDAR_EVENTS,
+  INITIAL_CONFLICTS,
+  INITIAL_CUSTOMERS,
+  INITIAL_GLOBAL_ASK_CONVERSATIONS,
+  INITIAL_HARDWARE_DEVICES,
+  INITIAL_INTEGRATIONS,
+  INITIAL_MEETING_NOTES,
+  INITIAL_MEETING_TEMPLATES,
+} from './data/meetingNotesSpec';
 import {
   INITIAL_MEDIA_FOLDERS,
   INITIAL_MEDIA_ITEMS,
@@ -24,18 +39,53 @@ import {
 } from './data/vamxSpec';
 import { I18nProvider, useI18n } from './i18n/I18nContext';
 import {
+  AppIntegrationItem,
+  AudioSourceMode,
+  CalendarEventItem,
+  CustomerKnowledgeRecord,
+  FloatingWidgetMode,
+  GlobalAskConversation,
+  HardwareDeviceRecord,
+  MeetingConflictRecord,
+  MeetingNoteRecord,
+  MeetingNoteSubSection,
+  MeetingTemplateItem,
+  MeetingTranscriptSegment,
+} from './types/meetingNotes';
+import {
   AuditLogEntry,
+  BillingConfig,
+  BillingCycle,
   InterpretationRoom,
   MediaFolder,
   MediaTranscriptItem,
+  MeteredServiceKey,
   PlanTier,
   QuotaState,
-  QuotaTransaction,
   RealtimeSession,
   ReferralRecord,
+  TestPersonaKey,
   TopSection,
   WorkbenchTab,
 } from './types/vamx';
+import {
+  DEFAULT_BILLING_CONFIG,
+  applyMembershipChange,
+  applyTopupPack,
+  buildTestPersonaQuota,
+  computeBucketSummary,
+  deductQuotaFifo,
+  ensureQuotaBuckets,
+  formatPriceCny,
+} from './utils/billingEngine';
+import {
+  formatClockMMSS,
+  formatNowFull,
+  formatNowHHMM,
+  LiveSpeechRecognitionHandle,
+  meetingAudioCapture,
+  startBrowserSpeechRecognition,
+} from './utils/meetingAudioCapture';
 
 function loadStored<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -135,7 +185,7 @@ function getInitialJoinIntent(): {
 }
 
 function VamxAppContent() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const initialJoin = useMemo(() => getInitialJoinIntent(), []);
   const isJoinLinkRoute = Boolean(initialJoin.joinCode);
 
@@ -153,7 +203,7 @@ function VamxAppContent() {
   const [activeJoinCode, setActiveJoinCode] = useState<string | null>(() => initialJoin.joinCode);
 
   const [activeSection, setActiveSection] = useState<TopSection>(() =>
-    isJoinLinkRoute ? 'audience' : 'workbench'
+    isJoinLinkRoute ? 'audience' : 'ai-notes'
   );
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('live');
   const [selectedRoomId, setSelectedRoomId] = useState<string>(() => {
@@ -183,8 +233,11 @@ function VamxAppContent() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
     loadStored('vamx_audit_logs_v1', INITIAL_AUDIT_LOGS)
   );
+  const [billingConfig, setBillingConfig] = useState<BillingConfig>(() =>
+    loadStored('vamx_billing_config_v1', DEFAULT_BILLING_CONFIG)
+  );
   const [quota, setQuota] = useState<QuotaState>(() =>
-    loadStored('vamx_quota_v1', INITIAL_QUOTA_STATE)
+    ensureQuotaBuckets(loadStored('vamx_quota_v1', INITIAL_QUOTA_STATE), DEFAULT_BILLING_CONFIG)
   );
   const [mediaFolders, setMediaFolders] = useState<MediaFolder[]>(() =>
     loadStored('vamx_media_folders_v1', INITIAL_MEDIA_FOLDERS)
@@ -198,6 +251,67 @@ function VamxAppContent() {
   const [realtimeSessions, setRealtimeSessions] = useState<RealtimeSession[]>(() =>
     loadStored('vamx_realtime_sessions_v1', INITIAL_REALTIME_SESSIONS)
   );
+  // Default OFF: meeting recordings stay in AI Meeting Notes unless user opts to show them in Media Assistant
+  const [showMeetingRecordingsInMedia, setShowMeetingRecordingsInMedia] = useState<boolean>(() =>
+    loadStored('vamx_show_meeting_in_media_v1', false)
+  );
+
+  // VAMX AI Meeting Assistant V1.0 persistent states
+  const [meetingSubSection, setMeetingSubSection] = useState<MeetingNoteSubSection>('home');
+  const [meetingNotes, setMeetingNotes] = useState<MeetingNoteRecord[]>(() => {
+    const stored = loadStored<MeetingNoteRecord[]>('vamx_meeting_notes_v1', INITIAL_MEETING_NOTES);
+    const seedIds = new Set(stored.map((n) => n.id));
+    const missingSeeds = INITIAL_MEETING_NOTES.filter(
+      (s) => s.id === 'note-q1-launch-sync' && !seedIds.has(s.id)
+    );
+    return missingSeeds.length > 0 ? [...missingSeeds, ...stored] : stored;
+  });
+  const meetingNotesRef = useRef<MeetingNoteRecord[]>(meetingNotes);
+  meetingNotesRef.current = meetingNotes;
+  const [activeMeetingNoteId, setActiveMeetingNoteId] = useState<string | null>(
+    () => INITIAL_MEETING_NOTES[0]?.id || null
+  );
+  const [activeRecordingNoteId, setActiveRecordingNoteId] = useState<string | null>(null);
+  const [meetingTemplates, setMeetingTemplates] = useState<MeetingTemplateItem[]>(() =>
+    loadStored('vamx_meeting_templates_v1', INITIAL_MEETING_TEMPLATES)
+  );
+  const [customers] = useState<CustomerKnowledgeRecord[]>(INITIAL_CUSTOMERS);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>(() =>
+    loadStored('vamx_calendar_events_v1', INITIAL_CALENDAR_EVENTS)
+  );
+  const [hardwareDevices, setHardwareDevices] = useState<HardwareDeviceRecord[]>(() =>
+    loadStored('vamx_hardware_devices_v1', INITIAL_HARDWARE_DEVICES)
+  );
+  const [integrations, setIntegrations] = useState<AppIntegrationItem[]>(() =>
+    loadStored('vamx_integrations_v1', INITIAL_INTEGRATIONS)
+  );
+  const [conflicts, setConflicts] = useState<MeetingConflictRecord[]>(() =>
+    loadStored('vamx_meeting_conflicts_v1', INITIAL_CONFLICTS)
+  );
+  const [globalConversations, setGlobalConversations] = useState<GlobalAskConversation[]>(() =>
+    loadStored('vamx_global_ask_v1', INITIAL_GLOBAL_ASK_CONVERSATIONS)
+  );
+  const [activeGlobalConvId, setActiveGlobalConvId] = useState<string | null>(null);
+  const [pendingGlobalQuery, setPendingGlobalQuery] = useState<string | null>(null);
+  const [pendingMediaItemId, setPendingMediaItemId] = useState<string | null>(null);
+  const [prepLoadingId, setPrepLoadingId] = useState<string | null>(null);
+  const [prepError, setPrepError] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+
+  // Real audio recording engine & floating widget state (persists across all top-level routes!)
+  const [floatingMode, setFloatingMode] = useState<FloatingWidgetMode>('hidden');
+  const [audioBars, setAudioBars] = useState<number[]>(() => new Array(8).fill(8));
+  const [audioLevel, setAudioLevel] = useState<number>(0);
+  const [micPermission, setMicPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('prompt');
+  const [systemAudioActive, setSystemAudioActive] = useState(false);
+  const [audioWarning, setAudioWarning] = useState<string | undefined>(undefined);
+  const [interimText, setInterimText] = useState('');
+  const [showDuplicateRecAlert, setShowDuplicateRecAlert] = useState(false);
+  const speechRecRef = useRef<LiveSpeechRecognitionHandle | null>(null);
+  const recTimerRef = useRef<number | null>(null);
+  const activeRecordingIdRef = useRef<string | null>(null);
+  activeRecordingIdRef.current = activeRecordingNoteId;
 
   useEffect(() => {
     window.localStorage.setItem('vamx_rooms_v1', JSON.stringify(rooms));
@@ -224,8 +338,114 @@ function VamxAppContent() {
     window.localStorage.setItem('vamx_realtime_sessions_v1', JSON.stringify(realtimeSessions));
   }, [realtimeSessions]);
   useEffect(() => {
+    window.localStorage.setItem(
+      'vamx_show_meeting_in_media_v1',
+      JSON.stringify(showMeetingRecordingsInMedia)
+    );
+  }, [showMeetingRecordingsInMedia]);
+  useEffect(() => {
     window.localStorage.setItem('vamx_default_line_v1', JSON.stringify(defaultSpeechLineId));
   }, [defaultSpeechLineId]);
+  useEffect(() => {
+    window.localStorage.setItem('vamx_meeting_notes_v1', JSON.stringify(meetingNotes));
+  }, [meetingNotes]);
+  useEffect(() => {
+    window.localStorage.setItem('vamx_meeting_templates_v1', JSON.stringify(meetingTemplates));
+  }, [meetingTemplates]);
+  useEffect(() => {
+    window.localStorage.setItem('vamx_calendar_events_v1', JSON.stringify(calendarEvents));
+  }, [calendarEvents]);
+  useEffect(() => {
+    window.localStorage.setItem('vamx_hardware_devices_v1', JSON.stringify(hardwareDevices));
+  }, [hardwareDevices]);
+  useEffect(() => {
+    window.localStorage.setItem('vamx_integrations_v1', JSON.stringify(integrations));
+  }, [integrations]);
+  useEffect(() => {
+    window.localStorage.setItem('vamx_meeting_conflicts_v1', JSON.stringify(conflicts));
+  }, [conflicts]);
+  useEffect(() => {
+    window.localStorage.setItem('vamx_global_ask_v1', JSON.stringify(globalConversations));
+  }, [globalConversations]);
+
+  // Sync dynamic BillingConfig with server store
+  useEffect(() => {
+    window.localStorage.setItem('vamx_billing_config_v1', JSON.stringify(billingConfig));
+  }, [billingConfig]);
+
+  useEffect(() => {
+    fetch('/api/billing/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { config?: BillingConfig } | null) => {
+        if (data?.config) setBillingConfig(data.config);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveBillingConfig = useCallback(async (next: BillingConfig) => {
+    setBillingConfig(next);
+    try {
+      const res = await fetch('/api/billing/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ config: next }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { config?: BillingConfig };
+        if (data.config) setBillingConfig(data.config);
+      }
+    } catch {
+      // fallback already saved in localStorage
+    }
+  }, []);
+
+  // Bootstrap meeting notes with server store
+  useEffect(() => {
+    fetch('/api/meeting-notes/bootstrap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes: meetingNotesRef.current }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { notes?: MeetingNoteRecord[] } | null) => {
+        if (!data?.notes || data.notes.length === 0) return;
+        setMeetingNotes((prev) => {
+          const map = new Map(prev.map((n) => [n.id, n]));
+          let changed = false;
+          for (const srv of data.notes!) {
+            const loc = map.get(srv.id);
+            if (!loc || (srv.updatedAt || 0) > (loc.updatedAt || 0)) {
+              map.set(srv.id, srv);
+              changed = true;
+            }
+          }
+          if (!changed) return prev;
+          return Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  // Warn before accidentally closing tab while recording
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (activeRecordingNoteId) {
+        e.preventDefault();
+        e.returnValue = '当前正在记录会议，确定离开吗？';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [activeRecordingNoteId]);
+
+  // Clean up audio capture on unmount
+  useEffect(() => {
+    return () => {
+      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+      speechRecRef.current?.stop();
+      meetingAudioCapture.stop();
+    };
+  }, []);
 
   const upsertServerRoom = useCallback((incoming: InterpretationRoom) => {
     if (!incoming || !incoming.id) return;
@@ -596,76 +816,60 @@ function VamxAppContent() {
     ).padStart(2, '0')}`;
   };
 
-  const monthlyRemainingMin = Math.max(0, quota.monthlyTotalMin - quota.monthlyUsedMin);
-  const totalAvailableMin = monthlyRemainingMin + quota.permanentBonusMin;
+  const quotaSummary = useMemo(
+    () => computeBucketSummary(quota, billingConfig),
+    [quota, billingConfig]
+  );
+  const totalAvailableMin = quotaSummary.totalAvailableMin;
 
-  const extendOneMonth = (dateStr: string): string => {
-    const parsed = new Date(dateStr);
-    const base = Number.isNaN(parsed.getTime()) ? new Date('2026-11-23') : parsed;
-    const next = new Date(base.getFullYear(), base.getMonth() + 1, base.getDate());
-    return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(
-      next.getDate()
-    ).padStart(2, '0')}`;
+  const handleSelectPlan = (tier: PlanTier, billingCycle?: BillingCycle) => {
+    setQuota((prev) => {
+      const isRenew = tier === 'pro' && prev.planTier === 'pro';
+      return applyMembershipChange(
+        prev,
+        billingConfig,
+        tier,
+        billingCycle || 'monthly',
+        isRenew ? 'renew' : 'purchase'
+      );
+    });
   };
 
-  const handleSelectPlan = (tier: PlanTier) => {
-    const nextMonthlyTotal = tier === 'pro' ? 1200 : 300;
-    const nowTs = formatNow();
-    setQuota((prev) => {
-      const isRenewPro = tier === 'pro' && prev.planTier === 'pro';
-      const nextUsed = Math.min(prev.monthlyUsedMin, nextMonthlyTotal);
-      const nextRemaining = Math.max(0, nextMonthlyTotal - nextUsed) + prev.permanentBonusMin;
-      const nextExpiresAt =
-        tier === 'pro'
-          ? isRenewPro
-            ? extendOneMonth(prev.planExpiresAt)
-            : '2026-12-23'
-          : '永久免费';
-      const tx: QuotaTransaction = {
-        id: `qt-${Date.now()}`,
-        timestamp: nowTs,
-        type: 'monthly-grant',
-        bucket: 'monthly',
-        minutesDelta: isRenewPro ? 0 : nextMonthlyTotal,
-        balanceAfterMin: nextRemaining,
-        title: isRenewPro ? '专业版续费（+1 个月）' : '升级专业版套餐',
-        detail: isRenewPro
-          ? `会员有效期顺延至 ${nextExpiresAt}`
-          : `本月套餐总额度更新为 ${nextMonthlyTotal} 分钟`,
-      };
-      return {
-        ...prev,
-        planTier: tier,
-        monthlyTotalMin: nextMonthlyTotal,
-        monthlyUsedMin: nextUsed,
-        planExpiresAt: nextExpiresAt,
-        ledger: [tx, ...prev.ledger],
-      };
-    });
+  const handleSimulateExpire = () => {
+    setQuota((prev) => applyMembershipChange(prev, billingConfig, 'free', 'monthly', 'expire'));
+  };
+
+  const handleSwitchTestPersona = (persona: TestPersonaKey) => {
+    setQuota(buildTestPersonaQuota(persona, billingConfig));
   };
 
   const handleBuyMinutesPack = (minutes: number, priceLabel: string) => {
-    const nowTs = formatNow();
-    setQuota((prev) => {
-      const nextBonus = prev.permanentBonusMin + minutes;
-      const nextTotalAvail = Math.max(0, prev.monthlyTotalMin - prev.monthlyUsedMin) + nextBonus;
-      const tx: QuotaTransaction = {
-        id: `qt-${Date.now()}`,
-        timestamp: nowTs,
-        type: 'topup',
-        bucket: 'permanent',
-        minutesDelta: minutes,
-        balanceAfterMin: nextTotalAvail,
-        title: `时长加油包充值（${priceLabel}）`,
-        detail: `到账 ${minutes} 分钟永久时长，永不过期`,
-      };
-      return {
-        ...prev,
-        permanentBonusMin: nextBonus,
-        ledger: [tx, ...prev.ledger],
-      };
-    });
+    setQuota((prev) => applyTopupPack(prev, billingConfig, minutes, priceLabel));
   };
+
+  const handleDeductServiceMinutes = useCallback(
+    (params: {
+      serviceKey: MeteredServiceKey;
+      rawMinutes: number;
+      rawDurationSec: number;
+      sessionKey: string;
+      title: string;
+      detailPrefix?: string;
+    }): { ok: boolean; consumedMin: number; breakdownText?: string } => {
+      let ok = true;
+      let consumedMin = 0;
+      let breakdownText = '';
+      setQuota((prev) => {
+        const res = deductQuotaFifo(prev, billingConfig, params);
+        ok = res.ok;
+        consumedMin = res.consumedMin;
+        breakdownText = res.breakdownText;
+        return res.nextState;
+      });
+      return { ok, consumedMin, breakdownText };
+    },
+    [billingConfig]
+  );
 
   const handleTranscribeImport = (params: {
     folderId: string;
@@ -673,45 +877,28 @@ function VamxAppContent() {
     durationSec: number;
     sourceType: 'local' | 'link' | 'recording';
     sourceUrl?: string;
+    linkOptions?: MediaTranscriptItem['linkOptions'];
   }): { ok: boolean; error?: string } => {
-    const billedMinutes = Math.max(1, Math.ceil(params.durationSec / 60));
+    const rawMin = Math.max(1, Math.ceil(params.durationSec / 60));
+    const multiplier = billingConfig.multipliers.transcription;
+    const billedMinutes = Math.max(0, Math.ceil(rawMin * multiplier));
     if (billedMinutes > totalAvailableMin) {
       return { ok: false, error: t.platform.insufficientTitle };
     }
 
     const nowTs = formatNow();
-    setQuota((prev) => {
-      const prevMonthlyRem = Math.max(0, prev.monthlyTotalMin - prev.monthlyUsedMin);
-      const deductMonthly = Math.min(prevMonthlyRem, billedMinutes);
-      const deductPermanent = billedMinutes - deductMonthly;
-      const nextMonthlyUsed = prev.monthlyUsedMin + deductMonthly;
-      const nextPermanent = Math.max(0, prev.permanentBonusMin - deductPermanent);
-      const nextBalance = Math.max(0, prev.monthlyTotalMin - nextMonthlyUsed) + nextPermanent;
-      const bucketLabel =
-        deductMonthly > 0 && deductPermanent > 0
-          ? `扣本月 ${deductMonthly} 分 + 永久包 ${deductPermanent} 分`
-          : deductMonthly > 0
-          ? `扣除本月套餐 ${deductMonthly} 分钟`
-          : `扣除永久时长包 ${deductPermanent} 分钟`;
-
-      const tx: QuotaTransaction = {
-        id: `qt-${Date.now()}`,
-        timestamp: nowTs,
-        type: 'deduct',
-        bucket: deductMonthly > 0 ? 'monthly' : 'permanent',
-        minutesDelta: -billedMinutes,
-        balanceAfterMin: nextBalance,
-        title: `音视频转录 · ${params.fileName}`,
-        detail: `音频时长 ${Math.floor(params.durationSec / 60)}分${params.durationSec % 60}秒（${bucketLabel}）`,
-      };
-
-      return {
-        ...prev,
-        monthlyUsedMin: nextMonthlyUsed,
-        permanentBonusMin: nextPermanent,
-        ledger: [tx, ...prev.ledger],
-      };
+    const res = deductQuotaFifo(quota, billingConfig, {
+      serviceKey: 'transcription',
+      rawMinutes: rawMin,
+      rawDurationSec: params.durationSec,
+      sessionKey: `media-import-${params.fileName}-${Date.now()}`,
+      title: `AI 语音转写 · ${params.fileName}`,
+      detailPrefix: `音频时长 ${Math.floor(params.durationSec / 60)}分${params.durationSec % 60}秒`,
     });
+    if (!res.ok) {
+      return { ok: false, error: res.breakdownText };
+    }
+    setQuota(res.nextState);
 
     const newItem: MediaTranscriptItem = {
       id: `media-${Date.now()}`,
@@ -723,6 +910,7 @@ function VamxAppContent() {
       billedMinutes,
       sourceType: params.sourceType,
       sourceUrl: params.sourceUrl,
+      linkOptions: params.linkOptions,
       status: '成功',
       createdAt: `${nowTs}:00`,
       transcriptExcerpt: `已完成「${params.fileName}」高精度语音识别与说话人分段，按实际音频时长扣减 ${billedMinutes} 分钟转录额度。`,
@@ -741,6 +929,26 @@ function VamxAppContent() {
     );
   };
 
+  const handleDeleteMediaItem = (itemId: string) => {
+    setMediaItems((prev) => prev.filter((it) => it.id !== itemId));
+  };
+
+  const linkedNoteIds = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    const noteIdSet = new Set(meetingNotes.filter((n) => !n.inTrash).map((n) => n.id));
+    for (const item of mediaItems) {
+      if (item.linkedNoteId && noteIdSet.has(item.linkedNoteId)) {
+        map[item.id] = item.linkedNoteId;
+      } else {
+        const deterministicId = `note-media-${item.id}`;
+        if (noteIdSet.has(deterministicId)) {
+          map[item.id] = deterministicId;
+        }
+      }
+    }
+    return map;
+  }, [mediaItems, meetingNotes]);
+
   const handleAddMediaFolder = (name: string) => {
     const newFolder: MediaFolder = {
       id: `folder-${Date.now()}`,
@@ -751,8 +959,732 @@ function VamxAppContent() {
 
   const handleChangeActorContext = (ctx: 'org-a-host' | 'org-b-admin' | 'guest') => {
     setActiveActorContext(ctx);
-    setActiveSection(ctx === 'guest' ? 'audience' : 'workbench');
+    setActiveSection(ctx === 'guest' ? 'audience' : 'ai-notes');
   };
+
+  // =========================================================================
+  // VAMX AI Meeting Assistant V1.0 handlers (real audio + deduplicated billing)
+  // =========================================================================
+  const handleUpdateMeetingNote = useCallback(
+    (noteId: string, updater: (prev: MeetingNoteRecord) => MeetingNoteRecord) => {
+      const base = meetingNotesRef.current.find((n) => n.id === noteId);
+      if (!base) return;
+      const updated = updater(base);
+      if (updated === base) return;
+      const next = meetingNotesRef.current.map((n) => (n.id === noteId ? updated : n));
+      meetingNotesRef.current = next;
+      setMeetingNotes(next);
+      fetch(`/api/meeting-notes/${encodeURIComponent(noteId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: updated }),
+      }).catch(() => {});
+    },
+    []
+  );
+
+  const handleDeleteMeetingNotePermanent = useCallback((noteId: string) => {
+    const next = meetingNotesRef.current.filter((n) => n.id !== noteId);
+    meetingNotesRef.current = next;
+    setMeetingNotes(next);
+    fetch(`/api/meeting-notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' }).catch(() => {});
+  }, []);
+
+  const handleCreateNewMeetingNote = useCallback(
+    (opts?: { pureText?: boolean; autoFocusStart?: boolean; title?: string; folderId?: string }) => {
+      const d = new Date();
+      const dateLabel = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+      const timeLabel = formatNowHHMM();
+      const resolvedFolderId =
+        opts?.folderId && opts.folderId !== 'folder-all' ? opts.folderId : 'folder-meeting';
+      const newNote: MeetingNoteRecord = {
+        id: `note-${Date.now()}`,
+        title: opts?.title || (opts?.pureText ? '新建文字笔记' : `新会议记录 ${timeLabel}`),
+        createdAt: formatNowFull(),
+        updatedAt: Date.now(),
+        dateLabel,
+        timeLabel,
+        durationSec: 0,
+        billedMinutes: 0,
+        billedSessionKeys: [],
+        source: opts?.pureText ? 'text-note' : 'pc-meeting',
+        sourceLang: 'zh',
+        targetLang: 'en',
+        enableLiveTranslation: false,
+        audioSourceMode: 'mic+system',
+        micDeviceName: '默认设备',
+        recordingState: 'idle',
+        folderId: resolvedFolderId,
+        tags: [],
+        starred: false,
+        inTrash: false,
+        isPureTextNote: opts?.pureText,
+        manualNotes: '',
+        rawTranscript: [],
+        highlights: [],
+        askHistory: [],
+        generatedVersions: [],
+        actionItems: [],
+        sharedMembers: [],
+      };
+      const next = [newNote, ...meetingNotesRef.current];
+      meetingNotesRef.current = next;
+      setMeetingNotes(next);
+      fetch('/api/meeting-notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: newNote }),
+      }).catch(() => {});
+      setActiveMeetingNoteId(newNote.id);
+      setActiveSection('ai-notes');
+      setMeetingSubSection('detail');
+    },
+    []
+  );
+
+  const handleDeductMeetingMinutes = useCallback(
+    (noteId: string, minutes: number, sessionKey: string, label: string): boolean => {
+      const target = meetingNotesRef.current.find((n) => n.id === noteId);
+      if (target?.billedSessionKeys?.includes(sessionKey)) {
+        return true; // Deduplicated: never double charge!
+      }
+      if (minutes <= 0) return true;
+      const res = deductQuotaFifo(quota, billingConfig, {
+        serviceKey: 'transcription',
+        rawMinutes: minutes,
+        sessionKey,
+        title: label,
+        detailPrefix: 'AI 会议记录按实际使用扣减（暂停不计费）',
+      });
+      if (!res.ok) return false;
+      setQuota(res.nextState);
+      handleUpdateMeetingNote(noteId, (prev) => ({
+        ...prev,
+        billedMinutes: (prev.billedMinutes || 0) + res.consumedMin,
+        billedSessionKeys: [...(prev.billedSessionKeys || []), sessionKey],
+        updatedAt: Date.now(),
+      }));
+      return true;
+    },
+    [quota, billingConfig, handleUpdateMeetingNote]
+  );
+
+  const handleStartMeetingRecording = useCallback(
+    async (noteId: string, mode: AudioSourceMode) => {
+      if (activeRecordingIdRef.current && activeRecordingIdRef.current !== noteId) {
+        setShowDuplicateRecAlert(true);
+        return;
+      }
+
+      setAudioWarning(undefined);
+      const result = await meetingAudioCapture.start(mode, {
+        onLevel: (lvl, bars) => {
+          setAudioLevel(lvl);
+          setAudioBars(bars);
+        },
+        onStatusChange: (status) => {
+          setMicPermission(status.micPermission);
+          setSystemAudioActive(status.systemAudioActive);
+          setAudioWarning(status.warning);
+        },
+        onAudioBlob: (blobUrl) => {
+          handleUpdateMeetingNote(noteId, (prev) => ({
+            ...prev,
+            localAudioUrl: blobUrl,
+            hasLocalAudio: true,
+            updatedAt: Date.now(),
+          }));
+        },
+      });
+
+      if (!result.ok) {
+        setAudioWarning(result.error || '无法启动录音，请检查麦克风或系统音频权限。');
+        return;
+      }
+
+      setMicPermission('granted');
+      setSystemAudioActive(result.systemAudioActive);
+      setAudioWarning(result.warning);
+      setActiveRecordingNoteId(noteId);
+      setFloatingMode((prev) => (prev === 'hidden' ? 'controls' : prev));
+
+      handleUpdateMeetingNote(noteId, (prev) => ({
+        ...prev,
+        recordingState: 'recording',
+        audioSourceMode: mode,
+        micDeviceName: result.micDeviceName,
+        updatedAt: Date.now(),
+      }));
+
+      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+      recTimerRef.current = window.setInterval(() => {
+        const rid = activeRecordingIdRef.current;
+        if (!rid) return;
+        const curr = meetingNotesRef.current.find((n) => n.id === rid);
+        if (!curr || curr.recordingState !== 'recording') return;
+        handleUpdateMeetingNote(rid, (prev) => ({
+          ...prev,
+          durationSec: prev.durationSec + 1,
+          recoverySavedAt: prev.durationSec % 10 === 0 ? formatNowHHMM() : prev.recoverySavedAt,
+        }));
+      }, 1000);
+
+      // Start browser SpeechRecognition for real live transcript streaming
+      const targetNote = meetingNotesRef.current.find((n) => n.id === noteId);
+      speechRecRef.current?.stop();
+      speechRecRef.current = startBrowserSpeechRecognition({
+        lang: targetNote?.sourceLang || 'zh',
+        onInterimText: (txt) => setInterimText(txt),
+        onFinalText: async (text) => {
+          setInterimText('');
+          const rid = activeRecordingIdRef.current;
+          if (!rid) return;
+          const liveNote = meetingNotesRef.current.find((n) => n.id === rid);
+          if (!liveNote || liveNote.recordingState !== 'recording') return;
+          const segId = `seg-live-${Date.now()}`;
+          const seg: MeetingTranscriptSegment = {
+            id: segId,
+            speaker: '未知发言人',
+            timeLabel: formatNowHHMM(),
+            timestampSec: liveNote.durationSec,
+            lang: liveNote.sourceLang,
+            sourceText: text,
+          };
+          handleUpdateMeetingNote(rid, (prev) => ({
+            ...prev,
+            rawTranscript: [...prev.rawTranscript, seg],
+            updatedAt: Date.now(),
+          }));
+
+          if (liveNote.enableLiveTranslation && liveNote.sourceLang !== liveNote.targetLang) {
+            try {
+              const resp = await fetch('/api/translate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  text,
+                  sourceLang: liveNote.sourceLang,
+                  targetLang: liveNote.targetLang,
+                }),
+              });
+              if (resp.ok) {
+                const data = (await resp.json()) as { translation?: string };
+                if (data.translation) {
+                  handleUpdateMeetingNote(rid, (prev) => ({
+                    ...prev,
+                    rawTranscript: prev.rawTranscript.map((s) =>
+                      s.id === segId ? { ...s, translatedText: data.translation } : s
+                    ),
+                    updatedAt: Date.now(),
+                  }));
+                }
+              }
+            } catch {
+              // ignore translation failure
+            }
+          }
+        },
+      });
+    },
+    [handleUpdateMeetingNote]
+  );
+
+  const handlePauseMeetingRecording = useCallback(() => {
+    const rid = activeRecordingIdRef.current;
+    if (!rid) return;
+    meetingAudioCapture.pause();
+    speechRecRef.current?.stop();
+    speechRecRef.current = null;
+    setInterimText('');
+    handleUpdateMeetingNote(rid, (prev) => ({
+      ...prev,
+      recordingState: 'paused',
+      updatedAt: Date.now(),
+    }));
+  }, [handleUpdateMeetingNote]);
+
+  const handleResumeMeetingRecording = useCallback(() => {
+    const rid = activeRecordingIdRef.current;
+    if (!rid) return;
+    meetingAudioCapture.resume();
+    handleUpdateMeetingNote(rid, (prev) => ({
+      ...prev,
+      recordingState: 'recording',
+      updatedAt: Date.now(),
+    }));
+    const targetNote = meetingNotesRef.current.find((n) => n.id === rid);
+    speechRecRef.current?.stop();
+    speechRecRef.current = startBrowserSpeechRecognition({
+      lang: targetNote?.sourceLang || 'zh',
+      onInterimText: (txt) => setInterimText(txt),
+      onFinalText: (text) => {
+        setInterimText('');
+        const currId = activeRecordingIdRef.current;
+        if (!currId) return;
+        const liveNote = meetingNotesRef.current.find((n) => n.id === currId);
+        if (!liveNote || liveNote.recordingState !== 'recording') return;
+        handleUpdateMeetingNote(currId, (prev) => ({
+          ...prev,
+          rawTranscript: [
+            ...prev.rawTranscript,
+            {
+              id: `seg-live-${Date.now()}`,
+              speaker: '未知发言人',
+              timeLabel: formatNowHHMM(),
+              timestampSec: liveNote.durationSec,
+              lang: liveNote.sourceLang,
+              sourceText: text,
+            },
+          ],
+          updatedAt: Date.now(),
+        }));
+      },
+    });
+  }, [handleUpdateMeetingNote]);
+
+  const handleEndMeetingRecording = useCallback(() => {
+    const rid = activeRecordingIdRef.current;
+    if (recTimerRef.current) {
+      window.clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    speechRecRef.current?.stop();
+    speechRecRef.current = null;
+    setInterimText('');
+    const blobUrl = meetingAudioCapture.stop();
+    setAudioWarning(undefined);
+    setSystemAudioActive(false);
+
+    if (rid) {
+      const target = meetingNotesRef.current.find((n) => n.id === rid);
+      if (target) {
+        const billedMin = target.rawTranscript.length > 0 ? Math.max(1, Math.ceil(target.durationSec / 60)) : 0;
+        const sessionKey = `rec-${rid}-${target.durationSec}`;
+        if (billedMin > 0) {
+          handleDeductMeetingMinutes(rid, billedMin, sessionKey, `AI 会议转写 · ${target.title}`);
+        }
+        handleUpdateMeetingNote(rid, (prev) => ({
+          ...prev,
+          recordingState: 'ended',
+          localAudioUrl: blobUrl || prev.localAudioUrl,
+          hasLocalAudio: Boolean(blobUrl || prev.localAudioUrl),
+          recoverySavedAt: formatNowHHMM(),
+          updatedAt: Date.now(),
+        }));
+
+        // Default rule: keep ended meeting recordings in AI Meeting Notes only (do not duplicate into Media Assistant).
+        // If this meeting already shares a linked Media Assistant reference, silently keep it in sync without re-billing.
+        const existingMediaId = target.linkedMediaId;
+        setMediaItems((prev) => {
+          const hasLinked = prev.some(
+            (it) => it.linkedNoteId === rid || (existingMediaId && it.id === existingMediaId)
+          );
+          if (!hasLinked) return prev;
+          const fullText = target.rawTranscript
+            .map((s) => `[${s.timeLabel}] ${s.speaker}: ${s.sourceText}`)
+            .join('\n');
+          const excerpt = target.rawTranscript
+            .slice(0, 3)
+            .map((s) => s.sourceText)
+            .join(' ')
+            .slice(0, 120);
+          return prev.map((it) =>
+            it.linkedNoteId === rid || (existingMediaId && it.id === existingMediaId)
+              ? {
+                  ...it,
+                  title: target.title,
+                  folderId: target.folderId || it.folderId,
+                  durationSec: target.durationSec,
+                  transcriptExcerpt: excerpt || it.transcriptExcerpt,
+                  fullTranscript: fullText || it.fullTranscript,
+                }
+              : it
+          );
+        });
+      }
+    }
+    setActiveRecordingNoteId(null);
+    setFloatingMode('hidden');
+  }, [handleUpdateMeetingNote, handleDeductMeetingMinutes]);
+
+  const handleFloatingHighlight = useCallback(() => {
+    const rid = activeRecordingIdRef.current;
+    if (!rid) return;
+    const note = meetingNotesRef.current.find((n) => n.id === rid);
+    if (!note) return;
+    const lastSeg = note.rawTranscript[note.rawTranscript.length - 1];
+    handleUpdateMeetingNote(rid, (prev) => ({
+      ...prev,
+      highlights: [
+        {
+          id: `hl-${Date.now()}`,
+          timestampSec: prev.durationSec,
+          timeLabel: formatClockMMSS(prev.durationSec),
+          segmentId: lastSeg?.id,
+          quote: lastSeg?.sourceText || '',
+          note: '悬浮助手一键重点标记',
+          createdAt: formatNowFull(),
+        },
+        ...prev.highlights,
+      ],
+      rawTranscript: lastSeg
+        ? prev.rawTranscript.map((s) => (s.id === lastSeg.id ? { ...s, isHighlight: true } : s))
+        : prev.rawTranscript,
+      updatedAt: Date.now(),
+    }));
+  }, [handleUpdateMeetingNote]);
+
+  const handleSyncCrmDraft = useCallback(
+    (noteId: string) => {
+      handleUpdateMeetingNote(noteId, (prev) =>
+        prev.crmDraft
+          ? {
+              ...prev,
+              crmDraft: { ...prev.crmDraft, status: 'synced', syncedAt: formatNowFull() },
+              updatedAt: Date.now(),
+            }
+          : prev
+      );
+    },
+    [handleUpdateMeetingNote]
+  );
+
+  const handleSyncDevice = useCallback(
+    (deviceId: string) => {
+      const dev = hardwareDevices.find((d) => d.id === deviceId);
+      if (!dev) return;
+      const nowStr = formatNowFull();
+      if (dev.pendingFiles > 0) {
+        const syncedNote: MeetingNoteRecord = {
+          id: `note-sync-${Date.now()}`,
+          title: `${dev.name} 同步录音（${formatNowHHMM()}）`,
+          createdAt: nowStr,
+          updatedAt: Date.now(),
+          dateLabel: `${new Date().getFullYear()}年${new Date().getMonth() + 1}月${new Date().getDate()}日`,
+          timeLabel: formatNowHHMM(),
+          durationSec: 420,
+          billedMinutes: 0,
+          source: dev.type === 'app' ? 'app-recording' : 'hardware-card',
+          sourceLang: 'zh',
+          targetLang: 'en',
+          enableLiveTranslation: false,
+          audioSourceMode: 'hardware',
+          micDeviceName: dev.name,
+          recordingState: 'ended',
+          folderId: 'folder-meeting',
+          tags: [dev.type === 'app' ? 'APP同步' : '硬件同步'],
+          starred: false,
+          inTrash: false,
+          manualNotes: `从 ${dev.name} 同步入统一会议知识库，等待点击转写或生成 AI 纪要。`,
+          rawTranscript: [],
+          highlights: [],
+          askHistory: [],
+          generatedVersions: [],
+          actionItems: [],
+          sharedMembers: [],
+        };
+        setMeetingNotes((prev) => [syncedNote, ...prev]);
+      }
+      setHardwareDevices((prev) =>
+        prev.map((d) =>
+          d.id === deviceId
+            ? { ...d, pendingFiles: 0, lastSyncedAt: nowStr, connectionStatus: 'connected' }
+            : d
+        )
+      );
+    },
+    [hardwareDevices]
+  );
+
+  const handleResolveConflict = useCallback(
+    (conflictId: string, choice: 'local' | 'remote' | 'keep-both') => {
+      const conf = conflicts.find((c) => c.id === conflictId);
+      if (conf) {
+        handleUpdateMeetingNote(conf.meetingId, (prev) => ({
+          ...prev,
+          manualNotes:
+            choice === 'local'
+              ? `${prev.manualNotes}\n\n（已保留 PC 端版本）`
+              : choice === 'remote'
+              ? conf.remotePreview
+              : `${prev.manualNotes}\n\n--- APP 端补充版本 ---\n${conf.remotePreview}`,
+          updatedAt: Date.now(),
+        }));
+      }
+      setConflicts((prev) => prev.map((c) => (c.id === conflictId ? { ...c, resolved: true } : c)));
+    },
+    [conflicts, handleUpdateMeetingNote]
+  );
+
+  const handleGeneratePrepBrief = useCallback(
+    async (event: CalendarEventItem) => {
+      setPrepError(null);
+      setPrepLoadingId(event.id);
+      const relatedText = meetingNotesRef.current
+        .filter((n) => event.relatedMeetingIds.includes(n.id))
+        .map(
+          (n) =>
+            `${n.title}（${n.dateLabel}）：${n.manualNotes}\n待办：${n.actionItems
+              .map((a) => `${a.task} (${a.owner}/${a.deadline})`)
+              .join('；')}`
+        )
+        .join('\n\n');
+      try {
+        const resp = await fetch('/api/meeting-notes/prep', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventTitle: event.title,
+            attendees: event.attendees,
+            relatedMeetingsText: relatedText,
+          }),
+        });
+        const data = (await resp.json()) as { briefMarkdown?: string; error?: string };
+        if (!resp.ok || data.error) {
+          setPrepError(data.error || '会前简报生成失败，请稍后重试。');
+        } else {
+          setCalendarEvents((prev) =>
+            prev.map((ev) =>
+              ev.id === event.id
+                ? { ...ev, briefMarkdown: data.briefMarkdown, briefGeneratedAt: formatNowHHMM() }
+                : ev
+            )
+          );
+        }
+      } catch {
+        setPrepError('网络异常，暂时无法生成会前简报。');
+      } finally {
+        setPrepLoadingId(null);
+      }
+    },
+    []
+  );
+
+  const handleOpenMediaInAiNotes = useCallback((item: MediaTranscriptItem) => {
+    const existingId =
+      item.linkedNoteId && meetingNotesRef.current.some((n) => n.id === item.linkedNoteId && !n.inTrash)
+        ? item.linkedNoteId
+        : meetingNotesRef.current.some((n) => n.id === `note-media-${item.id}` && !n.inTrash)
+        ? `note-media-${item.id}`
+        : null;
+
+    if (existingId) {
+      setActiveMeetingNoteId(existingId);
+      setActiveSection('ai-notes');
+      setMeetingSubSection('detail');
+      return;
+    }
+
+    const deterministicId = `note-media-${item.id}`;
+    const d = new Date();
+    const dateLabel = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+    const timeLabel = formatNowHHMM();
+    const mappedTranscript: MeetingTranscriptSegment[] =
+      item.speakerSegments && item.speakerSegments.length > 0
+        ? item.speakerSegments.map((seg, idx) => ({
+            id: seg.id || `seg-m-${idx}`,
+            speaker: seg.speaker || '发言人',
+            timeLabel: seg.time || timeLabel,
+            timestampSec: seg.timeSec ?? idx * 10,
+            lang: 'zh',
+            sourceText: seg.text,
+          }))
+        : (item.fullTranscript || item.transcriptExcerpt || '')
+            .split(/\n+/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line, idx) => ({
+              id: `seg-m-${Date.now()}-${idx}`,
+              speaker: '原文记录',
+              timeLabel: formatClockMMSS(idx * 15),
+              timestampSec: idx * 15,
+              lang: 'zh',
+              sourceText: line,
+            }));
+
+    const mappedHighlights = (item.highlights || []).map((hl, idx) => ({
+      id: `hl-m-${idx}`,
+      timestampSec: hl.timeSec ?? idx * 30,
+      timeLabel: hl.time || formatClockMMSS(hl.timeSec ?? idx * 30),
+      quote: hl.text,
+      note: '来自音视频重点',
+      createdAt: item.createdAt || formatNowFull(),
+    }));
+
+    const newNote: MeetingNoteRecord = {
+      id: deterministicId,
+      title: item.title || item.fileName.replace(/\.[^.]+$/, ''),
+      createdAt: item.createdAt || formatNowFull(),
+      updatedAt: Date.now(),
+      dateLabel,
+      timeLabel,
+      durationSec: item.durationSec,
+      billedMinutes: item.billedMinutes,
+      billedSessionKeys: [],
+      source: 'media-import',
+      sourceLang: 'zh',
+      targetLang: 'en',
+      enableLiveTranslation: false,
+      audioSourceMode: 'auto',
+      micDeviceName: '音视频助手文件',
+      recordingState: 'ended',
+      folderId: item.folderId === 'folder-all' ? 'folder-meeting' : item.folderId,
+      tags: [item.fileExt.toUpperCase()],
+      starred: false,
+      inTrash: false,
+      manualNotes: item.notes || '',
+      rawTranscript: mappedTranscript,
+      highlights: mappedHighlights,
+      askHistory: [],
+      generatedVersions: item.polishedArticle
+        ? [
+            {
+              id: `ver-m-${Date.now()}`,
+              templateId: 'tpl-general',
+              templateName: '音视频书面整理',
+              createdAt: item.createdAt || formatNowFull(),
+              kind: 'minutes',
+              summary: item.transcriptExcerpt || '',
+              contentMarkdown: item.polishedArticle,
+              topics: [],
+              viewpoints: [],
+              keyConclusions: [],
+              confirmedDecisions: [],
+              pendingQuestions: [],
+              risks: [],
+              actionItems: [],
+            },
+          ]
+        : [],
+      activeVersionId: undefined,
+      actionItems: [],
+      sharedMembers: [],
+    };
+
+    const next = [newNote, ...meetingNotesRef.current];
+    meetingNotesRef.current = next;
+    setMeetingNotes(next);
+    fetch('/api/meeting-notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note: newNote }),
+    }).catch(() => {});
+
+    setMediaItems((prev) =>
+      prev.map((it) => (it.id === item.id ? { ...it, linkedNoteId: deterministicId } : it))
+    );
+    setActiveMeetingNoteId(deterministicId);
+    setActiveSection('ai-notes');
+    setMeetingSubSection('detail');
+  }, []);
+
+  // Open a meeting's original recording inside Media Assistant via a shared zero-re-billing reference
+  const handleOpenMeetingInMediaAssistant = useCallback(
+    (noteId: string) => {
+      const note = meetingNotesRef.current.find((n) => n.id === noteId);
+      if (!note) return;
+      const existing = mediaItems.find(
+        (it) => it.linkedNoteId === note.id || (note.linkedMediaId && it.id === note.linkedMediaId)
+      );
+      if (existing) {
+        setPendingMediaItemId(existing.id);
+        setActiveSection('media-assistant');
+        return;
+      }
+
+      const sharedId = `media-note-${note.id}`;
+      const fullText = note.rawTranscript
+        .map((s) => `[${s.timeLabel}] ${s.speaker}: ${s.sourceText}`)
+        .join('\n');
+      const excerpt = note.rawTranscript
+        .slice(0, 3)
+        .map((s) => s.sourceText)
+        .join(' ')
+        .slice(0, 120);
+      const activeVer =
+        note.generatedVersions.find((v) => v.id === note.activeVersionId) ||
+        note.generatedVersions[0];
+
+      const sharedRef: MediaTranscriptItem = {
+        id: sharedId,
+        folderId: note.folderId === 'folder-all' ? 'folder-meeting' : note.folderId || 'folder-meeting',
+        fileName: `${note.title}.wav`,
+        title: note.title,
+        fileExt: 'wav',
+        durationSec: Math.max(1, note.durationSec),
+        // Zero extra charge: shares the original meeting recording & already-billed transcript
+        billedMinutes: 0,
+        sourceType: 'recording',
+        status: '成功',
+        createdAt: note.createdAt,
+        transcriptExcerpt: excerpt || `关联自 AI 会议笔记「${note.title}」（共享底层文件，无重复计费）。`,
+        fullTranscript: fullText || note.manualNotes || '',
+        notes: note.manualNotes || undefined,
+        translatedSummary: activeVer?.summary,
+        enhancedMarkdown: activeVer?.contentMarkdown,
+        highlights: note.highlights.map((h) => ({
+          time: h.timeLabel,
+          timeSec: h.timestampSec,
+          text: h.quote || h.note,
+        })),
+        speakerSegments: note.rawTranscript.map((s) => ({
+          id: s.id,
+          speaker: s.speaker,
+          time: s.timeLabel,
+          timeSec: s.timestampSec,
+          text: s.sourceText,
+        })),
+        linkedNoteId: note.id,
+      };
+
+      setMediaItems((prev) => [sharedRef, ...prev]);
+      handleUpdateMeetingNote(note.id, (prev) => ({
+        ...prev,
+        linkedMediaId: sharedId,
+        updatedAt: Date.now(),
+      }));
+      setPendingMediaItemId(sharedId);
+      setActiveSection('media-assistant');
+    },
+    [mediaItems, handleUpdateMeetingNote]
+  );
+
+  const handleAskMediaInGlobalVamx = useCallback((item: MediaTranscriptItem) => {
+    const label = item.title || item.fileName;
+    setActiveGlobalConvId(null);
+    setPendingGlobalQuery(`请基于音视频文件「${label}」的内容，提炼核心要点、关键结论与待办事项。`);
+    setActiveSection('ai-notes');
+    setMeetingSubSection('ask');
+  }, []);
+
+  const handleStartAiRecordingInFolder = useCallback(
+    (folderId: string) => {
+      const folderName = mediaFolders.find((f) => f.id === folderId)?.name;
+      handleCreateNewMeetingNote({
+        pureText: false,
+        autoFocusStart: true,
+        folderId: folderId === 'folder-all' ? 'folder-meeting' : folderId,
+        title:
+          folderName && folderId !== 'folder-all'
+            ? `${folderName} · 会议记录 ${formatNowHHMM()}`
+            : `新会议记录 ${formatNowHHMM()}`,
+      });
+    },
+    [mediaFolders, handleCreateNewMeetingNote]
+  );
+
+  // Global Cmd+K / Ctrl+K quick search across meetings, media files, and interpretation archives
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setActiveSection('ai-notes');
+        setQuickSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   if (isJoinLinkRoute) {
     if (joinLookupState === 'loading') {
@@ -787,44 +1719,47 @@ function VamxAppContent() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F8FC] text-[#0F172A]">
-      <VamxHeader
+    <div className="min-h-screen flex flex-col md:flex-row bg-white text-[#0F172A]">
+      <VamxSidebar
         activeSection={activeSection}
+        meetingSubSection={meetingSubSection}
         onSelectSection={setActiveSection}
+        onSelectMeetingSub={setMeetingSubSection}
         onOpenAccountTab={(tab) => setAccountTab(tab)}
         onResetWorkbenchTab={() => setWorkbenchTab('live')}
         onOpenCreateRoom={() => setIsCreateModalOpen(true)}
+        onQuickNewRecording={() =>
+          handleCreateNewMeetingNote({ pureText: false, autoFocusStart: true })
+        }
+        onOpenQuickSearch={() => {
+          setActiveSection('ai-notes');
+          setQuickSearchOpen(true);
+        }}
+        onSelectConversation={setActiveGlobalConvId}
+        recentConversations={globalConversations}
+        activeConversationId={activeGlobalConvId}
+        mediaCount={
+          showMeetingRecordingsInMedia
+            ? mediaItems.length +
+              meetingNotes.filter(
+                (n) =>
+                  !n.inTrash &&
+                  !Object.values(linkedNoteIds).includes(n.id) &&
+                  !(n.linkedMediaId && mediaItems.some((it) => it.id === n.linkedMediaId))
+              ).length
+            : mediaItems.filter((it) => !it.linkedNoteId).length
+        }
         activeActorContext={activeActorContext}
         onChangeActorContext={handleChangeActorContext}
         currentOrgId={activeActorContext === 'org-b-admin' ? 'org-b' : 'org-a'}
         quota={quota}
+        billingConfig={billingConfig}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        hasActiveRecording={Boolean(activeRecordingNoteId)}
       />
 
-      {activeActorContext !== 'guest' && (
-        <div className="md:hidden bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-2 overflow-x-auto">
-          {[
-            { id: 'realtime-translate', label: t.header.navRealtimeTranslate },
-            { id: 'workbench', label: t.header.navWorkbench },
-            { id: 'media-assistant', label: t.header.navMediaAssistant },
-            { id: 'pricing', label: t.header.navPricing },
-            { id: 'referral', label: t.header.navReferral },
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveSection(item.id as TopSection)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
-                activeSection === item.id
-                  ? 'bg-[#EEF4FF] text-[#2563EB]'
-                  : 'text-slate-600'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
-
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen bg-[#F7F9FC]">
       {activeSection === 'workbench' && activeActorContext !== 'guest' && (
         <div className="bg-white border-b border-slate-200/80 px-5 xl:px-8">
           <div className="flex items-center gap-6 h-11">
@@ -878,28 +1813,130 @@ function VamxAppContent() {
             onRecordAudit={handleRecordAudit}
             isDirectGuest
           />
+        ) : activeSection === 'ai-notes' ? (
+          <MeetingNotesModule
+            subSection={meetingSubSection}
+            onSelectSubSection={setMeetingSubSection}
+            notes={meetingNotes}
+            activeNoteId={activeMeetingNoteId}
+            activeRecordingNoteId={activeRecordingNoteId}
+            rooms={rooms}
+            mediaItems={mediaItems}
+            mediaFolders={mediaFolders}
+            customers={customers}
+            templates={meetingTemplates}
+            calendarEvents={calendarEvents}
+            devices={hardwareDevices}
+            integrations={integrations}
+            conflicts={conflicts}
+            conversations={globalConversations}
+            activeConversationId={activeGlobalConvId}
+            pendingGlobalQuery={pendingGlobalQuery}
+            availableMinutes={totalAvailableMin}
+            audioBars={audioBars}
+            audioLevel={audioLevel}
+            micPermission={micPermission}
+            systemAudioActive={systemAudioActive}
+            audioWarning={audioWarning}
+            interimText={interimText}
+            floatingMode={floatingMode}
+            prepLoadingId={prepLoadingId}
+            prepError={prepError}
+            quickSearchOpen={quickSearchOpen}
+            onCloseQuickSearch={() => setQuickSearchOpen(false)}
+            onCreateNewNote={handleCreateNewMeetingNote}
+            onOpenNote={(nid) => {
+              setActiveMeetingNoteId(nid);
+              setMeetingSubSection('detail');
+            }}
+            onUpdateNote={handleUpdateMeetingNote}
+            onDeleteNotePermanent={handleDeleteMeetingNotePermanent}
+            onStartRecording={handleStartMeetingRecording}
+            onPauseRecording={handlePauseMeetingRecording}
+            onResumeRecording={handleResumeMeetingRecording}
+            onEndRecording={handleEndMeetingRecording}
+            onOpenFloating={setFloatingMode}
+            onCreateCustomTemplate={(tpl) => setMeetingTemplates((prev) => [tpl, ...prev])}
+            onSyncCrmDraft={handleSyncCrmDraft}
+            onSyncDevice={handleSyncDevice}
+            onToggleIntegration={(id) =>
+              setIntegrations((prev) =>
+                prev.map((x) => (x.id === id ? { ...x, connected: !x.connected } : x))
+              )
+            }
+            onResolveConflict={handleResolveConflict}
+            onGeneratePrepBrief={handleGeneratePrepBrief}
+            onSelectConversation={setActiveGlobalConvId}
+            onSaveConversations={setGlobalConversations}
+            onAskGlobal={(q) => {
+              setActiveGlobalConvId(null);
+              setPendingGlobalQuery(q);
+              setMeetingSubSection('ask');
+            }}
+            onConsumeGlobalQuery={() => setPendingGlobalQuery(null)}
+            onOpenMediaAssistant={() => setActiveSection('media-assistant')}
+            onOpenMediaItem={(mediaId) => {
+              setPendingMediaItemId(mediaId);
+              setActiveSection('media-assistant');
+            }}
+            onOpenInMediaAssistant={handleOpenMeetingInMediaAssistant}
+            onOpenMediaInAiNotes={handleOpenMediaInAiNotes}
+            linkedNoteIds={linkedNoteIds}
+            onOpenWorkbenchArchive={(rid) => {
+              setSelectedRoomId(rid);
+              setActiveSection('workbench');
+              setWorkbenchTab('archive');
+            }}
+            onDeductMinutes={handleDeductMeetingMinutes}
+          />
         ) : activeSection === 'realtime-translate' ? (
           <RealtimeTranslateView
             sessions={realtimeSessions}
             onSaveSession={(sess) => setRealtimeSessions((prev) => [sess, ...prev])}
             onOpenWorkbench={() => setActiveSection('workbench')}
+            billingConfig={billingConfig}
+            availableMinutes={totalAvailableMin}
+            onDeductMinutes={handleDeductServiceMinutes}
+            onBuyMinutesPack={handleBuyMinutesPack}
           />
         ) : activeSection === 'media-assistant' ? (
           <MediaAssistantView
             folders={mediaFolders}
             items={mediaItems}
+            meetingNotes={meetingNotes}
+            templates={meetingTemplates}
+            onCreateCustomTemplate={(tpl) => setMeetingTemplates((prev) => [tpl, ...prev])}
             availableMinutes={totalAvailableMin}
+            linkedNoteIds={linkedNoteIds}
+            showMeetingRecordings={showMeetingRecordingsInMedia}
+            onToggleShowMeetingRecordings={() => setShowMeetingRecordingsInMedia((v) => !v)}
+            initialSelectedItemId={pendingMediaItemId}
+            onConsumeInitialItem={() => setPendingMediaItemId(null)}
             onAddFolder={handleAddMediaFolder}
             onUpdateMediaItem={handleUpdateMediaItem}
+            onDeleteMediaItem={handleDeleteMediaItem}
             onTranscribeImport={handleTranscribeImport}
+            onOpenInAiNotes={handleOpenMediaInAiNotes}
+            onOpenMeetingNote={(noteId) => {
+              setActiveMeetingNoteId(noteId);
+              setActiveSection('ai-notes');
+              setMeetingSubSection('detail');
+            }}
+            onAskInVamx={handleAskMediaInGlobalVamx}
+            onStartAiRecordingInFolder={handleStartAiRecordingInFolder}
             onGoToPricing={() => setActiveSection('pricing')}
           />
         ) : activeSection === 'pricing' ? (
           <PricingView
             quota={quota}
+            billingConfig={billingConfig}
             onSelectPlan={handleSelectPlan}
             onBuyMinutesPack={handleBuyMinutesPack}
             onStartFree={() => setActiveSection('media-assistant')}
+            onOpenMyPlan={() => {
+              setAccountTab('plan');
+              setActiveSection('account');
+            }}
           />
         ) : activeSection === 'referral' ? (
           <ReferralCenterView
@@ -909,10 +1946,15 @@ function VamxAppContent() {
         ) : activeSection === 'account' ? (
           <AccountPlanView
             quota={quota}
+            billingConfig={billingConfig}
             initialTab={accountTab}
             defaultSpeechLineId={defaultSpeechLineId}
             onChangeDefaultSpeechLine={setDefaultSpeechLineId}
             onGoToPricing={() => setActiveSection('pricing')}
+            onBuyMinutesPack={handleBuyMinutesPack}
+            onSaveBillingConfig={handleSaveBillingConfig}
+            onSwitchTestPersona={handleSwitchTestPersona}
+            onSimulateExpire={handleSimulateExpire}
           />
         ) : workbenchTab === 'live' ? (
           <WorkbenchView
@@ -923,6 +1965,10 @@ function VamxAppContent() {
             onUpdateRoom={handleUpdateRoom}
             onRecordAudit={handleRecordAudit}
             onGoToArchive={() => setWorkbenchTab('archive')}
+            billingConfig={billingConfig}
+            availableMinutes={totalAvailableMin}
+            onDeductMinutes={handleDeductServiceMinutes}
+            onBuyMinutesPack={handleBuyMinutesPack}
           />
         ) : (
           <ArchiveAndMinutesView
@@ -936,6 +1982,99 @@ function VamxAppContent() {
           />
         )}
       </div>
+      </div>
+
+      {/* Top-center floating dark active recording pill when outside the live note editor */}
+      {activeRecordingNoteId &&
+        !(
+          activeSection === 'ai-notes' &&
+          meetingSubSection === 'detail' &&
+          activeMeetingNoteId === activeRecordingNoteId
+        ) &&
+        (() => {
+          const liveRec = meetingNotes.find((n) => n.id === activeRecordingNoteId);
+          if (!liveRec) return null;
+          return (
+            <TopActiveRecordingPill
+              meeting={liveRec}
+              audioBars={audioBars}
+              onReturn={() => {
+                setActiveMeetingNoteId(liveRec.id);
+                setActiveSection('ai-notes');
+                setMeetingSubSection('detail');
+              }}
+              onPause={handlePauseMeetingRecording}
+              onResume={handleResumeMeetingRecording}
+              onEnd={handleEndMeetingRecording}
+            />
+          );
+        })()}
+
+      {/* Persistent Desktop Floating Meeting Assistant (shared session across entire app!) */}
+      <FloatingMeetingWidget
+        meeting={meetingNotes.find((n) => n.id === (activeRecordingNoteId || activeMeetingNoteId)) || null}
+        mode={floatingMode}
+        audioBars={audioBars}
+        micPermission={micPermission}
+        systemAudioActive={systemAudioActive}
+        audioWarning={audioWarning}
+        interimText={interimText}
+        onChangeMode={setFloatingMode}
+        onPause={handlePauseMeetingRecording}
+        onResume={() => {
+          const targetId = activeRecordingNoteId || activeMeetingNoteId;
+          if (!targetId) return;
+          if (activeRecordingNoteId) {
+            handleResumeMeetingRecording();
+          } else {
+            const note = meetingNotes.find((n) => n.id === targetId);
+            if (note) void handleStartMeetingRecording(targetId, note.audioSourceMode);
+          }
+        }}
+        onEnd={handleEndMeetingRecording}
+        onMarkHighlight={handleFloatingHighlight}
+        onReturnToWorkspace={() => {
+          const targetId = activeRecordingNoteId || activeMeetingNoteId;
+          if (targetId) {
+            setActiveMeetingNoteId(targetId);
+            setActiveSection('ai-notes');
+            setMeetingSubSection('detail');
+          }
+        }}
+        onCloseWidget={() => setFloatingMode('hidden')}
+      />
+
+      {showDuplicateRecAlert && activeRecordingNoteId && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-5 space-y-4 text-xs">
+            <h3 className="text-sm font-bold text-slate-900">已有正在进行的录音会话</h3>
+            <p className="text-slate-600 leading-relaxed">
+              为避免音频冲突与重复扣费，同一时间仅支持一个录音会话。是否返回当前正在记录的会议？
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowDuplicateRecAlert(false)}
+                className="h-8 px-3 rounded-lg border border-slate-200 text-slate-600"
+              >
+                暂不切换
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDuplicateRecAlert(false);
+                  setActiveMeetingNoteId(activeRecordingNoteId);
+                  setActiveSection('ai-notes');
+                  setMeetingSubSection('detail');
+                }}
+                className="h-8 px-3 rounded-lg bg-[#2563EB] text-white font-semibold"
+              >
+                返回已有会话
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CreateRoomModal
         isOpen={isCreateModalOpen}

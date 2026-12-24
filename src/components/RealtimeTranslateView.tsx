@@ -31,7 +31,9 @@ import {
 import { DEFAULT_REALTIME_SETTINGS, REALTIME_QUICK_SAMPLES } from '../data/realtimeSpec';
 import { useI18n } from '../i18n/I18nContext';
 import {
+  BillingConfig,
   LangCode,
+  MeteredServiceKey,
   RealtimeMode,
   RealtimeProjectionMode,
   RealtimeSession,
@@ -39,6 +41,8 @@ import {
   RealtimeUtterance,
 } from '../types/vamx';
 import { audioEngine } from '../utils/audioEngine';
+import { DEFAULT_BILLING_CONFIG, getThresholdAlertLevel } from '../utils/billingEngine';
+import { QuickRechargeModal } from './QuickRechargeModal';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -69,6 +73,17 @@ interface RealtimeTranslateViewProps {
   sessions: RealtimeSession[];
   onSaveSession: (session: RealtimeSession) => void;
   onOpenWorkbench: () => void;
+  billingConfig?: BillingConfig;
+  availableMinutes?: number;
+  onDeductMinutes?: (params: {
+    serviceKey: MeteredServiceKey;
+    rawMinutes: number;
+    rawDurationSec: number;
+    sessionKey: string;
+    title: string;
+    detailPrefix?: string;
+  }) => { ok: boolean; consumedMin: number; breakdownText?: string };
+  onBuyMinutesPack?: (minutes: number, priceLabel: string) => void;
 }
 
 function formatDuration(sec: number): string {
@@ -119,6 +134,10 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   sessions,
   onSaveSession,
   onOpenWorkbench,
+  billingConfig = DEFAULT_BILLING_CONFIG,
+  availableMinutes = 3000,
+  onDeductMinutes,
+  onBuyMinutesPack,
 }) => {
   const { t } = useI18n();
   const rt = t.realtime;
@@ -149,6 +168,25 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   const [isReadingAllHistory, setIsReadingAllHistory] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [showRechargeModal, setShowRechargeModal] = useState(false);
+  const [dismissedWarnLevel, setDismissedWarnLevel] = useState<30 | 10 | 5 | null>(null);
+  const [sessionCostSummary, setSessionCostSummary] = useState<{
+    durationSec: number;
+    consumedMin: number;
+    multiplier: number;
+    serviceLabel: string;
+    reason?: string;
+  } | null>(null);
+  const activeBillingKeyRef = useRef<string>(`rt-bill-${Date.now()}`);
+  const activeServiceKey: MeteredServiceKey = settings.autoRead ? 'realtimeVoice' : 'realtimeText';
+  const activeMultiplier = billingConfig.multipliers[activeServiceKey];
+  const activeServiceLabel = settings.autoRead ? '实时语音翻译' : '实时文字翻译';
+  const estRemainingMin =
+    activeMultiplier > 0 ? Math.floor(Math.max(0, availableMinutes) / activeMultiplier) : availableMinutes;
+  const warnLevel =
+    sessionState === 'listening'
+      ? getThresholdAlertLevel(estRemainingMin, billingConfig.warningThresholdsMin)
+      : null;
 
   // History view state
   const [historyDate, setHistoryDate] = useState('');
@@ -401,6 +439,14 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   };
 
   const handleStartSession = () => {
+    if (activeMultiplier > 0 && availableMinutes < activeMultiplier) {
+      setShowRechargeModal(true);
+      showToast('当前 AI 服务分钟不足，充值后即可开始（历史记录查看与导出不受影响）');
+      return;
+    }
+    setSessionCostSummary(null);
+    setDismissedWarnLevel(null);
+    activeBillingKeyRef.current = `rt-bill-${Date.now()}`;
     setSessionState('listening');
     startSpeechRecognition();
   };
@@ -411,6 +457,11 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   };
 
   const handleResumeSession = () => {
+    if (activeMultiplier > 0 && availableMinutes < activeMultiplier) {
+      setShowRechargeModal(true);
+      showToast('余额已耗尽，仅暂停消耗额度的实时翻译，充值后可继续');
+      return;
+    }
     setSessionState('listening');
     startSpeechRecognition();
   };
@@ -419,6 +470,25 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
     stopSpeechRecognition();
     audioEngine.stopAllTones();
     setSpeakingUtteranceId(null);
+
+    const finalDurationSec = Math.max(elapsedSec, utterances.length > 0 ? utterances.length * 6 : 0);
+    if (finalDurationSec > 0 && onDeductMinutes) {
+      const billedRawMin = Math.max(1, Math.ceil(finalDurationSec / 60));
+      const res = onDeductMinutes({
+        serviceKey: activeServiceKey,
+        rawMinutes: billedRawMin,
+        rawDurationSec: finalDurationSec,
+        sessionKey: activeBillingKeyRef.current,
+        title: `${activeServiceLabel}（${t.langNames[sourceLang]} → ${t.langNames[targetLang]}）`,
+        detailPrefix: `实际时长 ${formatDuration(finalDurationSec)}`,
+      });
+      setSessionCostSummary({
+        durationSec: finalDurationSec,
+        consumedMin: res.consumedMin,
+        multiplier: activeMultiplier,
+        serviceLabel: activeServiceLabel,
+      });
+    }
 
     if (utterances.length > 0) {
       const newSession: RealtimeSession = {
@@ -442,6 +512,23 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
     setUtterances([]);
     setMicNote(null);
   };
+
+  // Non-blocking auto-pause if live session hits zero remaining balance
+  useEffect(() => {
+    if (sessionState !== 'listening' || activeMultiplier <= 0) return;
+    if (availableMinutes <= 0) {
+      setSessionState('paused');
+      stopSpeechRecognition();
+      setSessionCostSummary({
+        durationSec: elapsedSec,
+        consumedMin: 0,
+        multiplier: activeMultiplier,
+        serviceLabel: activeServiceLabel,
+        reason: '额度已耗尽，已自动暂停实时翻译（已转写内容完整保留，支持查看、复制和导出）',
+      });
+      setShowRechargeModal(true);
+    }
+  }, [availableMinutes, sessionState, activeMultiplier, elapsedSec, activeServiceLabel]);
 
   const handleSwapLanguages = () => {
     const prevSrc = sourceLang;
@@ -1117,6 +1204,79 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
             )}
           </div>
         </div>
+      </div>
+
+      {/* Transparent Rate Disclosure + Non-blocking 30/10/5 Min Low Balance Warning + Summary */}
+      <div className="mb-3 space-y-2">
+        <div className="px-3.5 py-2 rounded-xl bg-[#F8FAFC] border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-slate-600">
+            <span className="font-semibold text-[#0F172A]">{activeServiceLabel}</span>
+            <span className="px-1.5 py-0.5 rounded bg-[#EEF4FF] text-[#2563EB] font-mono text-[11px] font-semibold">
+              {activeMultiplier}x / 分钟
+            </span>
+            <span className="text-slate-400">· 全功能开放，暂停或结束即停</span>
+          </div>
+          <div className="flex items-center gap-3 tabular-nums">
+            <span className="text-slate-500">
+              当前余额 <strong className="font-mono text-[#0F172A]">{availableMinutes.toLocaleString()}</strong> 分钟
+              （预计可用 <strong className="font-mono text-[#2563EB]">{estRemainingMin.toLocaleString()}</strong> 分钟）
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowRechargeModal(true)}
+              className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+            >
+              充值
+            </button>
+          </div>
+        </div>
+
+        {warnLevel && dismissedWarnLevel !== warnLevel && (
+          <div
+            className={`px-3.5 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+              warnLevel <= 5
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}
+          >
+            <span>
+              提醒：预计剩余可用时长不足 <strong>{warnLevel} 分钟</strong>（当前会话不中断），建议及时充值以免暂停翻译服务。
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowRechargeModal(true)}
+                className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold"
+              >
+                立即充值（不退出会话）
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedWarnLevel(warnLevel)}
+                className="text-[11px] opacity-70 hover:opacity-100"
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        )}
+
+        {sessionCostSummary && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>
+              {sessionCostSummary.reason
+                ? sessionCostSummary.reason
+                : `本次${sessionCostSummary.serviceLabel}已结算：实际时长 ${formatDuration(sessionCostSummary.durationSec)}，按 ${sessionCostSummary.multiplier}x 共消耗 ${sessionCostSummary.consumedMin} AI 服务分钟。`}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSessionCostSummary(null)}
+              className="text-[11px] text-emerald-700 hover:underline shrink-0"
+            >
+              关闭
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Row 2: Language Direction + Mode + Auto-Read + Start/Pause/End */}
@@ -1808,6 +1968,19 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium shadow-lg">
           {toastMsg}
         </div>
+      )}
+
+      {onBuyMinutesPack && (
+        <QuickRechargeModal
+          isOpen={showRechargeModal}
+          config={billingConfig}
+          contextHint="充值完成后立即到账并继续当前实时翻译，不会中断或清空现有字幕记录。"
+          onClose={() => setShowRechargeModal(false)}
+          onBuyPack={(mins, price) => {
+            onBuyMinutesPack(mins, price);
+            showToast(`已充值 +${mins.toLocaleString()} 分钟，当前实时翻译可继续使用`);
+          }}
+        />
       )}
     </div>
   );

@@ -251,10 +251,6 @@ function VamxAppContent() {
   const [realtimeSessions, setRealtimeSessions] = useState<RealtimeSession[]>(() =>
     loadStored('vamx_realtime_sessions_v1', INITIAL_REALTIME_SESSIONS)
   );
-  // Default OFF: meeting recordings stay in AI Meeting Notes unless user opts to show them in Media Assistant
-  const [showMeetingRecordingsInMedia, setShowMeetingRecordingsInMedia] = useState<boolean>(() =>
-    loadStored('vamx_show_meeting_in_media_v1', false)
-  );
 
   // VAMX AI Meeting Assistant V1.0 persistent states
   const [meetingSubSection, setMeetingSubSection] = useState<MeetingNoteSubSection>('home');
@@ -337,12 +333,6 @@ function VamxAppContent() {
   useEffect(() => {
     window.localStorage.setItem('vamx_realtime_sessions_v1', JSON.stringify(realtimeSessions));
   }, [realtimeSessions]);
-  useEffect(() => {
-    window.localStorage.setItem(
-      'vamx_show_meeting_in_media_v1',
-      JSON.stringify(showMeetingRecordingsInMedia)
-    );
-  }, [showMeetingRecordingsInMedia]);
   useEffect(() => {
     window.localStorage.setItem('vamx_default_line_v1', JSON.stringify(defaultSpeechLineId));
   }, [defaultSpeechLineId]);
@@ -1739,15 +1729,13 @@ function VamxAppContent() {
         recentConversations={globalConversations}
         activeConversationId={activeGlobalConvId}
         mediaCount={
-          showMeetingRecordingsInMedia
-            ? mediaItems.length +
-              meetingNotes.filter(
-                (n) =>
-                  !n.inTrash &&
-                  !Object.values(linkedNoteIds).includes(n.id) &&
-                  !(n.linkedMediaId && mediaItems.some((it) => it.id === n.linkedMediaId))
-              ).length
-            : mediaItems.filter((it) => !it.linkedNoteId).length
+          mediaItems.length +
+          meetingNotes.filter(
+            (n) =>
+              !n.inTrash &&
+              !Object.values(linkedNoteIds).includes(n.id) &&
+              !(n.linkedMediaId && mediaItems.some((it) => it.id === n.linkedMediaId))
+          ).length
         }
         activeActorContext={activeActorContext}
         onChangeActorContext={handleChangeActorContext}
@@ -1908,13 +1896,21 @@ function VamxAppContent() {
             onCreateCustomTemplate={(tpl) => setMeetingTemplates((prev) => [tpl, ...prev])}
             availableMinutes={totalAvailableMin}
             linkedNoteIds={linkedNoteIds}
-            showMeetingRecordings={showMeetingRecordingsInMedia}
-            onToggleShowMeetingRecordings={() => setShowMeetingRecordingsInMedia((v) => !v)}
             initialSelectedItemId={pendingMediaItemId}
             onConsumeInitialItem={() => setPendingMediaItemId(null)}
             onAddFolder={handleAddMediaFolder}
             onUpdateMediaItem={handleUpdateMediaItem}
             onDeleteMediaItem={handleDeleteMediaItem}
+            onUpdateMeetingNoteFolder={(noteId, folderId) => {
+              setMeetingNotes((prev) =>
+                prev.map((n) => (n.id === noteId ? { ...n, folderId, updatedAt: Date.now() } : n))
+              );
+            }}
+            onDeleteMeetingNote={(noteId) => {
+              setMeetingNotes((prev) =>
+                prev.map((n) => (n.id === noteId ? { ...n, inTrash: true, updatedAt: Date.now() } : n))
+              );
+            }}
             onTranscribeImport={handleTranscribeImport}
             onOpenInAiNotes={handleOpenMediaInAiNotes}
             onOpenMeetingNote={(noteId) => {
@@ -2033,6 +2029,12 @@ function VamxAppContent() {
         }}
         onEnd={handleEndMeetingRecording}
         onMarkHighlight={handleFloatingHighlight}
+        onQuickAsk={(query) => {
+          setActiveGlobalConvId(null);
+          setPendingGlobalQuery(query);
+          setActiveSection('ai-notes');
+          setMeetingSubSection('ask');
+        }}
         onReturnToWorkspace={() => {
           const targetId = activeRecordingNoteId || activeMeetingNoteId;
           if (targetId) {

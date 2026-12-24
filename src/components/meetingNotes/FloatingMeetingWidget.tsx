@@ -12,6 +12,7 @@ import {
   Pause,
   Pin,
   Play,
+  Sparkles,
   Square,
   Subtitles,
   X,
@@ -97,6 +98,7 @@ interface FloatingMeetingWidgetProps {
   onResume: () => void;
   onEnd: () => void;
   onMarkHighlight: () => void;
+  onQuickAsk?: (query: string) => void;
   onReturnToWorkspace: () => void;
   onCloseWidget: () => void;
 }
@@ -114,6 +116,7 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
   onResume,
   onEnd,
   onMarkHighlight,
+  onQuickAsk,
   onReturnToWorkspace,
   onCloseWidget,
 }) => {
@@ -406,21 +409,34 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
     );
   }
 
-  // STATE 3: Granola-signature dark translucent Live Transcript Popover docked beside the slim edge pill (Screenshot 2!)
-  const popRight = 60;
-  const popBottom = 24;
+  // STATE 3: Live Transcript Popover docked beside the current dragged edge pill (no teleport!)
+  const isLeftDock = typeof window !== 'undefined' && pos.x < window.innerWidth / 2;
+  const maxWinW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const maxWinH = typeof window !== 'undefined' ? window.innerHeight : 720;
+  const pillTop = Math.min(Math.max(68, pos.y), maxWinH - 96);
+  const popTop = Math.min(Math.max(68, pillTop - size.h + 84), maxWinH - size.h - 20);
+  const popSideStyle: React.CSSProperties = isLeftDock
+    ? { left: '58px', top: `${popTop}px`, width: `${size.w}px`, height: `${size.h}px` }
+    : { right: '58px', top: `${popTop}px`, width: `${size.w}px`, height: `${size.h}px` };
+  const pillSideStyle: React.CSSProperties = isLeftDock
+    ? { left: '8px', top: `${pillTop}px` }
+    : { right: '8px', top: `${pillTop}px` };
+  void maxWinW;
   return (
     <>
       {/* Companion edge pill right next to the popover */}
       <div
-        style={{ right: '10px', bottom: `${popBottom}px` }}
-        className={`fixed ${zClass} select-none`}
+        onPointerDown={startDrag}
+        style={pillSideStyle}
+        className={`fixed ${zClass} select-none touch-none`}
       >
         <button
           type="button"
-          onClick={() => onChangeMode('collapsed')}
-          title="收起实时转写"
-          className="w-10 py-3 rounded-full bg-slate-900/95 backdrop-blur-md text-white shadow-2xl border border-white/15 flex flex-col items-center justify-center gap-2 hover:bg-slate-800 transition-colors"
+          onClick={() => {
+            if (!didDragRef.current) onChangeMode('collapsed');
+          }}
+          title="收起实时转写（拖动吸附边缘）"
+          className="w-10 py-3 rounded-full bg-slate-900/95 backdrop-blur-md text-white shadow-2xl border border-white/15 flex flex-col items-center justify-center gap-2 hover:bg-slate-800 transition-colors cursor-grab active:cursor-grabbing"
         >
           <span className="w-5 h-5 rounded-full bg-white/10 flex items-center justify-center">
             <span className="text-[10px] font-black tracking-tighter text-white">V</span>
@@ -441,12 +457,7 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
 
       {/* Dark translucent continuous transcript card */}
       <div
-        style={{
-          right: `${popRight}px`,
-          bottom: `${popBottom}px`,
-          width: `${size.w}px`,
-          height: `${size.h}px`,
-        }}
+        style={popSideStyle}
         className={`fixed ${zClass} rounded-2xl bg-slate-900/92 backdrop-blur-xl text-slate-100 shadow-2xl border border-white/12 flex flex-col overflow-hidden`}
       >
         {/* Minimal header */}
@@ -581,13 +592,26 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
               <Square className="w-2.5 h-2.5 fill-current" />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={onReturnToWorkspace}
-            className="text-[11px] text-slate-300 hover:text-white font-medium whitespace-nowrap"
-          >
-            打开主界面
-          </button>
+          <div className="flex items-center gap-1">
+            {onQuickAsk && (
+              <button
+                type="button"
+                onClick={() => onQuickAsk('请简要总结最近几分钟会议讨论的重点与待办。')}
+                title="快速总结刚才讲了什么"
+                className="h-7 px-2 rounded-md bg-blue-500/25 hover:bg-blue-500/35 text-blue-200 text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <Sparkles className="w-3 h-3" />
+                问 AI
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onReturnToWorkspace}
+              className="text-[11px] text-slate-300 hover:text-white font-medium whitespace-nowrap px-1.5"
+            >
+              主界面
+            </button>
+          </div>
         </div>
 
         {/* Top-left resize handle */}

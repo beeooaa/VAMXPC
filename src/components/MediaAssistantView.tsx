@@ -5,6 +5,7 @@ import {
   AlignLeft,
   Bold,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -21,6 +22,7 @@ import {
   List,
   ListOrdered,
   Mic,
+  MoreHorizontal,
   Pause,
   Play,
   Redo2,
@@ -29,6 +31,7 @@ import {
   Search,
   Sparkles,
   Strikethrough,
+  Trash2,
   Undo2,
   Upload,
   X,
@@ -55,13 +58,13 @@ interface MediaAssistantViewProps {
   onCreateCustomTemplate?: (tpl: MeetingTemplateItem) => void;
   availableMinutes: number;
   linkedNoteIds?: Record<string, string>;
-  showMeetingRecordings?: boolean;
-  onToggleShowMeetingRecordings?: () => void;
   initialSelectedItemId?: string | null;
   onConsumeInitialItem?: () => void;
   onAddFolder: (name: string) => void;
   onUpdateMediaItem: (itemId: string, patch: Partial<MediaTranscriptItem>) => void;
   onDeleteMediaItem?: (itemId: string) => void;
+  onUpdateMeetingNoteFolder?: (noteId: string, folderId: string) => void;
+  onDeleteMeetingNote?: (noteId: string) => void;
   onOpenInAiNotes?: (item: MediaTranscriptItem) => void;
   onOpenMeetingNote?: (noteId: string) => void;
   onAskInVamx?: (item: MediaTranscriptItem) => void;
@@ -112,13 +115,13 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   onCreateCustomTemplate,
   availableMinutes,
   linkedNoteIds,
-  showMeetingRecordings = false,
-  onToggleShowMeetingRecordings,
   initialSelectedItemId,
   onConsumeInitialItem,
   onAddFolder,
   onUpdateMediaItem,
   onDeleteMediaItem,
+  onUpdateMeetingNoteFolder,
+  onDeleteMeetingNote,
   onOpenInAiNotes,
   onOpenMeetingNote,
   onAskInVamx,
@@ -149,7 +152,59 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const [importDownloadComments, setImportDownloadComments] = useState<boolean>(false);
   const [importDownloadAudio, setImportDownloadAudio] = useState<boolean>(true);
   const [importError, setImportError] = useState<string | null>(null);
+  const [showImportMenu, setShowImportMenu] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [batchFolderTarget, setBatchFolderTarget] = useState<string>('');
+  const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
+  const [showMoveSubmenu, setShowMoveSubmenu] = useState(false);
+  const importMenuRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (importMenuRef.current && !importMenuRef.current.contains(target)) {
+        setShowImportMenu(false);
+      }
+      if (!target.closest('[data-row-menu]')) {
+        setOpenRowMenuKey(null);
+        setShowMoveSubmenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
+
+  const toggleSelectKey = (key: string) => {
+    setSelectedKeys((prev) =>
+      prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]
+    );
+  };
+
+  const handleBatchMove = (folderId: string) => {
+    if (!folderId || selectedKeys.length === 0) return;
+    selectedKeys.forEach((key) => {
+      if (key.startsWith('media:')) {
+        onUpdateMediaItem(key.slice(6), { folderId });
+      } else if (key.startsWith('note:')) {
+        onUpdateMeetingNoteFolder?.(key.slice(5), folderId);
+      }
+    });
+    setSelectedKeys([]);
+    setBatchFolderTarget('');
+  };
+
+  const handleBatchDelete = () => {
+    if (selectedKeys.length === 0) return;
+    selectedKeys.forEach((key) => {
+      if (key.startsWith('media:')) {
+        onDeleteMediaItem?.(key.slice(6));
+      } else if (key.startsWith('note:')) {
+        onDeleteMeetingNote?.(key.slice(5));
+      }
+    });
+    setSelectedKeys([]);
+  };
 
   // Detail workspace state
   const [activeDetailId, setActiveDetailId] = useState<string | null>(null);
@@ -198,28 +253,10 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     return () => window.clearInterval(timer);
   }, [isPlaying, activeItem]);
 
-  // Count of meeting-linked or meeting-only recordings hidden when toggle is OFF
-  const hiddenMeetingCount = useMemo(() => {
-    const linkedSet = new Set(Object.values(linkedNoteIds || {}));
-    const linkedMediaCount = items.filter((it) => Boolean(it.linkedNoteId)).length;
-    const unlinkedNotesCount = meetingNotes.filter((n) => {
-      if (n.inTrash) return false;
-      if (linkedSet.has(n.id)) return false;
-      if (n.linkedMediaId && items.some((it) => it.id === n.linkedMediaId)) return false;
-      return true;
-    }).length;
-    return linkedMediaCount + unlinkedNotesCount;
-  }, [items, meetingNotes, linkedNoteIds]);
+  // Granola-style default folder flow: every recorded meeting lives right in the list (default: 会议记录 folder)
+  const visibleItems = items;
 
-  // Visible media items respect the user's opt-in preference (default OFF: do not forcibly mix meeting recordings)
-  const visibleItems = useMemo(() => {
-    if (showMeetingRecordings) return items;
-    return items.filter((it) => !it.linkedNoteId);
-  }, [items, showMeetingRecordings]);
-
-  // Unlinked meeting notes (not already mirrored from a media item) only show when user enables the toggle
   const unifiedMeetingOnlyNotes = useMemo(() => {
-    if (!showMeetingRecordings) return [];
     const linkedSet = new Set(Object.values(linkedNoteIds || {}));
     return meetingNotes.filter((n) => {
       if (n.inTrash) return false;
@@ -227,7 +264,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       if (n.linkedMediaId && items.some((it) => it.id === n.linkedMediaId)) return false;
       return true;
     });
-  }, [meetingNotes, linkedNoteIds, items, showMeetingRecordings]);
+  }, [meetingNotes, linkedNoteIds, items]);
 
   const folderCounts = useMemo(() => {
     const map: Record<string, number> = {
@@ -288,6 +325,39 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       );
     });
   }, [unifiedMeetingOnlyNotes, selectedFolderId, searchQuery, sourceFilter]);
+
+  // Unify both media files and (when opted in) meeting-only notes into one consistent list
+  type UnifiedEntry =
+    | {
+        kind: 'media';
+        id: string;
+        sortKey: string;
+        item: MediaTranscriptItem;
+      }
+    | {
+        kind: 'meeting';
+        id: string;
+        sortKey: string;
+        note: MeetingNoteRecord;
+      };
+
+  const unifiedEntries = useMemo<UnifiedEntry[]>(() => {
+    const mediaEntries: UnifiedEntry[] = filteredItems.map((item) => ({
+      kind: 'media',
+      id: item.id,
+      sortKey: item.createdAt || '',
+      item,
+    }));
+    const noteEntries: UnifiedEntry[] = filteredMeetingOnlyNotes.map((note) => ({
+      kind: 'meeting',
+      id: note.id,
+      sortKey: note.createdAt || '',
+      note,
+    }));
+    return [...noteEntries, ...mediaEntries].sort((a, b) =>
+      b.sortKey.localeCompare(a.sortKey)
+    );
+  }, [filteredItems, filteredMeetingOnlyNotes]);
 
   const selectedFolder = folders.find((f) => f.id === selectedFolderId) || folders[0];
   const billedMinutesPreview = Math.max(1, Math.ceil(Math.max(1, importDurationSec) / 60));
@@ -518,7 +588,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const FolderSidebar = (
     <aside
       className={`relative shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200/80 transition-all duration-200 ${
-        sidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:p-0' : 'w-full lg:w-[216px] p-3.5'
+        sidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:p-0' : 'w-full lg:w-[196px] p-3'
       }`}
     >
       <div className="flex flex-col gap-3">
@@ -591,7 +661,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
           onClick={() => setSidebarCollapsed((v) => !v)}
           aria-label={sidebarCollapsed ? '展开文件夹' : '收起文件夹'}
           className="hidden lg:flex items-center justify-center w-5 h-10 bg-white border border-slate-200/90 rounded-r-md shadow-2xs text-slate-400 hover:text-[#2563EB] absolute top-14 z-20 transition-all"
-          style={{ left: sidebarCollapsed ? 0 : 216 }}
+          style={{ left: sidebarCollapsed ? 0 : 196 }}
         >
           {sidebarCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
         </button>
@@ -630,68 +700,89 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="relative" ref={importMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setShowImportMenu((v) => !v)}
+                  className="h-9 px-3.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5 text-slate-400" />
+                  <span>导入</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                </button>
+                {showImportMenu && (
+                  <div className="absolute right-0 top-10 w-44 rounded-xl bg-white border border-slate-200 shadow-lg py-1 z-30 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowImportMenu(false);
+                        handleOpenImport('local');
+                      }}
+                      className="w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-slate-400" />
+                      {t.platform.localImport}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowImportMenu(false);
+                        handleOpenImport('link');
+                      }}
+                      className="w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                    >
+                      <Link2 className="w-3.5 h-3.5 text-slate-400" />
+                      {t.platform.linkImport}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowImportMenu(false);
+                        handleOpenImport('recording');
+                      }}
+                      className="w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                    >
+                      <Mic className="w-3.5 h-3.5 text-slate-400" />
+                      {t.platform.recordImport}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {onStartAiRecordingInFolder && (
                 <button
                   type="button"
                   onClick={() => onStartAiRecordingInFolder(selectedFolderId)}
-                  className="h-9 px-3.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                  className="h-9 px-3.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Mic className="w-3.5 h-3.5" />
                   新建会议记录
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => handleOpenImport('local')}
-                className={`h-9 px-3.5 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 transition-colors ${
-                  onStartAiRecordingInFolder
-                    ? 'text-slate-700 bg-white hover:bg-slate-50 border border-slate-200'
-                    : 'text-white bg-[#2563EB] hover:bg-[#1D4ED8] font-semibold'
-                }`}
-              >
-                <Upload className="w-3.5 h-3.5" />
-                {t.platform.localImport}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleOpenImport('link')}
-                className="h-9 px-3.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-colors"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                {t.platform.linkImport}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleOpenImport('recording')}
-                className="h-9 px-3.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-colors"
-              >
-                <Mic className="w-3.5 h-3.5" />
-                {t.platform.recordImport}
-              </button>
             </div>
           </div>
 
-          {/* Search + Source Filter Chips + View Toggle */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2 flex-1 min-w-[260px] flex-wrap">
-              <div className="relative flex-1 min-w-[200px] max-w-sm">
+          {/* Search + Clean Source Filter + View Toggle (No Hide/Show Switch) */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 flex-1 min-w-0 flex-wrap sm:flex-nowrap">
+              <div className="relative flex-1 min-w-[200px] max-w-xs">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索会议记录、导入音视频、APP或硬件录音..."
-                  className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-blue-600"
+                  placeholder="搜索文件、会议记录或内容..."
+                  className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
 
-              <div className="inline-flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200/80 text-[11px]">
+              <div className="inline-flex items-center gap-0.5 bg-slate-100/80 p-0.5 rounded-lg text-[11px] shrink-0">
                 {(
                   [
-                    ['all', '全部来源'],
-                    ['meeting', '实时会议'],
-                    ['import', '导入音视频'],
+                    ['all', '全部'],
+                    ['meeting', '会议记录'],
+                    ['import', '音视频导入'],
                     ['device', 'APP / 硬件'],
                   ] as const
                 ).map(([k, lbl]) => (
@@ -699,9 +790,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     key={k}
                     type="button"
                     onClick={() => setSourceFilter(k)}
-                    className={`h-7 px-2.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                    className={`h-7 px-2.5 rounded-md font-medium transition-all whitespace-nowrap ${
                       sourceFilter === k
-                        ? 'bg-[#EEF4FF] text-[#2563EB]'
+                        ? 'bg-white text-[#2563EB] shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
@@ -711,223 +802,573 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {onToggleShowMeetingRecordings && (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={showMeetingRecordings}
-                  onClick={onToggleShowMeetingRecordings}
-                  title="默认将会议录音仅保留在 AI 会议笔记；开启后可在此统一查看与处理，不重复存储或计费"
-                  className={`h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    showMeetingRecordings
-                      ? 'bg-[#EEF4FF] border-[#2563EB]/40 text-[#2563EB]'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <span
-                    className={`w-6 h-3.5 rounded-full p-0.5 transition-colors inline-flex items-center ${
-                      showMeetingRecordings ? 'bg-[#2563EB] justify-end' : 'bg-slate-300 justify-start'
-                    }`}
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full bg-white shadow-xs" />
-                  </span>
-                  <span>显示会议录音</span>
-                  {!showMeetingRecordings && hiddenMeetingCount > 0 && (
-                    <span className="text-[10px] text-slate-400 tabular-nums">
-                      ({hiddenMeetingCount})
-                    </span>
-                  )}
-                </button>
-              )}
-
-              <div className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('grid')}
-                  className={`p-1.5 rounded-md ${
-                    viewMode === 'grid' ? 'bg-[#EEF4FF] text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
-                  }`}
-                  aria-label="Grid view"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('list')}
-                  className={`p-1.5 rounded-md ${
-                    viewMode === 'list' ? 'bg-[#EEF4FF] text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
-                  }`}
-                  aria-label="List view"
-                >
-                  <List className="w-3.5 h-3.5" />
-                </button>
-              </div>
+            <div className="inline-flex items-center p-0.5 bg-slate-100/80 rounded-lg shrink-0 self-end lg:self-auto">
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`p-1.5 rounded-md transition-all ${
+                  viewMode === 'grid' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-slate-400 hover:text-slate-700'
+                }`}
+                aria-label="Grid view"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`p-1.5 rounded-md transition-all ${
+                  viewMode === 'list' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-slate-400 hover:text-slate-700'
+                }`}
+                aria-label="List view"
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
 
-          {!showMeetingRecordings && hiddenMeetingCount > 0 && (
-            <div className="px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-              <span>
-                已默认隐藏 {hiddenMeetingCount} 条会议录音（保存在 AI 会议笔记，两者共享底层文件、不重复存储或计费）。
+          {/* Compact Batch Selection Toolbar (supports both media files & meeting notes) */}
+          {selectedKeys.length > 0 && (
+            <div className="px-3.5 py-2 rounded-lg bg-[#EEF4FF] border border-blue-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-slate-800 tabular-nums">
+                已选择 {selectedKeys.length} 项记录
               </span>
-              {onToggleShowMeetingRecordings && (
+              <div className="flex items-center gap-2">
+                <select
+                  value={batchFolderTarget}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setBatchFolderTarget(val);
+                    if (val) handleBatchMove(val);
+                  }}
+                  className="h-7 px-2 rounded-md bg-white border border-slate-200 text-xs text-slate-700 focus:outline-none focus:border-[#2563EB]"
+                >
+                  <option value="">移动到文件夹...</option>
+                  {folders
+                    .filter((f) => f.id !== 'folder-all')
+                    .map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                </select>
                 <button
                   type="button"
-                  onClick={onToggleShowMeetingRecordings}
-                  className="text-[#2563EB] hover:underline font-medium shrink-0"
+                  onClick={handleBatchDelete}
+                  className="h-7 px-2.5 rounded-md bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 font-medium"
                 >
-                  展开查看
+                  移入回收站
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedKeys([])}
+                  className="h-7 px-2 text-slate-500 hover:text-slate-900"
+                >
+                  取消
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Unified Meeting Records Band (reuses the same folders, Ask VAMX & AI note tools) */}
-          {filteredMeetingOnlyNotes.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-medium text-slate-400 px-0.5">
-                会议记录 / APP 与硬件同步（{filteredMeetingOnlyNotes.length}）
+          {/* Single Unified Grid or List View with Granola-Style ··· Menu */}
+          {unifiedEntries.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200/80 py-16 text-center space-y-2">
+              <div className="text-sm font-medium text-slate-700">当前文件夹暂无记录</div>
+              <div className="text-xs text-slate-400">
+                可点击右上角新建会议记录或导入音视频，也可从「···」将其他记录移动到此处
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-                {filteredMeetingOnlyNotes.map((note) => {
+            </div>
+          ) : viewMode === 'grid' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {unifiedEntries.map((entry) => {
+                const entryKey = entry.kind === 'meeting' ? `note:${entry.note.id}` : `media:${entry.item.id}`;
+                const isSelected = selectedKeys.includes(entryKey);
+                const isMenuOpen = openRowMenuKey === entryKey;
+                const currentFolderId = entry.kind === 'meeting' ? entry.note.folderId : entry.item.folderId;
+
+                const renderActionMenu = (
+                  <div className="relative" data-row-menu onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenRowMenuKey(isMenuOpen ? null : entryKey);
+                        setShowMoveSubmenu(false);
+                      }}
+                      title="更多操作"
+                      className={`w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-opacity ${
+                        isMenuOpen ? 'opacity-100 bg-slate-100 text-slate-800' : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      <MoreHorizontal className="w-3.5 h-3.5" />
+                    </button>
+                    {isMenuOpen && (
+                      <div className="absolute right-0 top-7 w-44 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-40 text-xs">
+                        <div className="px-3 py-1 text-[10px] font-medium text-slate-400">
+                          移动到文件夹
+                        </div>
+                        <div className="max-h-40 overflow-y-auto">
+                          {folders
+                            .filter((f) => f.id !== 'folder-all')
+                            .map((f) => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => {
+                                  if (entry.kind === 'meeting') {
+                                    onUpdateMeetingNoteFolder?.(entry.note.id, f.id);
+                                  } else {
+                                    onUpdateMediaItem(entry.item.id, { folderId: f.id });
+                                  }
+                                  setOpenRowMenuKey(null);
+                                }}
+                                className={`w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-slate-50 ${
+                                  currentFolderId === f.id ? 'text-[#2563EB] font-medium' : 'text-slate-700'
+                                }`}
+                              >
+                                <span className="truncate">{f.name}</span>
+                                {currentFolderId === f.id && <Check className="w-3 h-3 shrink-0" />}
+                              </button>
+                            ))}
+                        </div>
+                        <div className="my-1 border-t border-slate-100" />
+                        {entry.kind === 'media' && onOpenInAiNotes && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenRowMenuKey(null);
+                              onOpenInAiNotes(entry.item);
+                            }}
+                            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-slate-400" />
+                            打开 AI 笔记
+                          </button>
+                        )}
+                        {entry.kind === 'media' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenRowMenuKey(null);
+                              setViewMode('list');
+                              setRenamingId(entry.item.id);
+                              setRenamingValue(entry.item.title || entry.item.fileName);
+                            }}
+                            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          >
+                            <Edit3 className="w-3.5 h-3.5 text-slate-400" />
+                            重命名
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenRowMenuKey(null);
+                            if (entry.kind === 'meeting') {
+                              onDeleteMeetingNote?.(entry.note.id);
+                            } else {
+                              onDeleteMediaItem?.(entry.item.id);
+                            }
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {entry.kind === 'meeting' ? '移入回收站' : '删除'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+
+                if (entry.kind === 'meeting') {
+                  const note = entry.note;
                   const srcLabel =
                     note.source === 'hardware-card'
                       ? '硬件录音'
                       : note.source === 'app-recording'
-                      ? 'APP录音'
+                      ? 'APP 录音'
                       : note.source === 'interpretation-archive'
                       ? '同传归档'
-                      : note.source === 'media-import'
-                      ? '音视频导入'
                       : note.source === 'text-note'
                       ? '文字笔记'
                       : '实时会议';
+                  const activeVer =
+                    note.generatedVersions.find((v) => v.id === note.activeVersionId) ||
+                    note.generatedVersions[0];
+                  const excerpt =
+                    activeVer?.summary ||
+                    note.manualNotes.replace(/^#+\s*/gm, '').replace(/^[-*]\s*/gm, '').trim() ||
+                    note.rawTranscript.slice(0, 2).map((s) => s.sourceText).join(' ') ||
+                    '点击查看会议记录与 AI 总结。';
                   return (
-                    <button
-                      key={note.id}
-                      type="button"
+                    <div
+                      key={entryKey}
                       onClick={() => onOpenMeetingNote?.(note.id)}
-                      className="text-left bg-white hover:bg-[#FAFBFD] rounded-xl border border-slate-200/85 hover:border-blue-300 px-4 py-3 flex items-center justify-between gap-3 transition-all"
+                      className={`relative text-left bg-white rounded-xl border p-4 flex flex-col justify-between gap-3 transition-shadow duration-150 h-[216px] cursor-pointer group ${
+                        isSelected
+                          ? 'border-[#2563EB] ring-1 ring-[#2563EB]/20'
+                          : 'border-slate-200/80 hover:border-blue-300/90 hover:shadow-sm'
+                      }`}
                     >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-[#0F172A] truncate">
-                            {note.title}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#EEF4FF] text-[#2563EB] text-[10px] font-medium shrink-0">
-                            {srcLabel}
-                          </span>
+                      <div className="space-y-1.5 min-h-0 flex-1 overflow-hidden">
+                        <div className="flex items-center justify-between gap-1 text-[11px] text-slate-400">
+                          <div className="truncate min-w-0">
+                            <span>{srcLabel}</span>
+                            <span className="mx-1.5 text-slate-300">·</span>
+                            <span>{folderNameMap[note.folderId] || '会议记录'}</span>
+                            <span className="mx-1.5 text-slate-300">·</span>
+                            <span className="tabular-nums">{note.timeLabel}</span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectKey(entryKey)}
+                              onClick={(e) => e.stopPropagation()}
+                              aria-label={`选择 ${note.title}`}
+                              className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
+                                isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              }`}
+                            />
+                            {renderActionMenu}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-400 flex items-center gap-1.5 truncate">
-                          <span>{folderNameMap[note.folderId] || '会议记录'}</span>
-                          <span>·</span>
-                          <span>{formatDurationLabel(note.durationSec || 60)}</span>
-                          <span>·</span>
-                          <span>{note.timeLabel}</span>
-                        </div>
+                        <h3 className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors line-clamp-2 leading-snug">
+                          {note.title}
+                        </h3>
+                        <p className="text-xs text-slate-500 leading-relaxed line-clamp-3 pt-0.5">
+                          {excerpt}
+                        </p>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-slate-300 shrink-0" />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
-          {/* Grid or List View */}
-          {viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {filteredItems.map((item) => {
+                      <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0 gap-2">
+                        <span>{formatDurationLabel(note.durationSec || 60)}</span>
+                        <span className="text-[#2563EB] font-medium opacity-80 group-hover:opacity-100 transition-opacity">
+                          打开笔记
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const item = entry.item;
                 const isLinked = Boolean(linkedNoteIds?.[item.id] || item.linkedNoteId);
+                const srcLabel =
+                  item.sourceType === 'link'
+                    ? '链接导入'
+                    : item.sourceType === 'recording'
+                    ? isLinked
+                      ? '会议关联'
+                      : '录音导入'
+                    : '本地导入';
                 return (
                   <div
-                    key={item.id}
+                    key={entryKey}
                     onClick={() => {
                       setActiveDetailId(item.id);
                       setDetailTab('transcript');
                     }}
-                    className="text-left bg-white rounded-xl border border-slate-200/90 hover:border-blue-300 hover:shadow-sm p-4 flex flex-col justify-between gap-3 transition-all h-[236px] cursor-pointer group"
+                    className={`relative text-left bg-white rounded-xl border p-4 flex flex-col justify-between gap-3 transition-shadow duration-150 h-[216px] cursor-pointer group ${
+                      isSelected
+                        ? 'border-[#2563EB] ring-1 ring-[#2563EB]/20'
+                        : 'border-slate-200/80 hover:border-blue-300/90 hover:shadow-sm'
+                    }`}
                   >
-                    <div className="space-y-2 min-h-0 flex-1 overflow-hidden">
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900 truncate">
-                          {item.title || item.fileName}
-                        </span>
-                        <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-emerald-50 text-emerald-700 shrink-0">
-                          {t.platform.statusSuccess}
-                        </span>
+                    <div className="space-y-1.5 min-h-0 flex-1 overflow-hidden">
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-slate-400">
+                        <div className="truncate min-w-0">
+                          <span>{srcLabel}</span>
+                          <span className="mx-1.5 text-slate-300">·</span>
+                          <span>{folderNameMap[item.folderId] || '全部'}</span>
+                          <span className="mx-1.5 text-slate-300">·</span>
+                          <span className="tabular-nums">{item.createdAt.slice(5, 16)}</span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectKey(entryKey)}
+                            onClick={(e) => e.stopPropagation()}
+                            aria-label={`选择 ${item.title || item.fileName}`}
+                            className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
+                              isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          />
+                          {renderActionMenu}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                        <span>{folderNameMap[item.folderId] || '全部'}</span>
-                        {isLinked && (
-                          <span className="px-1.5 py-0.2 rounded bg-[#EEF4FF] text-[#2563EB] font-medium">
-                            已关联AI笔记
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-4">
+                      <h3 className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors line-clamp-2 leading-snug">
+                        {item.title || item.fileName}
+                      </h3>
+                      <p className="text-xs text-slate-500 leading-relaxed line-clamp-3 pt-0.5">
                         {item.transcriptExcerpt}
                       </p>
                     </div>
 
                     <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0 gap-2">
                       <span>{formatDurationLabel(item.durationSec)}</span>
-                      <div className="flex items-center gap-2">
-                        {onOpenInAiNotes && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenInAiNotes(item);
-                            }}
-                            className="text-[11px] font-medium text-[#2563EB] hover:underline"
-                          >
-                            AI 笔记
-                          </button>
-                        )}
-                        <span className="font-mono font-medium text-slate-500">
-                          -{item.billedMinutes}{t.header.minutesUnit}
-                        </span>
-                      </div>
+                      {onOpenInAiNotes && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenInAiNotes(item);
+                          }}
+                          className="font-medium text-[#2563EB] hover:underline opacity-0 group-hover:opacity-100 transition-opacity"
+                        >
+                          AI 笔记
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
           ) : (
-            <div className="bg-white rounded-xl border border-slate-200/90 overflow-x-auto">
+            <div className="bg-white rounded-xl border border-slate-200/80 overflow-visible">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-100 text-slate-500 bg-slate-50/60">
-                    <th className="py-3 px-4 font-medium">文件名称</th>
-                    <th className="py-3 px-3 font-medium">来源</th>
-                    <th className="py-3 px-3 font-medium">{t.platform.durationLabel}</th>
-                    <th className="py-3 px-3 font-medium">状态</th>
-                    <th className="py-3 px-3 font-medium">创建时间</th>
-                    <th className="py-3 px-4 font-medium text-right">操作</th>
+                  <tr className="border-b border-slate-100 text-slate-400 bg-slate-50/50 text-[11px]">
+                    <th className="py-2.5 pl-4 pr-2 w-8">
+                      <span className="sr-only">选择</span>
+                    </th>
+                    <th className="py-2.5 px-3 font-medium">名称</th>
+                    <th className="py-2.5 px-3 font-medium">来源</th>
+                    <th className="py-2.5 px-3 font-medium">{t.platform.durationLabel}</th>
+                    <th className="py-2.5 px-3 font-medium">时间</th>
+                    <th className="py-2.5 px-4 font-medium text-right w-36">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredItems.map((item) => {
+                  {unifiedEntries.map((entry) => {
+                    const entryKey = entry.kind === 'meeting' ? `note:${entry.note.id}` : `media:${entry.item.id}`;
+                    const isSelected = selectedKeys.includes(entryKey);
+                    const isMenuOpen = openRowMenuKey === entryKey;
+                    const currentFolderId = entry.kind === 'meeting' ? entry.note.folderId : entry.item.folderId;
+
+                    const renderRowMoreMenu = (
+                      <div className="relative inline-block" data-row-menu>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenRowMenuKey(isMenuOpen ? null : entryKey);
+                            setShowMoveSubmenu(false);
+                          }}
+                          title="更多操作"
+                          className={`w-7 h-7 rounded-md inline-flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors ${
+                            isMenuOpen ? 'bg-slate-100 text-slate-800' : ''
+                          }`}
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </button>
+                        {isMenuOpen && (
+                          <div className="absolute right-0 top-8 w-44 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-40 text-xs text-left">
+                            <button
+                              type="button"
+                              onClick={() => setShowMoveSubmenu((v) => !v)}
+                              className="w-full px-3 py-2 text-slate-700 hover:bg-slate-50 flex items-center justify-between"
+                            >
+                              <span className="inline-flex items-center gap-2">
+                                <Folder className="w-3.5 h-3.5 text-slate-400" />
+                                移动到文件夹
+                              </span>
+                              <ChevronRight className="w-3 h-3 text-slate-400" />
+                            </button>
+                            {showMoveSubmenu && (
+                              <div className="px-1.5 py-1 bg-slate-50/70 border-y border-slate-100 max-h-44 overflow-y-auto space-y-0.5">
+                                {folders
+                                  .filter((f) => f.id !== 'folder-all')
+                                  .map((f) => (
+                                    <button
+                                      key={f.id}
+                                      type="button"
+                                      onClick={() => {
+                                        if (entry.kind === 'meeting') {
+                                          onUpdateMeetingNoteFolder?.(entry.note.id, f.id);
+                                        } else {
+                                          onUpdateMediaItem(entry.item.id, { folderId: f.id });
+                                        }
+                                        setOpenRowMenuKey(null);
+                                        setShowMoveSubmenu(false);
+                                      }}
+                                      className={`w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between hover:bg-white ${
+                                        currentFolderId === f.id ? 'text-[#2563EB] font-medium' : 'text-slate-600'
+                                      }`}
+                                    >
+                                      <span className="truncate">{f.name}</span>
+                                      {currentFolderId === f.id && <Check className="w-3 h-3 shrink-0" />}
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+                            {entry.kind === 'media' && onOpenInAiNotes && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenRowMenuKey(null);
+                                  onOpenInAiNotes(entry.item);
+                                }}
+                                className="w-full px-3 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                              >
+                                <FileText className="w-3.5 h-3.5 text-slate-400" />
+                                打开 AI 笔记
+                              </button>
+                            )}
+                            {entry.kind === 'media' && onAskInVamx && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenRowMenuKey(null);
+                                  onAskInVamx(entry.item);
+                                }}
+                                className="w-full px-3 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                              >
+                                <Sparkles className="w-3.5 h-3.5 text-slate-400" />
+                                在 Ask VAMX 提问
+                              </button>
+                            )}
+                            {entry.kind === 'media' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenRowMenuKey(null);
+                                  setRenamingId(entry.item.id);
+                                  setRenamingValue(entry.item.title || entry.item.fileName);
+                                }}
+                                className="w-full px-3 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                              >
+                                <Edit3 className="w-3.5 h-3.5 text-slate-400" />
+                                重命名
+                              </button>
+                            )}
+                            <div className="my-1 border-t border-slate-100" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenRowMenuKey(null);
+                                if (entry.kind === 'meeting') {
+                                  onDeleteMeetingNote?.(entry.note.id);
+                                } else {
+                                  onDeleteMediaItem?.(entry.item.id);
+                                }
+                              }}
+                              className="w-full px-3 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              {entry.kind === 'meeting' ? '移入回收站' : '删除'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+
+                    if (entry.kind === 'meeting') {
+                      const note = entry.note;
+                      const srcLabel =
+                        note.source === 'hardware-card'
+                          ? '硬件录音'
+                          : note.source === 'app-recording'
+                          ? 'APP 录音'
+                          : note.source === 'interpretation-archive'
+                          ? '同传归档'
+                          : note.source === 'text-note'
+                          ? '文字笔记'
+                          : '实时会议';
+                      return (
+                        <tr
+                          key={entryKey}
+                          onClick={() => onOpenMeetingNote?.(note.id)}
+                          className={`cursor-pointer group ${
+                            isSelected ? 'bg-[#EEF4FF]/50' : 'hover:bg-slate-50/80'
+                          }`}
+                        >
+                          <td
+                            className="py-3 pl-4 pr-2"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectKey(entryKey)}
+                              aria-label={`选择 ${note.title}`}
+                              className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
+                                isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              }`}
+                            />
+                          </td>
+                          <td className="py-3 px-3 min-w-[220px]">
+                            <div className="space-y-0.5">
+                              <div className="font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[360px]">
+                                {note.title}
+                              </div>
+                              <div className="text-[11px] text-slate-400">
+                                {folderNameMap[note.folderId] || '会议记录'}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap text-slate-500">
+                            {srcLabel}
+                          </td>
+                          <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[11px]">
+                            {formatDurationLabel(note.durationSec || 60)}
+                          </td>
+                          <td className="py-3 px-3 text-slate-400 tabular-nums whitespace-nowrap font-mono text-[11px]">
+                            {note.createdAt}
+                          </td>
+                          <td
+                            className="py-3 px-4 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onOpenMeetingNote?.(note.id)}
+                                className="text-[11px] font-medium text-[#2563EB] hover:underline"
+                              >
+                                打开笔记
+                              </button>
+                              {renderRowMoreMenu}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    const item = entry.item;
                     const isLinked = Boolean(linkedNoteIds?.[item.id] || item.linkedNoteId);
                     const sourceLabel =
                       item.sourceType === 'link'
                         ? '链接导入'
                         : item.sourceType === 'recording'
-                        ? '录音导入'
+                        ? isLinked
+                          ? '会议关联'
+                          : '录音导入'
                         : '本地导入';
                     return (
                       <tr
-                        key={item.id}
+                        key={entryKey}
                         onClick={() => {
                           if (renamingId === item.id) return;
                           setActiveDetailId(item.id);
                           setDetailTab('transcript');
                         }}
-                        className="hover:bg-slate-50/80 cursor-pointer"
+                        className={`cursor-pointer group ${
+                          isSelected ? 'bg-[#EEF4FF]/50' : 'hover:bg-slate-50/80'
+                        }`}
                       >
-                        <td className="py-3 px-4 min-w-[220px]">
+                        <td
+                          className="py-3 pl-4 pr-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectKey(entryKey)}
+                            aria-label={`选择 ${item.title || item.fileName}`}
+                            className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
+                              isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          />
+                        </td>
+                        <td className="py-3 px-3 min-w-[220px]">
                           {renamingId === item.id ? (
                             <form
                               onSubmit={(e) => {
@@ -959,86 +1400,39 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             </form>
                           ) : (
                             <div className="space-y-0.5">
-                              <div className="font-semibold text-[#2563EB] hover:underline truncate max-w-[320px]">
+                              <div className="font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[360px]">
                                 {item.title || item.fileName}
                               </div>
-                              <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-                                <span>{folderNameMap[item.folderId] || '全部'}</span>
-                                {isLinked && (
-                                  <span className="px-1.5 py-0.2 rounded bg-[#EEF4FF] text-[#2563EB] font-medium">
-                                    已关联AI笔记
-                                  </span>
-                                )}
+                              <div className="text-[11px] text-slate-400">
+                                {folderNameMap[item.folderId] || '全部'}
                               </div>
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap text-slate-600">
-                          <span className="inline-flex items-center gap-1">
-                            {item.sourceType === 'link' ? (
-                              <Link2 className="w-3 h-3 text-blue-500" />
-                            ) : item.sourceType === 'recording' ? (
-                              <Mic className="w-3 h-3 text-emerald-600" />
-                            ) : (
-                              <FileAudio className="w-3 h-3 text-amber-500" />
-                            )}
-                            {sourceLabel}
-                          </span>
+                        <td className="py-3 px-3 whitespace-nowrap text-slate-500">
+                          {sourceLabel}
                         </td>
-                        <td className="py-3 px-3 text-slate-600 tabular-nums whitespace-nowrap">
+                        <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[11px]">
                           {formatDurationLabel(item.durationSec)}
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-emerald-50 text-emerald-700">
-                            {t.platform.statusSuccess}
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap">
+                        <td className="py-3 px-3 text-slate-400 tabular-nums whitespace-nowrap font-mono text-[11px]">
                           {item.createdAt}
                         </td>
                         <td
                           className="py-3 px-4 text-right whitespace-nowrap"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="inline-flex items-center gap-2.5 text-[11px] font-medium">
+                          <div className="inline-flex items-center gap-1.5">
                             {onOpenInAiNotes && (
                               <button
                                 type="button"
                                 onClick={() => onOpenInAiNotes(item)}
-                                className="text-stone-800 hover:text-[#2563EB] inline-flex items-center gap-0.5"
+                                className="text-[11px] font-medium text-[#2563EB] hover:underline"
                               >
-                                <FileText className="w-3 h-3" />
-                                AI笔记
+                                AI 笔记
                               </button>
                             )}
-                            {onAskInVamx && (
-                              <button
-                                type="button"
-                                onClick={() => onAskInVamx(item)}
-                                className="text-[#2563EB] hover:underline"
-                              >
-                                问AI
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRenamingId(item.id);
-                                setRenamingValue(item.title || item.fileName);
-                              }}
-                              className="text-slate-500 hover:text-slate-900"
-                            >
-                              重命名
-                            </button>
-                            {onDeleteMediaItem && (
-                              <button
-                                type="button"
-                                onClick={() => onDeleteMediaItem(item.id)}
-                                className="text-rose-500 hover:text-rose-700"
-                              >
-                                删除
-                              </button>
-                            )}
+                            {renderRowMoreMenu}
                           </div>
                         </td>
                       </tr>

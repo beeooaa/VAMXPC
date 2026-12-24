@@ -169,6 +169,10 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const [editingSegText, setEditingSegText] = useState('');
   const [highlightNoteDraft, setHighlightNoteDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showMoreAiMenu, setShowMoreAiMenu] = useState(false);
+  const [renamingSpeaker, setRenamingSpeaker] = useState<string | null>(null);
+  const [renamingSpeakerValue, setRenamingSpeakerValue] = useState('');
+  const moreAiMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Granola bottom floating Ask anything bar + upward expanding card
   const [askFocused, setAskFocused] = useState(false);
@@ -230,7 +234,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     };
   }, [showMicMenu]);
 
-  // Close floating popovers on outside click
+  const addHighlightRef = useRef<(() => void) | null>(null);
+
+  // Close floating popovers on outside click + Cmd+J / Cmd+/ shortcuts
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
@@ -238,9 +244,27 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         setShowMicMenu(false);
         setShowMoreMenu(false);
       }
+      if (moreAiMenuRef.current && !moreAiMenuRef.current.contains(e.target as Node)) {
+        setShowMoreAiMenu(false);
+      }
+    };
+    const onShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setAskFocused(true);
+        setAskCardOpen(true);
+        window.setTimeout(() => askInputRef.current?.focus(), 20);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '/') {
+        e.preventDefault();
+        addHighlightRef.current?.();
+      }
     };
     window.addEventListener('mousedown', onClick);
-    return () => window.removeEventListener('mousedown', onClick);
+    window.addEventListener('keydown', onShortcut);
+    return () => {
+      window.removeEventListener('mousedown', onClick);
+      window.removeEventListener('keydown', onShortcut);
+    };
   }, []);
 
   // Scroll Ask card to newest message
@@ -349,6 +373,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     }));
     setHighlightNoteDraft('');
   };
+  addHighlightRef.current = () => handleAddHighlight();
 
   const handleAddManualUtterance = async () => {
     const text = manualUtterance.trim();
@@ -785,7 +810,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             <ChevronLeft className="w-3.5 h-3.5" />
             <span>返回</span>
           </button>
-          <span className={`hidden sm:inline-flex px-2 py-0.5 rounded border text-[10px] font-medium shrink-0 ${srcMeta.colorClass}`}>
+          <span className="hidden sm:inline text-xs text-slate-400 shrink-0">
             {srcMeta.label}
           </span>
           {mediaFolders && mediaFolders.length > 0 && (
@@ -1507,14 +1532,62 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                       className={`flex-1 min-w-0 rounded-2xl px-4 py-3 transition-colors ${
                         seg.isHighlight
                           ? 'bg-amber-50/70 border border-amber-200/80'
-                          : 'bg-[#F2F0EA] hover:bg-[#ECEAE2]'
+                          : 'bg-[#F8FAFC] hover:bg-slate-100/80'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-[11px] font-medium text-slate-500">
-                          {seg.speaker}
-                          {seg.isEdited ? ' · 已修订' : ''}
-                        </span>
+                        {renamingSpeaker === seg.speaker ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const nextName = renamingSpeakerValue.trim();
+                              if (nextName && nextName !== seg.speaker) {
+                                const oldName = seg.speaker;
+                                onUpdateNote(note.id, (prev) => ({
+                                  ...prev,
+                                  rawTranscript: prev.rawTranscript.map((s) =>
+                                    s.speaker === oldName ? { ...s, speaker: nextName } : s
+                                  ),
+                                  updatedAt: Date.now(),
+                                }));
+                              }
+                              setRenamingSpeaker(null);
+                            }}
+                            className="flex items-center gap-1"
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              value={renamingSpeakerValue}
+                              onChange={(e) => setRenamingSpeakerValue(e.target.value)}
+                              onBlur={() => setRenamingSpeaker(null)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') setRenamingSpeaker(null);
+                              }}
+                              className="h-5 px-1.5 text-[11px] bg-white border border-blue-400 rounded text-slate-800 focus:outline-none w-28"
+                            />
+                            <button
+                              type="submit"
+                              onMouseDown={(e) => e.preventDefault()}
+                              className="h-5 px-1.5 rounded bg-[#2563EB] text-white text-[10px] font-medium"
+                            >
+                              全改
+                            </button>
+                          </form>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamingSpeaker(seg.speaker);
+                              setRenamingSpeakerValue(seg.speaker);
+                            }}
+                            title="点击全局重命名该发言人"
+                            className="text-[11px] font-medium text-slate-500 hover:text-[#2563EB] transition-colors text-left"
+                          >
+                            {seg.speaker}
+                            {seg.isEdited ? ' · 已修订' : ''}
+                          </button>
+                        )}
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
                             type="button"
@@ -1709,32 +1782,81 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               )}
             </div>
 
-            {/* AI Sub-Tabs */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {(
-                [
-                  { id: 'minutes', label: '智能纪要' },
-                  { id: 'enhanced', label: 'AI 增强笔记' },
-                  { id: 'actions', label: `行动事项 (${note.actionItems.length})` },
-                  { id: 'mindmap', label: '思维导图' },
-                  { id: 'entities', label: '客户与项目关联' },
-                  { id: 'crm', label: 'AICRM 跟进草稿' },
-                  { id: 'export', label: '导出' },
-                ] as const
-              ).map((sub) => (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => setAiSubTab(sub.id)}
-                  className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                    aiSubTab === sub.id
-                      ? 'bg-[#2563EB] text-white'
-                      : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-800'
-                  }`}
-                >
-                  {sub.label}
-                </button>
-              ))}
+            {/* Streamlined AI Sub-Tabs: Core 2 + More Views Dropdown */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100/90">
+                  {(
+                    [
+                      { id: 'minutes', label: '智能纪要' },
+                      { id: 'enhanced', label: '增强笔记' },
+                    ] as const
+                  ).map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setAiSubTab(sub.id)}
+                      className={`h-7 px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                        aiSubTab === sub.id
+                          ? 'bg-white text-[#2563EB] shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+
+                {(() => {
+                  const extraViews = [
+                    { id: 'actions' as const, label: `行动事项 (${note.actionItems.length})` },
+                    { id: 'mindmap' as const, label: '思维导图' },
+                    { id: 'entities' as const, label: '客户与项目关联' },
+                    { id: 'crm' as const, label: 'AICRM 跟进草稿' },
+                    { id: 'export' as const, label: '导出' },
+                  ];
+                  const activeExtra = extraViews.find((v) => v.id === aiSubTab);
+                  return (
+                    <div className="relative" ref={moreAiMenuRef}>
+                      <button
+                        type="button"
+                        onClick={() => setShowMoreAiMenu((v) => !v)}
+                        className={`h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                          activeExtra
+                            ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
+                            : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>{activeExtra ? activeExtra.label : '更多视图'}</span>
+                        <ChevronDown className="w-3 h-3 opacity-70" />
+                      </button>
+
+                      {showMoreAiMenu && (
+                        <div className="absolute left-0 top-9 w-44 rounded-xl bg-white border border-slate-200 shadow-lg py-1 z-30 text-xs">
+                          {extraViews.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => {
+                                setAiSubTab(v.id);
+                                setShowMoreAiMenu(false);
+                              }}
+                              className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-slate-50 ${
+                                aiSubTab === v.id
+                                  ? 'text-[#2563EB] font-semibold bg-[#EEF4FF]/40'
+                                  : 'text-slate-700'
+                              }`}
+                            >
+                              <span>{v.label}</span>
+                              {aiSubTab === v.id && <Check className="w-3 h-3" />}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
 
             {aiGenError && (

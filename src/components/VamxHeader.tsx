@@ -82,12 +82,14 @@ export const VamxHeader: React.FC<VamxHeaderProps> = ({
             onSelectSection('workbench');
             onResetWorkbenchTab?.();
           }}
-          className="flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md"
+          className="flex items-center whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md py-1"
+          aria-label="VAMX"
         >
-          <span className="w-7 h-7 rounded-lg bg-[#2563EB] flex items-center justify-center text-white">
-            <Radio className="w-4 h-4" strokeWidth={2.2} />
-          </span>
-          <span className="text-[17px] font-bold tracking-tight text-slate-900">VAMX</span>
+          <img
+            src="/assets/aistudio/image_2b016d2a.png"
+            alt="VAMX"
+            className="h-7 w-auto object-contain select-none"
+          />
         </button>
 
         {activeActorContext !== 'guest' && (

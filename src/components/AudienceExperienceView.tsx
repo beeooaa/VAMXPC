@@ -2156,12 +2156,15 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       <div className={embeddedPreview ? 'w-full' : 'max-w-[520px] mx-auto px-4 py-8 space-y-4'}>
         {!embeddedPreview && (
           <div className="flex items-center justify-between text-xs text-slate-500 px-1">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="w-5 h-5 rounded-md bg-[#2563EB] inline-flex items-center justify-center text-white shrink-0">
-                <Headphones className="w-3 h-3" />
-              </span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/assets/aistudio/image_2b016d2a.png"
+                alt="VAMX"
+                className="h-5 w-auto object-contain shrink-0 select-none"
+              />
+              <span className="text-slate-300 shrink-0" aria-hidden="true">·</span>
               <span className="truncate font-medium text-slate-600">
-                {isStandaloneJoin ? t.audience.standaloneBrand : t.audience.directGuestTitle}
+                {isStandaloneJoin ? t.audience.standaloneBrand.replace(/^VAMX\s*/i, '') : t.audience.directGuestTitle}
               </span>
             </div>
             {!isStandaloneJoin && (

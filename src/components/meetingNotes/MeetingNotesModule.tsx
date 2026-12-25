@@ -46,6 +46,8 @@ interface MeetingNotesModuleProps {
   conversations: GlobalAskConversation[];
   activeConversationId: string | null;
   pendingGlobalQuery: string | null;
+  pendingGlobalScopeFolder?: { id: string; name: string } | null;
+  onConsumeGlobalScopeFolder?: () => void;
   availableMinutes: number;
   audioBars: number[];
   audioLevel: number;
@@ -222,14 +224,19 @@ export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => 
           notes={notes}
           rooms={props.rooms}
           mediaItems={props.mediaItems}
+          mediaFolders={props.mediaFolders}
+          templates={props.templates}
           customers={props.customers}
           conversations={props.conversations}
           activeConversationId={props.activeConversationId}
           pendingInitialQuery={props.pendingGlobalQuery}
+          pendingInitialScopeFolder={props.pendingGlobalScopeFolder}
           onConsumeInitialQuery={props.onConsumeGlobalQuery}
+          onConsumeInitialScopeFolder={props.onConsumeGlobalScopeFolder}
           onSelectConversation={props.onSelectConversation}
           onSaveConversations={props.onSaveConversations}
           onOpenNote={props.onOpenNote}
+          onOpenMediaItem={props.onOpenMediaItem}
         />
       ) : subSection === 'shared' ? (
         <div className="flex-1 bg-[#F6F8FC] min-h-screen">

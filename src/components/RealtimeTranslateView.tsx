@@ -84,6 +84,7 @@ interface RealtimeTranslateViewProps {
     detailPrefix?: string;
   }) => { ok: boolean; consumedMin: number; breakdownText?: string };
   onBuyMinutesPack?: (minutes: number, priceLabel: string) => void;
+  onGenerateSummaryFromSession?: (session: RealtimeSession) => void;
 }
 
 function formatDuration(sec: number): string {
@@ -138,6 +139,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   availableMinutes = 3000,
   onDeductMinutes,
   onBuyMinutesPack,
+  onGenerateSummaryFromSession,
 }) => {
   const { t } = useI18n();
   const rt = t.realtime;
@@ -163,6 +165,9 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   const [showProjMenu, setShowProjMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showSamples, setShowSamples] = useState(false);
+  const [showBillingInfo, setShowBillingInfo] = useState(false);
+  const [lastSavedSession, setLastSavedSession] = useState<RealtimeSession | null>(null);
 
   const [speakingUtteranceId, setSpeakingUtteranceId] = useState<string | null>(null);
   const [isReadingAllHistory, setIsReadingAllHistory] = useState(false);
@@ -504,6 +509,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         utterances: utterances.filter((u) => u.sourceText.trim()),
       };
       onSaveSession(newSession);
+      setLastSavedSession(newSession);
       showToast(rt.savedHistoryToast);
     }
 
@@ -1079,7 +1085,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* 投屏展示 Dropdown */}
+          {/* Unified 显示模式 Dropdown (仅看译文 / 专注阅读 / 投屏展示) */}
           <div className="relative" ref={projMenuRef}>
             <button
               type="button"
@@ -1090,12 +1096,53 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
               className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Monitor className="w-3.5 h-3.5 text-slate-500" />
-              {rt.projectionBtn}
+              显示模式
               <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             </button>
 
             {showProjMenu && (
-              <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-40 text-xs">
+              <div className="absolute right-0 mt-1.5 w-56 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-40 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyTranslation((v) => !v);
+                    setShowProjMenu(false);
+                  }}
+                  className={`w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 ${
+                    onlyTranslation ? 'text-[#2563EB] font-medium' : 'text-slate-700'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Eye className="w-3.5 h-3.5 text-slate-400" />
+                    {rt.onlyTranslation}
+                  </span>
+                  {onlyTranslation && <span className="text-[10px]">已开启</span>}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusReading((v) => !v);
+                    setShowProjMenu(false);
+                  }}
+                  className={`w-full px-3.5 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 ${
+                    focusReading ? 'text-[#2563EB] font-medium' : 'text-slate-700'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    {focusReading ? (
+                      <Minimize2 className="w-3.5 h-3.5 text-slate-400" />
+                    ) : (
+                      <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                    {focusReading ? rt.exitFocus : rt.focusReading}
+                  </span>
+                  {focusReading && <span className="text-[10px]">已开启</span>}
+                </button>
+
+                <div className="my-1.5 border-t border-slate-100" />
+                <div className="px-3.5 py-1 text-[10px] font-medium text-slate-400">
+                  {rt.projectionBtn}
+                </div>
                 <button
                   type="button"
                   onClick={() => void enterFullscreenProjection()}
@@ -1185,7 +1232,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
                   className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                 >
                   <Radio className="w-3.5 h-3.5 text-slate-400" />
-                  {rt.menuWorkbench}
+                  前往同传工作台
                 </button>
                 {utterances.length > 0 && (
                   <button
@@ -1206,30 +1253,42 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         </div>
       </div>
 
-      {/* Transparent Rate Disclosure + Non-blocking 30/10/5 Min Low Balance Warning + Summary */}
+      {/* Simplified Billing Line + Optional Details Toggle */}
       <div className="mb-3 space-y-2">
-        <div className="px-3.5 py-2 rounded-xl bg-[#F8FAFC] border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2 text-slate-600">
-            <span className="font-semibold text-[#0F172A]">{activeServiceLabel}</span>
-            <span className="px-1.5 py-0.5 rounded bg-[#EEF4FF] text-[#2563EB] font-mono text-[11px] font-semibold">
-              {activeMultiplier}x / 分钟
+            <span className="font-medium text-slate-800">{activeServiceLabel}</span>
+            <span className="text-slate-400 font-mono text-[11px]">
+              {activeMultiplier} AI服务分钟/分钟
             </span>
-            <span className="text-slate-400">· 全功能开放，暂停或结束即停</span>
+            <button
+              type="button"
+              onClick={() => setShowBillingInfo((v) => !v)}
+              className="text-[11px] text-slate-400 hover:text-[#2563EB]"
+            >
+              {showBillingInfo ? '收起说明' : '计费说明'}
+            </button>
           </div>
-          <div className="flex items-center gap-3 tabular-nums">
+          <div className="flex items-center gap-3 tabular-nums text-[11px]">
             <span className="text-slate-500">
-              当前余额 <strong className="font-mono text-[#0F172A]">{availableMinutes.toLocaleString()}</strong> 分钟
-              （预计可用 <strong className="font-mono text-[#2563EB]">{estRemainingMin.toLocaleString()}</strong> 分钟）
+              剩余 <strong className="font-mono text-slate-900">{availableMinutes.toLocaleString()}</strong> 分
+              · 预计可用 <strong className="font-mono text-[#2563EB]">{estRemainingMin.toLocaleString()}</strong> 分
             </span>
             <button
               type="button"
               onClick={() => setShowRechargeModal(true)}
-              className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+              className="font-semibold text-[#2563EB] hover:underline"
             >
               充值
             </button>
           </div>
         </div>
+
+        {showBillingInfo && (
+          <div className="px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200/70 text-[11px] text-slate-500 leading-relaxed">
+            按实际开启翻译的时长计费：实时文字翻译为 {billingConfig.multipliers.realtimeText}x，开启自动语音朗读为 {billingConfig.multipliers.realtimeVoice}x；暂停或结束即停止计费，历史记录查看与导出不扣额度。
+          </div>
+        )}
 
         {warnLevel && dismissedWarnLevel !== warnLevel && (
           <div
@@ -1248,7 +1307,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
                 onClick={() => setShowRechargeModal(true)}
                 className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold"
               >
-                立即充值（不退出会话）
+                立即充值
               </button>
               <button
                 type="button"
@@ -1266,15 +1325,29 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
             <span>
               {sessionCostSummary.reason
                 ? sessionCostSummary.reason
-                : `本次${sessionCostSummary.serviceLabel}已结算：实际时长 ${formatDuration(sessionCostSummary.durationSec)}，按 ${sessionCostSummary.multiplier}x 共消耗 ${sessionCostSummary.consumedMin} AI 服务分钟。`}
+                : `已保存至历史记录 · 实际时长 ${formatDuration(sessionCostSummary.durationSec)}，消耗 ${sessionCostSummary.consumedMin} AI 服务分钟。`}
             </span>
-            <button
-              type="button"
-              onClick={() => setSessionCostSummary(null)}
-              className="text-[11px] text-emerald-700 hover:underline shrink-0"
-            >
-              关闭
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              {lastSavedSession && onGenerateSummaryFromSession && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onGenerateSummaryFromSession(lastSavedSession);
+                    setSessionCostSummary(null);
+                  }}
+                  className="text-[11px] font-semibold text-[#2563EB] hover:underline"
+                >
+                  生成 AI 总结
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSessionCostSummary(null)}
+                className="text-[11px] text-emerald-700 hover:underline"
+              >
+                关闭
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -1523,7 +1596,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
           )}
         </div>
 
-        {/* Bottom Text Composer + Quick Sample Strip (ensures instant testing with or without mic) */}
+        {/* Bottom Text Composer (test samples hidden by default for a clean professional workspace) */}
         <div className="border-t border-slate-100 bg-slate-50/60 px-5 py-3 space-y-2.5">
           {micNote && (
             <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/70 rounded-lg px-3 py-1.5 flex items-center gap-2">
@@ -1532,19 +1605,21 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-slate-400 mr-1">{rt.samplePrefix}</span>
-            {REALTIME_QUICK_SAMPLES.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => handleTriggerSample(s.text, s.sourceLang)}
-                className="h-6 px-2.5 rounded-md bg-white border border-slate-200 hover:border-blue-300 hover:text-[#2563EB] text-slate-600 transition-colors"
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
+          {showSamples && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-400 mr-1">{rt.samplePrefix}</span>
+              {REALTIME_QUICK_SAMPLES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => handleTriggerSample(s.text, s.sourceLang)}
+                  className="h-6 px-2.5 rounded-md bg-white border border-slate-200 hover:border-blue-300 hover:text-[#2563EB] text-slate-600 transition-colors"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <form onSubmit={handleSubmitText} className="flex items-center gap-2">
             <input
@@ -1554,6 +1629,17 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
               placeholder={rt.inputPlaceholder}
               className="flex-1 h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
+            <button
+              type="button"
+              onClick={() => setShowSamples((v) => !v)}
+              className={`h-9 px-2.5 rounded-lg border text-[11px] font-medium whitespace-nowrap transition-colors ${
+                showSamples
+                  ? 'border-blue-200 bg-[#EEF4FF] text-[#2563EB]'
+                  : 'border-slate-200 bg-white text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              测试例句
+            </button>
             <button
               type="submit"
               disabled={!draftInput.trim() || isTranslating}
@@ -1566,52 +1652,24 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         </div>
       </div>
 
-      {/* Footer Status & View Toggles */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+      {/* Clean Minimal Footer Status */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
         <div className="flex items-center gap-4 tabular-nums">
           <span>
             {rt.micPrefix}
             {settings.micLabel}
           </span>
           {(sessionState !== 'idle' || elapsedSec > 0) && (
-            <span className="inline-flex items-center gap-1 font-mono">
+            <span className="inline-flex items-center gap-1 font-mono text-slate-600">
               <Clock className="w-3.5 h-3.5 text-slate-400" />
               {formatDuration(elapsedSec)}
             </span>
           )}
         </div>
-
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            onClick={() => setOnlyTranslation((v) => !v)}
-            className={`inline-flex items-center gap-1 font-medium transition-colors ${
-              onlyTranslation ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            {rt.onlyTranslation}
-          </button>
-          <button
-            type="button"
-            onClick={() => setFocusReading((v) => !v)}
-            className={`inline-flex items-center gap-1 font-medium transition-colors ${
-              focusReading ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            {focusReading ? (
-              <>
-                <Minimize2 className="w-3.5 h-3.5" />
-                {rt.exitFocus}
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5" />
-                {rt.focusReading}
-              </>
-            )}
-          </button>
-        </div>
+        <span className="text-[11px]">
+          {onlyTranslation ? '仅看译文' : '双语对照'}
+          {focusReading ? ' · 专注阅读' : ''}
+        </span>
       </div>
 
       {/* ========================================== */}

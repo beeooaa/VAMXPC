@@ -592,77 +592,22 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
   };
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col md:flex-row min-h-screen bg-white">
-      {/* Compact Left File Switcher Rail */}
-      <section className="w-full md:w-[248px] shrink-0 bg-[#F8FAFC] border-b md:border-b-0 md:border-r border-slate-200/80 flex flex-col max-h-[260px] md:max-h-screen md:sticky md:top-0">
-        <div className="px-3.5 pt-3.5 pb-2.5 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onBack}
-            title="返回全部文件列表"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#2563EB] transition-colors min-w-0"
-          >
-            <ChevronLeft className="w-4 h-4 shrink-0" />
-            <span className="font-semibold text-slate-900 truncate">{folderName}</span>
-          </button>
-          <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
-            {items.length}
-          </span>
-        </div>
-
-        <div className="px-3 pb-2.5">
-          <div className="relative">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchQueryChange(e.target.value)}
-              placeholder="搜索文件名或内容..."
-              className="w-full h-8 pl-3 pr-8 text-xs bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-[#2563EB]"
-            />
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-1.5">
-          {items.map((it) => {
-            const isSelected = it.id === item.id;
-            return (
-              <button
-                key={it.id}
-                type="button"
-                onClick={() => onSelectItem(it.id)}
-                className={`w-full text-left rounded-xl border p-2.5 transition-all space-y-1 ${
-                  isSelected
-                    ? 'bg-white border-[#2563EB] ring-1 ring-[#2563EB]/15 shadow-xs'
-                    : 'bg-white/80 border-slate-200/70 hover:bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className={`text-xs font-semibold truncate ${isSelected ? 'text-[#2563EB]' : 'text-slate-900'}`}>
-                    {it.title || it.fileName}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed line-clamp-2">
-                  {it.transcriptExcerpt || '无内容'}
-                </p>
-                <div className="pt-0.5 flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
-                  <span>{formatDurationLabel(it.durationSec)}</span>
-                  <span>{it.createdAt.slice(5, 16)}</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
+    <div className="flex-1 min-w-0 flex flex-col min-h-screen bg-white">
       {/* Main Serene Document Workspace (Enhanced Notes + Transcript + Inline Ask VAMX) */}
       <main className="flex-1 min-w-0 flex flex-col bg-white relative">
         {/* Subtle Sticky Top Action Bar */}
         <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-slate-200/60 px-6 h-12 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium shrink-0">
-              {folderName}
-            </span>
+            <button
+              type="button"
+              onClick={onBack}
+              title="返回文件列表"
+              className="inline-flex items-center gap-1 h-7 px-2 -ml-2 rounded-md text-xs font-medium text-slate-600 hover:text-[#2563EB] hover:bg-slate-100/80 transition-colors shrink-0"
+            >
+              <ChevronLeft className="w-4 h-4 shrink-0" />
+              <span className="truncate max-w-[140px]">{folderName}</span>
+            </button>
+            <span className="text-slate-200 shrink-0">/</span>
             {archiveNotice && (
               <span className="px-2 py-0.5 rounded-md bg-[#EEF4FF] text-[#2563EB] text-[11px] font-medium shrink-0">
                 {archiveNotice}

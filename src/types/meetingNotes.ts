@@ -64,6 +64,7 @@ export interface GlobalAskConversation {
   id: string;
   title: string;
   scope: string;
+  pinned?: boolean;
   createdAt: string;
   updatedAt: string;
   messages: AskVamxMessage[];

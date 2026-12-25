@@ -289,7 +289,10 @@ function VamxAppContent() {
   );
   const [activeGlobalConvId, setActiveGlobalConvId] = useState<string | null>(null);
   const [pendingGlobalQuery, setPendingGlobalQuery] = useState<string | null>(null);
+  const [pendingGlobalScopeFolder, setPendingGlobalScopeFolder] = useState<{ id: string; name: string } | null>(null);
   const [pendingMediaItemId, setPendingMediaItemId] = useState<string | null>(null);
+  const [pendingImportType, setPendingImportType] = useState<'local' | 'link' | null>(null);
+  const [selectedMediaFolderId, setSelectedMediaFolderId] = useState<string>('folder-all');
   const [prepLoadingId, setPrepLoadingId] = useState<string | null>(null);
   const [prepError, setPrepError] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -939,12 +942,37 @@ function VamxAppContent() {
     return map;
   }, [mediaItems, meetingNotes]);
 
-  const handleAddMediaFolder = (name: string) => {
+  const mediaFolderCounts = useMemo<Record<string, number>>(() => {
+    const linkedSet = new Set(Object.values(linkedNoteIds));
+    const counts: Record<string, number> = { 'folder-all': 0 };
+    mediaItems.forEach((it) => {
+      counts['folder-all'] += 1;
+      counts[it.folderId] = (counts[it.folderId] || 0) + 1;
+    });
+    meetingNotes.forEach((n) => {
+      if (n.inTrash) return;
+      if (linkedSet.has(n.id)) return;
+      if (n.linkedMediaId && mediaItems.some((it) => it.id === n.linkedMediaId)) return;
+      counts['folder-all'] += 1;
+      counts[n.folderId] = (counts[n.folderId] || 0) + 1;
+    });
+    return counts;
+  }, [mediaItems, meetingNotes, linkedNoteIds]);
+
+  const handleAddMediaFolder = (name: string, meta?: { description?: string; icon?: string }) => {
     const newFolder: MediaFolder = {
       id: `folder-${Date.now()}`,
       name,
+      description: meta?.description?.trim() || undefined,
+      icon: meta?.icon || 'folder',
     };
     setMediaFolders((prev) => [...prev, newFolder]);
+  };
+
+  const handleUpdateMediaFolder = (folderId: string, patch: Partial<Pick<MediaFolder, 'name' | 'description' | 'icon'>>) => {
+    setMediaFolders((prev) =>
+      prev.map((f) => (f.id === folderId ? { ...f, ...patch } : f))
+    );
   };
 
   const handleChangeActorContext = (ctx: 'org-a-host' | 'org-b-admin' | 'guest') => {
@@ -1028,6 +1056,7 @@ function VamxAppContent() {
       setActiveMeetingNoteId(newNote.id);
       setActiveSection('ai-notes');
       setMeetingSubSection('detail');
+      return newNote.id;
     },
     []
   );
@@ -1642,7 +1671,18 @@ function VamxAppContent() {
   const handleAskMediaInGlobalVamx = useCallback((item: MediaTranscriptItem) => {
     const label = item.title || item.fileName;
     setActiveGlobalConvId(null);
+    setPendingGlobalScopeFolder(null);
     setPendingGlobalQuery(`请基于音视频文件「${label}」的内容，提炼核心要点、关键结论与待办事项。`);
+    setActiveSection('ai-notes');
+    setMeetingSubSection('ask');
+  }, []);
+
+  const handleAskFolderInGlobalVamx = useCallback((folder: MediaFolder, query: string) => {
+    const q = query.trim();
+    if (!q) return;
+    setActiveGlobalConvId(null);
+    setPendingGlobalScopeFolder({ id: folder.id, name: folder.name });
+    setPendingGlobalQuery(q);
     setActiveSection('ai-notes');
     setMeetingSubSection('ask');
   }, []);
@@ -1650,7 +1690,7 @@ function VamxAppContent() {
   const handleStartAiRecordingInFolder = useCallback(
     (folderId: string) => {
       const folderName = mediaFolders.find((f) => f.id === folderId)?.name;
-      handleCreateNewMeetingNote({
+      const newId = handleCreateNewMeetingNote({
         pureText: false,
         autoFocusStart: true,
         folderId: folderId === 'folder-all' ? 'folder-meeting' : folderId,
@@ -1659,8 +1699,9 @@ function VamxAppContent() {
             ? `${folderName} · 会议记录 ${formatNowHHMM()}`
             : `新会议记录 ${formatNowHHMM()}`,
       });
+      void handleStartMeetingRecording(newId, 'mic+system');
     },
-    [mediaFolders, handleCreateNewMeetingNote]
+    [mediaFolders, handleCreateNewMeetingNote, handleStartMeetingRecording]
   );
 
   // Global Cmd+K / Ctrl+K quick search across meetings, media files, and interpretation archives
@@ -1721,6 +1762,13 @@ function VamxAppContent() {
         onQuickNewRecording={() =>
           handleCreateNewMeetingNote({ pureText: false, autoFocusStart: true })
         }
+        onCreateTextNote={() =>
+          handleCreateNewMeetingNote({ pureText: true })
+        }
+        onOpenImportModal={(type) => {
+          setPendingImportType(type);
+          setActiveSection('media-assistant');
+        }}
         onOpenQuickSearch={() => {
           setActiveSection('ai-notes');
           setQuickSearchOpen(true);
@@ -1728,15 +1776,29 @@ function VamxAppContent() {
         onSelectConversation={setActiveGlobalConvId}
         recentConversations={globalConversations}
         activeConversationId={activeGlobalConvId}
-        mediaCount={
-          mediaItems.length +
-          meetingNotes.filter(
-            (n) =>
-              !n.inTrash &&
-              !Object.values(linkedNoteIds).includes(n.id) &&
-              !(n.linkedMediaId && mediaItems.some((it) => it.id === n.linkedMediaId))
-          ).length
-        }
+        onTogglePinConversation={(convId) => {
+          setGlobalConversations((prev) =>
+            prev.map((c) => (c.id === convId ? { ...c, pinned: !c.pinned } : c))
+          );
+        }}
+        onRenameConversation={(convId, newTitle) => {
+          setGlobalConversations((prev) =>
+            prev.map((c) => (c.id === convId ? { ...c, title: newTitle } : c))
+          );
+        }}
+        onDeleteConversation={(convId) => {
+          setGlobalConversations((prev) => prev.filter((c) => c.id !== convId));
+          if (activeGlobalConvId === convId) setActiveGlobalConvId(null);
+        }}
+        mediaCount={mediaFolderCounts['folder-all'] || 0}
+        mediaFolders={mediaFolders}
+        mediaFolderCounts={mediaFolderCounts}
+        selectedMediaFolderId={selectedMediaFolderId}
+        onSelectMediaFolder={(folderId) => {
+          setSelectedMediaFolderId(folderId);
+          setActiveSection('media-assistant');
+        }}
+        onAddMediaFolder={handleAddMediaFolder}
         activeActorContext={activeActorContext}
         onChangeActorContext={handleChangeActorContext}
         currentOrgId={activeActorContext === 'org-b-admin' ? 'org-b' : 'org-a'}
@@ -1820,6 +1882,8 @@ function VamxAppContent() {
             conversations={globalConversations}
             activeConversationId={activeGlobalConvId}
             pendingGlobalQuery={pendingGlobalQuery}
+            pendingGlobalScopeFolder={pendingGlobalScopeFolder}
+            onConsumeGlobalScopeFolder={() => setPendingGlobalScopeFolder(null)}
             availableMinutes={totalAvailableMin}
             audioBars={audioBars}
             audioLevel={audioLevel}
@@ -1886,6 +1950,57 @@ function VamxAppContent() {
             availableMinutes={totalAvailableMin}
             onDeductMinutes={handleDeductServiceMinutes}
             onBuyMinutesPack={handleBuyMinutesPack}
+            onGenerateSummaryFromSession={(sess) => {
+              const d = new Date();
+              const newNote: MeetingNoteRecord = {
+                id: `note-rt-${Date.now()}`,
+                title: `实时翻译记录 · ${sess.title}`,
+                createdAt: formatNowFull(),
+                updatedAt: Date.now(),
+                dateLabel: `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`,
+                timeLabel: formatNowHHMM(),
+                durationSec: sess.durationSec,
+                billedMinutes: 0,
+                billedSessionKeys: [`rt-imported-${sess.id}`],
+                source: 'pc-meeting',
+                sourceLang: sess.sourceLang,
+                targetLang: sess.targetLang,
+                enableLiveTranslation: true,
+                audioSourceMode: 'mic',
+                micDeviceName: sess.title,
+                recordingState: 'ended',
+                folderId: 'folder-meeting',
+                tags: ['实时翻译'],
+                starred: false,
+                inTrash: false,
+                manualNotes: '',
+                rawTranscript: sess.utterances.map((u, idx) => ({
+                  id: u.id || `rt-seg-${idx}`,
+                  speaker: '发言人',
+                  timeLabel: u.timeLabel,
+                  timestampSec: u.timestampSec,
+                  lang: u.sourceLang,
+                  sourceText: u.sourceText,
+                  translatedText: u.translatedText,
+                })),
+                highlights: [],
+                askHistory: [],
+                generatedVersions: [],
+                actionItems: [],
+                sharedMembers: [],
+              };
+              const next = [newNote, ...meetingNotesRef.current];
+              meetingNotesRef.current = next;
+              setMeetingNotes(next);
+              fetch('/api/meeting-notes', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ note: newNote }),
+              }).catch(() => {});
+              setActiveMeetingNoteId(newNote.id);
+              setActiveSection('ai-notes');
+              setMeetingSubSection('detail');
+            }}
           />
         ) : activeSection === 'media-assistant' ? (
           <MediaAssistantView
@@ -1898,7 +2013,12 @@ function VamxAppContent() {
             linkedNoteIds={linkedNoteIds}
             initialSelectedItemId={pendingMediaItemId}
             onConsumeInitialItem={() => setPendingMediaItemId(null)}
+            pendingImportType={pendingImportType}
+            onConsumePendingImportType={() => setPendingImportType(null)}
+            selectedFolderId={selectedMediaFolderId}
+            onSelectFolderId={setSelectedMediaFolderId}
             onAddFolder={handleAddMediaFolder}
+            onUpdateFolder={handleUpdateMediaFolder}
             onUpdateMediaItem={handleUpdateMediaItem}
             onDeleteMediaItem={handleDeleteMediaItem}
             onUpdateMeetingNoteFolder={(noteId, folderId) => {
@@ -1919,6 +2039,7 @@ function VamxAppContent() {
               setMeetingSubSection('detail');
             }}
             onAskInVamx={handleAskMediaInGlobalVamx}
+            onAskFolderInVamx={handleAskFolderInGlobalVamx}
             onStartAiRecordingInFolder={handleStartAiRecordingInFolder}
             onGoToPricing={() => setActiveSection('pricing')}
           />

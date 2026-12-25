@@ -25,10 +25,10 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2">
             <Users className="w-5 h-5 text-[#2563EB]" />
-            共享笔记与权限
+            与我共享
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            所有会议记录默认私有；外部分享支持精细权限控制与随时撤销授权。
+            统一管理共享的会议记录、音视频文件与纪要成果，支持精细权限控制与随时撤销授权。
           </p>
         </div>
         <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200/90 text-xs">

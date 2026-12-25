@@ -1,22 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
   Clock,
   Crown,
   Database,
   FileAudio,
+  FileText,
   Gift,
   Home,
   KeyRound,
   Languages,
+  Link2,
   Menu,
   MessageSquare,
   Mic,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
+  Pin,
   Plus,
   Radio,
   Search,
   Sparkles,
+  Trash2,
+  Upload,
   User,
   Users,
   X,
@@ -27,9 +36,10 @@ import {
   GlobalAskConversation,
   MeetingNoteSubSection,
 } from '../types/meetingNotes';
-import { BillingConfig, OrgId, QuotaState, TopSection } from '../types/vamx';
+import { BillingConfig, MediaFolder, OrgId, QuotaState, TopSection } from '../types/vamx';
 import { DEFAULT_BILLING_CONFIG, computeBucketSummary, computeEquivalentDurations } from '../utils/billingEngine';
 import { AccountSubTab } from './AccountPlanView';
+import { FOLDER_ICON_OPTIONS, FolderIcon } from './FolderIcon';
 
 interface VamxSidebarProps {
   activeSection: TopSection;
@@ -40,11 +50,21 @@ interface VamxSidebarProps {
   onResetWorkbenchTab?: () => void;
   onOpenCreateRoom: () => void;
   onQuickNewRecording: () => void;
+  onCreateTextNote?: () => void;
+  onOpenImportModal?: (type: 'local' | 'link') => void;
   onOpenQuickSearch: () => void;
   onSelectConversation: (convId: string | null) => void;
   recentConversations: GlobalAskConversation[];
   activeConversationId: string | null;
+  onTogglePinConversation?: (convId: string) => void;
+  onRenameConversation?: (convId: string, newTitle: string) => void;
+  onDeleteConversation?: (convId: string) => void;
   mediaCount: number;
+  mediaFolders?: MediaFolder[];
+  mediaFolderCounts?: Record<string, number>;
+  selectedMediaFolderId?: string;
+  onSelectMediaFolder?: (folderId: string) => void;
+  onAddMediaFolder?: (name: string, meta?: { description?: string; icon?: string }) => void;
   activeActorContext: 'org-a-host' | 'org-b-admin' | 'guest';
   onChangeActorContext: (ctx: 'org-a-host' | 'org-b-admin' | 'guest') => void;
   currentOrgId: OrgId;
@@ -64,11 +84,21 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   onResetWorkbenchTab,
   onOpenCreateRoom,
   onQuickNewRecording,
+  onCreateTextNote,
+  onOpenImportModal,
   onOpenQuickSearch,
   onSelectConversation,
   recentConversations,
   activeConversationId,
+  onTogglePinConversation,
+  onRenameConversation,
+  onDeleteConversation,
   mediaCount,
+  mediaFolders = [],
+  mediaFolderCounts = {},
+  selectedMediaFolderId = 'folder-all',
+  onSelectMediaFolder,
+  onAddMediaFolder,
   activeActorContext,
   onChangeActorContext,
   quota,
@@ -80,17 +110,34 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   const { locale, setLocale, t } = useI18n();
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [showCreateMenu, setShowCreateMenu] = useState(false);
+  const [foldersExpanded, setFoldersExpanded] = useState(false);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderDesc, setNewFolderDesc] = useState('');
+  const [newFolderIcon, setNewFolderIcon] = useState('folder');
+  const [openConvMenuId, setOpenConvMenuId] = useState<string | null>(null);
+  const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
+  const [renamingConvValue, setRenamingConvValue] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
   const quotaRef = useRef<HTMLDivElement | null>(null);
   const userRef = useRef<HTMLDivElement | null>(null);
+  const createMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (quotaRef.current && !quotaRef.current.contains(e.target as Node)) {
+      const target = e.target as HTMLElement;
+      if (quotaRef.current && !quotaRef.current.contains(target)) {
         setShowQuotaPopover(false);
       }
-      if (userRef.current && !userRef.current.contains(e.target as Node)) {
+      if (userRef.current && !userRef.current.contains(target)) {
         setShowUserMenu(false);
+      }
+      if (createMenuRef.current && !createMenuRef.current.contains(target)) {
+        setShowCreateMenu(false);
+      }
+      if (!target.closest?.('[data-conv-menu]')) {
+        setOpenConvMenuId(null);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -218,22 +265,117 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
         </div>
       </div>
 
-      {/* Primary Quick Record Action (Desktop AI Recorder Feel) */}
-      <div className="px-2.5 pb-3">
+      {/* Unified Global Create Record Entry */}
+      <div className="px-2.5 pb-3 relative" ref={isMobileDrawer ? undefined : createMenuRef}>
         <button
           type="button"
           onClick={() => {
-            onQuickNewRecording();
-            if (isMobileDrawer) setMobileOpen(false);
+            setShowCreateMenu((v) => !v);
+            setShowQuotaPopover(false);
+            setShowUserMenu(false);
           }}
-          title="新建会议记录"
-          className={`w-full h-8 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-2xs transition-colors ${
-            isCollapsed ? 'px-0' : 'px-3'
+          title="新建记录"
+          className={`w-full h-9 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-2xs transition-colors ${
+            isCollapsed ? 'px-0' : 'px-3 justify-between'
           }`}
         >
-          <Mic className={`w-3.5 h-3.5 shrink-0 ${hasActiveRecording ? 'animate-pulse' : ''}`} />
-          {!isCollapsed && <span>新建记录</span>}
+          <span className="inline-flex items-center gap-1.5">
+            <Mic className={`w-3.5 h-3.5 shrink-0 ${hasActiveRecording ? 'animate-pulse' : ''}`} />
+            {!isCollapsed && <span>新建记录</span>}
+          </span>
+          {!isCollapsed && (
+            <ChevronDown
+              className={`w-3.5 h-3.5 opacity-80 transition-transform ${
+                showCreateMenu ? 'rotate-180' : ''
+              }`}
+            />
+          )}
         </button>
+
+        {showCreateMenu && (
+          <div
+            className={`absolute z-50 bg-white rounded-xl border border-slate-200 shadow-2xl p-1.5 text-xs ${
+              isCollapsed ? 'left-full top-0 ml-2 w-64' : 'left-2.5 right-2.5 top-10 min-w-[244px]'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateMenu(false);
+                onQuickNewRecording();
+                if (isMobileDrawer) setMobileOpen(false);
+              }}
+              className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-[#EEF4FF] transition-colors flex items-start gap-2.5"
+            >
+              <Mic className="w-4 h-4 text-[#2563EB] mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-900">会议记录</div>
+                <div className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                  录音、实时转写、实时翻译、AI 会议纪要
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateMenu(false);
+                if (onOpenImportModal) onOpenImportModal('local');
+                else goSection('media-assistant');
+                if (isMobileDrawer) setMobileOpen(false);
+              }}
+              className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
+            >
+              <Upload className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-900">导入本地文件</div>
+                <div className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                  上传音频或视频进行 AI 处理
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateMenu(false);
+                if (onOpenImportModal) onOpenImportModal('link');
+                else goSection('media-assistant');
+                if (isMobileDrawer) setMobileOpen(false);
+              }}
+              className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
+            >
+              <Link2 className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-900">链接导入</div>
+                <div className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                  使用现有音视频链接导入能力
+                </div>
+              </div>
+            </button>
+
+            <div className="my-1 border-t border-slate-100" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateMenu(false);
+                if (onCreateTextNote) onCreateTextNote();
+                else onQuickNewRecording();
+                if (isMobileDrawer) setMobileOpen(false);
+              }}
+              className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
+            >
+              <FileText className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold text-slate-900">文字笔记</div>
+                <div className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                  创建不需要录音的文字记录
+                </div>
+              </div>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Navigation Sections */}
@@ -268,67 +410,271 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           {!isCollapsed && <span className="truncate">Ask VAMX</span>}
         </button>
 
-        {/* Subtle Nested Recent Conversations (Granola Desktop Feel) */}
+        {/* Subtle Nested Recent Conversations (Granola Desktop Feel with Pin / Rename / Delete) */}
         {!isCollapsed && recentConversations.length > 0 && (
-          <div className="pl-7 pr-1 py-0.5 space-y-0.5">
-            {recentConversations.slice(0, 3).map((conv) => {
-              const active =
-                activeSection === 'ai-notes' &&
-                meetingSubSection === 'ask' &&
-                activeConversationId === conv.id;
-              return (
+          <div className="pl-6 pr-1 py-0.5 space-y-0.5">
+            {[...recentConversations]
+              .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+              .slice(0, 6)
+              .map((conv) => {
+                const active =
+                  activeSection === 'ai-notes' &&
+                  meetingSubSection === 'ask' &&
+                  activeConversationId === conv.id;
+                const isMenuOpen = openConvMenuId === conv.id;
+                const isRenaming = renamingConvId === conv.id;
+
+                if (isRenaming) {
+                  return (
+                    <form
+                      key={conv.id}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const clean = renamingConvValue.trim();
+                        if (clean) onRenameConversation?.(conv.id, clean);
+                        setRenamingConvId(null);
+                      }}
+                      className="px-1 py-0.5"
+                    >
+                      <input
+                        type="text"
+                        value={renamingConvValue}
+                        onChange={(e) => setRenamingConvValue(e.target.value)}
+                        autoFocus
+                        onBlur={() => {
+                          const clean = renamingConvValue.trim();
+                          if (clean) onRenameConversation?.(conv.id, clean);
+                          setRenamingConvId(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') setRenamingConvId(null);
+                        }}
+                        className="w-full h-7 px-2 text-xs bg-white border border-[#2563EB] rounded-md focus:outline-none"
+                      />
+                    </form>
+                  );
+                }
+
+                return (
+                  <div
+                    key={conv.id}
+                    data-conv-menu
+                    className={`group relative flex items-center rounded-md transition-colors ${
+                      active
+                        ? 'bg-[#EEF4FF] text-[#2563EB] font-medium'
+                        : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/50'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectConversation(conv.id);
+                        goMeetingSub('ask');
+                      }}
+                      className="flex-1 min-w-0 text-left px-2 py-1 text-xs flex items-center gap-1.5 truncate"
+                    >
+                      {conv.pinned && (
+                        <Pin className="w-2.5 h-2.5 text-[#2563EB] shrink-0 fill-[#2563EB]/20" />
+                      )}
+                      <span className="truncate">{conv.title}</span>
+                    </button>
+
+                    {(onTogglePinConversation || onRenameConversation || onDeleteConversation) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenConvMenuId(isMenuOpen ? null : conv.id);
+                        }}
+                        aria-label="对话操作"
+                        className={`w-6 h-6 mr-0.5 rounded flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-slate-200/70 shrink-0 transition-opacity ${
+                          isMenuOpen ? 'opacity-100 bg-slate-200/70 text-slate-800' : 'opacity-0 group-hover:opacity-100'
+                        }`}
+                      >
+                        <MoreHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {isMenuOpen && (
+                      <div
+                        className="absolute right-0 top-7 w-32 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-50 text-xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {onTogglePinConversation && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenConvMenuId(null);
+                              onTogglePinConversation(conv.id);
+                            }}
+                            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          >
+                            <Pin className="w-3.5 h-3.5 text-slate-400" />
+                            {conv.pinned ? '取消置顶' : '置顶'}
+                          </button>
+                        )}
+                        {onRenameConversation && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenConvMenuId(null);
+                              setRenamingConvId(conv.id);
+                              setRenamingConvValue(conv.title);
+                            }}
+                            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-slate-400" />
+                            重命名
+                          </button>
+                        )}
+                        {onDeleteConversation && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenConvMenuId(null);
+                              onDeleteConversation(conv.id);
+                            }}
+                            className="w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                            删除
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        )}
+
+        {isCollapsed ? (
+          <button
+            type="button"
+            onClick={() => {
+              onSelectMediaFolder?.('folder-all');
+              goSection('media-assistant');
+            }}
+            title="全部文件（统一汇总会议记录、导入音视频、APP与硬件录音）"
+            className={navItemClass(
+              activeSection === 'media-assistant' ||
+                (activeSection === 'ai-notes' && meetingSubSection === 'library'),
+              isCollapsed
+            )}
+          >
+            <Database className="w-4 h-4 shrink-0 opacity-85" />
+          </button>
+        ) : (
+          <div className="space-y-0.5">
+            <div
+              className={`group flex items-center gap-0.5 px-1 py-1 rounded-lg text-[13px] transition-colors ${
+                (activeSection === 'media-assistant' ||
+                  (activeSection === 'ai-notes' && meetingSubSection === 'library')) &&
+                selectedMediaFolderId === 'folder-all'
+                  ? 'bg-[#EEF4FF] text-[#2563EB] font-semibold'
+                  : activeSection === 'media-assistant'
+                  ? 'bg-slate-200/45 text-slate-900 font-medium'
+                  : 'text-slate-600 hover:bg-slate-200/45 hover:text-slate-900 font-medium'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFoldersExpanded((v) => !v);
+                }}
+                aria-label={foldersExpanded ? '收起文件夹' : '展开文件夹'}
+                className="w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0 transition-colors"
+              >
+                {foldersExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectMediaFolder?.('folder-all');
+                  goSection('media-assistant');
+                }}
+                title="全部文件（统一汇总会议记录、导入音视频、APP与硬件录音）"
+                className="flex-1 min-w-0 text-left truncate py-0.5"
+              >
+                全部文件
+              </button>
+              <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0 pr-0.5">
+                {mediaCount}
+              </span>
+              {onAddMediaFolder && (
                 <button
-                  key={conv.id}
                   type="button"
-                  onClick={() => {
-                    onSelectConversation(conv.id);
-                    goMeetingSub('ask');
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFoldersExpanded(true);
+                    setCreatingFolder(true);
                   }}
-                  className={`w-full text-left px-2 py-1 rounded-md text-xs truncate transition-colors ${
-                    active
-                      ? 'bg-[#EEF4FF] text-[#2563EB] font-medium'
-                      : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/45'
-                  }`}
+                  title="新建文件夹"
+                  aria-label="新建文件夹"
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 shrink-0 transition-colors"
                 >
-                  {conv.title}
+                  <Plus className="w-3.5 h-3.5" />
                 </button>
-              );
-            })}
+              )}
+            </div>
+
+            {foldersExpanded && (
+              <div className="pl-5 pr-1 py-0.5 space-y-0.5">
+                {mediaFolders
+                  .filter((f) => f.id !== 'folder-all')
+                  .map((folder) => {
+                    const active =
+                      activeSection === 'media-assistant' && selectedMediaFolderId === folder.id;
+                    return (
+                      <button
+                        key={folder.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectMediaFolder?.(folder.id);
+                          goSection('media-assistant');
+                        }}
+                        className={`w-full px-2 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-colors ${
+                          active
+                            ? 'bg-[#EEF4FF] text-[#2563EB] font-semibold'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/45 font-medium'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <FolderIcon
+                            icon={folder.icon}
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              active ? 'text-[#2563EB]' : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate">{folder.name}</span>
+                        </span>
+                        <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+                          {mediaFolderCounts[folder.id] || 0}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
           </div>
         )}
 
         <button
           type="button"
-          onClick={() => goSection('media-assistant')}
-          title="全部文件（统一汇总会议记录、导入音视频、APP与硬件录音）"
-          className={`${navItemClass(
-            activeSection === 'media-assistant' ||
-              (activeSection === 'ai-notes' && meetingSubSection === 'library'),
-            isCollapsed
-          )} ${!isCollapsed ? 'justify-between' : ''}`}
-        >
-          <span className="flex items-center gap-2.5 min-w-0">
-            <Database className="w-4 h-4 shrink-0 opacity-85" />
-            {!isCollapsed && <span className="truncate">全部文件</span>}
-          </span>
-          {!isCollapsed && (
-            <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
-              {mediaCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
           onClick={() => goMeetingSub('shared')}
-          title="共享笔记"
+          title="与我共享"
           className={navItemClass(
             activeSection === 'ai-notes' && meetingSubSection === 'shared',
             isCollapsed
           )}
         >
           <Users className="w-4 h-4 shrink-0 opacity-85" />
-          {!isCollapsed && <span className="truncate">共享笔记</span>}
+          {!isCollapsed && <span className="truncate">与我共享</span>}
         </button>
 
         {/* Secondary Live Tools */}
@@ -405,10 +751,10 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                     <Clock className={`w-3.5 h-3.5 shrink-0 ${isLow ? 'text-amber-600' : 'text-slate-500'}`} />
                   ) : (
                     <>
-                      <div className="flex items-center justify-between text-[11px] tabular-nums">
-                        <span className="text-slate-500 font-medium">剩余额度</span>
-                        <span className={`font-mono font-semibold ${isLow ? 'text-amber-600' : 'text-slate-700'}`}>
-                          {totalAvailableMin.toLocaleString()} 分
+                      <div className="flex items-center justify-between text-[11px] tabular-nums gap-1">
+                        <span className="text-slate-500 font-medium truncate">剩余 AI 服务分钟</span>
+                        <span className={`font-mono font-semibold shrink-0 ${isLow ? 'text-amber-600' : 'text-slate-800'}`}>
+                          {totalAvailableMin.toLocaleString()} 分钟
                         </span>
                       </div>
                       <div className="h-1 w-full rounded-full bg-slate-200/80 overflow-hidden">
@@ -429,37 +775,45 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               <div className="fixed md:absolute left-3 md:left-full bottom-20 md:bottom-0 md:ml-2 w-80 bg-white rounded-xl border border-slate-200 shadow-2xl p-4 space-y-3 z-50">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-900">
-                    {quota.planTier === 'pro'
-                      ? quota.billingCycle === 'yearly'
-                        ? '专业年度版'
-                        : '专业月度版'
-                      : '免费版'}
-                    <span className="ml-1.5 text-[10px] font-normal text-slate-400">全功能开放</span>
+                    剩余 AI 服务额度
+                    <span className="ml-1.5 text-[10px] font-normal text-slate-400">
+                      {quota.planTier === 'pro'
+                        ? quota.billingCycle === 'yearly'
+                          ? '专业年度版'
+                          : '专业月度版'
+                        : '免费版'}
+                    </span>
                   </span>
                   <span className="font-mono font-bold text-[#2563EB] tabular-nums">
                     {totalAvailableMin.toLocaleString()} 分钟
                   </span>
                 </div>
 
-                {/* Equivalent service durations */}
-                <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
-                  <div className="rounded-lg bg-[#EEF4FF]/60 py-1.5 px-1">
-                    <div className="text-slate-500">转写 {billingConfig.multipliers.transcription}x</div>
-                    <div className="font-mono font-semibold text-slate-900 tabular-nums">
-                      ≈{equiv.transcriptionMin}分
-                    </div>
+                {/* Clear Estimated Usable Durations */}
+                <div className="space-y-1.5 text-[11px] bg-[#F8FAFC] rounded-lg p-2.5 border border-slate-200/70">
+                  <div className="flex items-center justify-between tabular-nums">
+                    <span className="text-slate-600">
+                      音视频转写 <span className="text-slate-400 font-mono">{billingConfig.multipliers.transcription}x</span>
+                    </span>
+                    <span className="text-slate-800">
+                      预计可使用 <strong className="font-mono">{equiv.transcriptionMin.toLocaleString()}</strong> 分钟
+                    </span>
                   </div>
-                  <div className="rounded-lg bg-[#EEF4FF]/60 py-1.5 px-1">
-                    <div className="text-slate-500">文字译 {billingConfig.multipliers.realtimeText}x</div>
-                    <div className="font-mono font-semibold text-slate-900 tabular-nums">
-                      ≈{equiv.realtimeTextMin}分
-                    </div>
+                  <div className="flex items-center justify-between tabular-nums">
+                    <span className="text-slate-600">
+                      实时文字翻译 <span className="text-slate-400 font-mono">{billingConfig.multipliers.realtimeText}x</span>
+                    </span>
+                    <span className="text-slate-800">
+                      预计可使用 <strong className="font-mono">{equiv.realtimeTextMin.toLocaleString()}</strong> 分钟
+                    </span>
                   </div>
-                  <div className="rounded-lg bg-[#EEF4FF]/60 py-1.5 px-1">
-                    <div className="text-slate-500">同传 {billingConfig.multipliers.interpretation}x</div>
-                    <div className="font-mono font-semibold text-[#2563EB] tabular-nums">
-                      ≈{equiv.interpretationMin}分
-                    </div>
+                  <div className="flex items-center justify-between tabular-nums">
+                    <span className="text-slate-600">
+                      会议同传 <span className="text-slate-400 font-mono">{billingConfig.multipliers.interpretation}x</span>
+                    </span>
+                    <span className="text-[#2563EB]">
+                      预计可使用 <strong className="font-mono">{equiv.interpretationMin.toLocaleString()}</strong> 分钟
+                    </span>
                   </div>
                 </div>
 
@@ -711,6 +1065,122 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             {renderSidebarContent(false, true)}
+          </div>
+        </div>
+      )}
+
+      {/* Create Folder Modal (Granola-inspired: icon, name, description, visibility hint) */}
+      {creatingFolder && onAddMediaFolder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-[1px] p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setCreatingFolder(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">新建文件夹</h2>
+              <button
+                type="button"
+                onClick={() => setCreatingFolder(false)}
+                className="text-slate-400 hover:text-slate-700"
+                aria-label="关闭"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = newFolderName.trim();
+                if (!clean) return;
+                onAddMediaFolder(clean, {
+                  description: newFolderDesc.trim() || undefined,
+                  icon: newFolderIcon,
+                });
+                setNewFolderName('');
+                setNewFolderDesc('');
+                setNewFolderIcon('folder');
+                setCreatingFolder(false);
+                setFoldersExpanded(true);
+              }}
+              className="p-5 space-y-4"
+            >
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700">名称与图标</label>
+                <div className="flex items-center gap-2">
+                  <div className="h-9 w-9 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[#2563EB] shrink-0">
+                    <FolderIcon icon={newFolderIcon} className="w-4 h-4" />
+                  </div>
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="输入文件夹名称..."
+                    autoFocus
+                    className="flex-1 min-w-0 h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
+                  />
+                </div>
+                <div className="flex items-center gap-1 pt-1 flex-wrap">
+                  {FOLDER_ICON_OPTIONS.map((opt) => {
+                    const selected = newFolderIcon === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setNewFolderIcon(opt.key)}
+                        title={opt.label}
+                        className={`w-7 h-7 rounded-md flex items-center justify-center border transition-colors ${
+                          selected
+                            ? 'bg-[#EEF4FF] border-[#2563EB] text-[#2563EB]'
+                            : 'bg-white border-slate-200/80 text-slate-500 hover:bg-slate-50 hover:text-slate-800'
+                        }`}
+                      >
+                        <FolderIcon icon={opt.key} className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  用途描述 <span className="text-slate-400 font-normal">（可选）</span>
+                </label>
+                <textarea
+                  value={newFolderDesc}
+                  onChange={(e) => setNewFolderDesc(e.target.value)}
+                  rows={3}
+                  placeholder="简要说明文件夹用途（如客户名称、项目背景），Ask VAMX 问答时会将其作为上下文参考..."
+                  className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 resize-none"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-400">
+                默认仅自己可见，共享后受邀成员可查看该文件夹内容。
+              </p>
+
+              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setCreatingFolder(false)}
+                  className="h-8 px-3.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={!newFolderName.trim()}
+                  className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-300 text-white text-xs font-semibold transition-colors"
+                >
+                  创建
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

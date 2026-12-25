@@ -10,10 +10,14 @@ export interface MeetingReminderPayload {
 }
 
 export function getBrowserNotificationPermission(): NotificationPermission | 'unsupported' {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
+  try {
+    if (typeof window === 'undefined' || !('Notification' in window) || !window.Notification) {
+      return 'unsupported';
+    }
+    return window.Notification.permission;
+  } catch {
     return 'unsupported';
   }
-  return Notification.permission;
 }
 
 export function sendBrowserMeetingNotification(
@@ -21,10 +25,12 @@ export function sendBrowserMeetingNotification(
   body: string,
   onClick?: () => void
 ): boolean {
-  if (typeof window === 'undefined' || !('Notification' in window)) return false;
-  if (Notification.permission !== 'granted') return false;
   try {
-    const n = new Notification(title, {
+    if (typeof window === 'undefined' || !('Notification' in window) || !window.Notification) {
+      return false;
+    }
+    if (window.Notification.permission !== 'granted') return false;
+    const n = new window.Notification(title, {
       body,
       tag: 'vamx-meeting-reminder',
     });

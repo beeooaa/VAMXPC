@@ -434,32 +434,35 @@ function VamxAppContent() {
 
   // Check upcoming calendar events starting within 15 minutes when reminders are enabled
   useEffect(() => {
-    if (!meetingReminderEnabled) return;
+    if (!meetingReminderEnabled || !Array.isArray(calendarEvents)) return;
     const checkUpcoming = () => {
-      const now = new Date();
-      const todayDay = String(now.getDate());
-      const nowMinutes = now.getHours() * 60 + now.getMinutes();
-      for (const ev of calendarEvents) {
-        if (dismissedReminderIdsRef.current.has(ev.id)) continue;
-        if (ev.day.trim() !== todayDay) continue;
-        const m = ev.timeRange.match(/(\d{1,2}):(\d{2})/);
-        if (!m) continue;
-        const startMinutes = Number(m[1]) * 60 + Number(m[2]);
-        const diff = startMinutes - nowMinutes;
-        if (diff >= -5 && diff <= 15) {
-          const payload: MeetingReminderPayload = {
-            id: ev.id,
-            title: ev.title,
-            subtitle: `${ev.platform} · ${ev.timeRange}`,
-            sourceApp: ev.platform,
-          };
-          setActiveReminder(payload);
-          sendBrowserMeetingNotification(
-            `即将开始 · ${ev.title}`,
-            `${ev.platform} · ${ev.timeRange}`
-          );
-          break;
+      try {
+        const now = new Date();
+        const todayDay = String(now.getDate());
+        const nowMinutes = now.getHours() * 60 + now.getMinutes();
+        for (const ev of calendarEvents) {
+          if (!ev || !ev.id || dismissedReminderIdsRef.current.has(ev.id)) continue;
+          if (String(ev.day || '').trim() !== todayDay) continue;
+          const m = String(ev.timeRange || '').match(/(\d{1,2}):(\d{2})/);
+          if (!m) continue;
+          const startMinutes = Number(m[1]) * 60 + Number(m[2]);
+          const diff = startMinutes - nowMinutes;
+          if (diff >= -5 && diff <= 15) {
+            setActiveReminder((prev) =>
+              prev?.id === ev.id
+                ? prev
+                : {
+                    id: ev.id,
+                    title: ev.title || '即将开始的会议',
+                    subtitle: `${ev.platform || '会议'} · ${ev.timeRange || ''}`,
+                    sourceApp: ev.platform,
+                  }
+            );
+            break;
+          }
         }
+      } catch {
+        // ignore unexpected malformed calendar items
       }
     };
     checkUpcoming();

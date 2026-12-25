@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -21,6 +22,7 @@ import {
   PanelLeftOpen,
   Pencil,
   Pin,
+  PlayCircle,
   Plus,
   Radio,
   Search,
@@ -74,6 +76,12 @@ interface VamxSidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   hasActiveRecording?: boolean;
+  onStartDemoTutorial?: () => void;
+  meetingReminderEnabled?: boolean;
+  onToggleMeetingReminder?: () => void;
+  notificationPerm?: NotificationPermission | 'unsupported';
+  onRequestNotificationPerm?: () => void;
+  onPreviewMeetingReminder?: () => void;
 }
 
 export const VamxSidebar: React.FC<VamxSidebarProps> = ({
@@ -107,12 +115,19 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   collapsed,
   onToggleCollapse,
   hasActiveRecording,
+  onStartDemoTutorial,
+  meetingReminderEnabled = true,
+  onToggleMeetingReminder,
+  notificationPerm = 'default',
+  onRequestNotificationPerm,
+  onPreviewMeetingReminder,
 }) => {
   const { locale, setLocale, t } = useI18n();
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showCreateMenu, setShowCreateMenu] = useState(false);
   const [showShortcutsPopover, setShowShortcutsPopover] = useState(false);
+  const [showReminderPopover, setShowReminderPopover] = useState(false);
   const [foldersExpanded, setFoldersExpanded] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -141,6 +156,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
       }
       if (shortcutsRef.current && !shortcutsRef.current.contains(target)) {
         setShowShortcutsPopover(false);
+        setShowReminderPopover(false);
       }
       if (!target.closest?.('[data-conv-menu]')) {
         setOpenConvMenuId(null);
@@ -809,6 +825,112 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               </span>
             </button>
 
+            {onStartDemoTutorial && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowShortcutsPopover(false);
+                  setShowReminderPopover(false);
+                  onStartDemoTutorial();
+                  if (isMobileDrawer) setMobileOpen(false);
+                }}
+                aria-label="2 分钟教程"
+                className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#5A711B] hover:bg-[#F3F6E9] transition-colors"
+              >
+                <PlayCircle className="w-4 h-4" />
+                <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
+                  2 分钟教程
+                </span>
+              </button>
+            )}
+
+            {onPreviewMeetingReminder && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowReminderPopover((v) => !v);
+                  setShowShortcutsPopover(false);
+                  setShowQuotaPopover(false);
+                  setShowUserMenu(false);
+                }}
+                aria-label="会议提醒"
+                className={`group/tip relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                  showReminderPopover
+                    ? 'bg-[#EEF4FF] text-[#2563EB]'
+                    : 'text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF]'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+                {meetingReminderEnabled && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                )}
+                <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
+                  会议提醒
+                </span>
+              </button>
+            )}
+
+            {showReminderPopover && (
+              <div className="absolute left-0 bottom-full mb-2 w-64 bg-white rounded-xl border border-slate-200 shadow-2xl p-3.5 space-y-3 z-50 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-slate-900">会议提醒</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      会前 15 分钟自动右上角提示
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={meetingReminderEnabled}
+                    onClick={() => onToggleMeetingReminder?.()}
+                    className={`w-10 h-5 rounded-full transition-colors p-0.5 flex items-center shrink-0 ${
+                      meetingReminderEnabled
+                        ? 'bg-[#2563EB] justify-end'
+                        : 'bg-slate-300 justify-start'
+                    }`}
+                  >
+                    <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <span className="text-[11px] text-slate-600">系统桌面通知</span>
+                  {notificationPerm === 'granted' ? (
+                    <span className="text-[11px] font-medium text-emerald-600">已开启</span>
+                  ) : notificationPerm === 'denied' ? (
+                    <span className="text-[11px] text-amber-600">浏览器已拦截</span>
+                  ) : notificationPerm === 'unsupported' ? (
+                    <span className="text-[11px] text-slate-400">当前不支持</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onRequestNotificationPerm?.()}
+                      className="h-6 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition-colors"
+                    >
+                      开启授权
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReminderPopover(false);
+                    onPreviewMeetingReminder?.();
+                    if (isMobileDrawer) setMobileOpen(false);
+                  }}
+                  className="w-full h-8 rounded-lg bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] text-[11.5px] font-semibold transition-colors"
+                >
+                  预览右上角提醒
+                </button>
+
+                <p className="text-[10.5px] text-slate-400 leading-relaxed">
+                  网页版支持会前提醒与浏览器通知；桌面客户端可进一步检测其他软件的麦克风占用。
+                </p>
+              </div>
+            )}
+
             {showShortcutsPopover && (
               <div className="absolute left-0 bottom-full mb-2 w-60 bg-white rounded-xl border border-slate-200 shadow-2xl p-3 space-y-2 z-50 text-xs">
                 <div className="text-[11px] font-semibold text-slate-900">键盘快捷键</div>
@@ -835,6 +957,21 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               </div>
             )}
           </div>
+        )}
+
+        {isCollapsed && activeActorContext === 'org-a-host' && onStartDemoTutorial && (
+          <button
+            type="button"
+            onClick={() => {
+              onStartDemoTutorial();
+              if (isMobileDrawer) setMobileOpen(false);
+            }}
+            title="2 分钟教程"
+            aria-label="2 分钟教程"
+            className="w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#5A711B] hover:bg-[#F3F6E9] transition-colors"
+          >
+            <PlayCircle className="w-4 h-4 shrink-0" />
+          </button>
         )}
 
         {/* Quota Balance Row with Subtle Progress Bar + Popover */}
@@ -1082,7 +1219,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
 
               <div className="my-1.5 border-t border-slate-100" />
               <div className="px-3.5 py-1 text-[10px] font-medium text-slate-400">
-                演示视角切换
+                视角切换
               </div>
               {(
                 [

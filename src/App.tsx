@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Radio } from 'lucide-react';
+import { AlertCircle, Archive, Radio, X } from 'lucide-react';
 import { AccountPlanView, AccountSubTab } from './components/AccountPlanView';
 import { ArchiveAndMinutesView } from './components/ArchiveAndMinutesView';
 import { AudienceExperienceView } from './components/AudienceExperienceView';
@@ -9,7 +9,14 @@ import {
   FloatingMeetingWidget,
   TopActiveRecordingPill,
 } from './components/meetingNotes/FloatingMeetingWidget';
+import { DemoMeetingTutorial } from './components/meetingNotes/DemoMeetingTutorial';
 import { MeetingNotesModule } from './components/meetingNotes/MeetingNotesModule';
+import {
+  MeetingReminderPayload,
+  MeetingReminderToast,
+  getBrowserNotificationPermission,
+  sendBrowserMeetingNotification,
+} from './components/MeetingReminderToast';
 import { PricingView } from './components/PricingView';
 import { RealtimeTranslateView } from './components/RealtimeTranslateView';
 import { ReferralCenterView } from './components/ReferralCenterView';
@@ -254,6 +261,82 @@ function VamxAppContent() {
 
   // VAMX AI Meeting Assistant V1.0 persistent states
   const [meetingSubSection, setMeetingSubSection] = useState<MeetingNoteSubSection>('home');
+  const [showDemoTutorial, setShowDemoTutorial] = useState(false);
+  const [demoTutorialDone, setDemoTutorialDone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('vamx_demo_tutorial_done') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [meetingReminderEnabled, setMeetingReminderEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('vamx_meeting_reminder_enabled') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [notificationPerm, setNotificationPerm] = useState<NotificationPermission | 'unsupported'>(
+    () => getBrowserNotificationPermission()
+  );
+  const [activeReminder, setActiveReminder] = useState<MeetingReminderPayload | null>(null);
+  const dismissedReminderIdsRef = useRef<Set<string>>(new Set());
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const lastSyncNoticeAtRef = useRef<number>(0);
+  const syncNoticeTimerRef = useRef<number | null>(null);
+  const notifySyncError = useCallback((message: string) => {
+    const now = Date.now();
+    if (now - lastSyncNoticeAtRef.current < 3500) return;
+    lastSyncNoticeAtRef.current = now;
+    setSyncNotice(message);
+    if (syncNoticeTimerRef.current) window.clearTimeout(syncNoticeTimerRef.current);
+    syncNoticeTimerRef.current = window.setTimeout(() => {
+      setSyncNotice(null);
+    }, 4500);
+  }, []);
+
+  const handleToggleMeetingReminder = useCallback(() => {
+    setMeetingReminderEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('vamx_meeting_reminder_enabled', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRequestNotificationPerm = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotificationPerm('unsupported');
+      return;
+    }
+    try {
+      const res = await Notification.requestPermission();
+      setNotificationPerm(res);
+    } catch {
+      setNotificationPerm(getBrowserNotificationPermission());
+    }
+  }, []);
+
+  const handlePreviewMeetingReminder = useCallback(() => {
+    const payload: MeetingReminderPayload = {
+      id: `preview-${Date.now()}`,
+      title: '检测到会议 · Chrome',
+      subtitle: '点击即可开始录音纪要或开启实时多语翻译',
+      sourceApp: 'Chrome',
+      isPreview: true,
+    };
+    setActiveReminder(payload);
+    sendBrowserMeetingNotification(payload.title, payload.subtitle, () => {
+      setActiveSection('ai-notes');
+      setMeetingSubSection('home');
+    });
+  }, []);
+
   const [meetingNotes, setMeetingNotes] = useState<MeetingNoteRecord[]>(() => {
     const stored = loadStored<MeetingNoteRecord[]>('vamx_meeting_notes_v1', INITIAL_MEETING_NOTES);
     const seedIds = new Set(stored.map((n) => n.id));
@@ -348,6 +431,41 @@ function VamxAppContent() {
   useEffect(() => {
     window.localStorage.setItem('vamx_calendar_events_v1', JSON.stringify(calendarEvents));
   }, [calendarEvents]);
+
+  // Check upcoming calendar events starting within 15 minutes when reminders are enabled
+  useEffect(() => {
+    if (!meetingReminderEnabled) return;
+    const checkUpcoming = () => {
+      const now = new Date();
+      const todayDay = String(now.getDate());
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+      for (const ev of calendarEvents) {
+        if (dismissedReminderIdsRef.current.has(ev.id)) continue;
+        if (ev.day.trim() !== todayDay) continue;
+        const m = ev.timeRange.match(/(\d{1,2}):(\d{2})/);
+        if (!m) continue;
+        const startMinutes = Number(m[1]) * 60 + Number(m[2]);
+        const diff = startMinutes - nowMinutes;
+        if (diff >= -5 && diff <= 15) {
+          const payload: MeetingReminderPayload = {
+            id: ev.id,
+            title: ev.title,
+            subtitle: `${ev.platform} · ${ev.timeRange}`,
+            sourceApp: ev.platform,
+          };
+          setActiveReminder(payload);
+          sendBrowserMeetingNotification(
+            `即将开始 · ${ev.title}`,
+            `${ev.platform} · ${ev.timeRange}`
+          );
+          break;
+        }
+      }
+    };
+    checkUpcoming();
+    const timer = window.setInterval(checkUpcoming, 30000);
+    return () => window.clearInterval(timer);
+  }, [calendarEvents, meetingReminderEnabled]);
   useEffect(() => {
     window.localStorage.setItem('vamx_hardware_devices_v1', JSON.stringify(hardwareDevices));
   }, [hardwareDevices]);
@@ -712,13 +830,21 @@ function VamxAppContent() {
         audienceCountDelta,
       }),
     })
-      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((resp) => {
+        if (!resp.ok) {
+          notifySyncError('会议房间同步失败，当前改动已暂存在本地');
+          return null;
+        }
+        return resp.json();
+      })
       .then((data: { room?: InterpretationRoom } | null) => {
         if (data?.room) {
           upsertServerRoom(data.room);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        notifySyncError('无法连接同步服务，当前改动已暂存在本地');
+      });
   };
 
   const handleCreateRoom = (newRoom: InterpretationRoom) => {
@@ -734,7 +860,13 @@ function VamxAppContent() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ room: roomWithTs }),
-    }).catch(() => {});
+    })
+      .then((resp) => {
+        if (!resp.ok) notifySyncError('新建房间未能同步到服务端，已暂存在本地');
+      })
+      .catch(() => {
+        notifySyncError('新建房间未能同步到服务端，已暂存在本地');
+      });
 
     setSelectedRoomId(roomWithTs.id);
     if (activeActorContext === 'guest') {
@@ -756,7 +888,13 @@ function VamxAppContent() {
 
     fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
       method: 'DELETE',
-    }).catch(() => {});
+    })
+      .then((resp) => {
+        if (!resp.ok) notifySyncError('删除房间同步失败，请稍后刷新核对');
+      })
+      .catch(() => {
+        notifySyncError('删除房间同步失败，请检查网络连接');
+      });
   };
 
   const handleRecordAudit = (
@@ -996,17 +1134,32 @@ function VamxAppContent() {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ note: updated }),
-      }).catch(() => {});
+      })
+        .then((resp) => {
+          if (!resp.ok) notifySyncError('笔记保存至服务端失败，当前修改已保留在本地');
+        })
+        .catch(() => {
+          notifySyncError('笔记未能同步至服务端，当前修改已保留在本地');
+        });
     },
-    []
+    [notifySyncError]
   );
 
-  const handleDeleteMeetingNotePermanent = useCallback((noteId: string) => {
-    const next = meetingNotesRef.current.filter((n) => n.id !== noteId);
-    meetingNotesRef.current = next;
-    setMeetingNotes(next);
-    fetch(`/api/meeting-notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' }).catch(() => {});
-  }, []);
+  const handleDeleteMeetingNotePermanent = useCallback(
+    (noteId: string) => {
+      const next = meetingNotesRef.current.filter((n) => n.id !== noteId);
+      meetingNotesRef.current = next;
+      setMeetingNotes(next);
+      fetch(`/api/meeting-notes/${encodeURIComponent(noteId)}`, { method: 'DELETE' })
+        .then((resp) => {
+          if (!resp.ok) notifySyncError('删除记录未能同步到服务端，请稍后核对');
+        })
+        .catch(() => {
+          notifySyncError('删除记录同步失败，请检查网络连接');
+        });
+    },
+    [notifySyncError]
+  );
 
   const handleCreateNewMeetingNote = useCallback(
     (opts?: { pureText?: boolean; autoFocusStart?: boolean; title?: string; folderId?: string }) => {
@@ -1052,13 +1205,19 @@ function VamxAppContent() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ note: newNote }),
-      }).catch(() => {});
+      })
+        .then((resp) => {
+          if (!resp.ok) notifySyncError('新建记录未能同步到服务端，已暂存在本地');
+        })
+        .catch(() => {
+          notifySyncError('新建记录未能同步到服务端，已暂存在本地');
+        });
       setActiveMeetingNoteId(newNote.id);
       setActiveSection('ai-notes');
       setMeetingSubSection('detail');
       return newNote.id;
     },
-    []
+    [notifySyncError]
   );
 
   const handleDeductMeetingMinutes = useCallback(
@@ -1807,6 +1966,18 @@ function VamxAppContent() {
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         hasActiveRecording={Boolean(activeRecordingNoteId)}
+        onStartDemoTutorial={() => {
+          setActiveSection('ai-notes');
+          setMeetingSubSection('home');
+          setShowDemoTutorial(true);
+        }}
+        meetingReminderEnabled={meetingReminderEnabled}
+        onToggleMeetingReminder={handleToggleMeetingReminder}
+        notificationPerm={notificationPerm}
+        onRequestNotificationPerm={() => {
+          void handleRequestNotificationPerm();
+        }}
+        onPreviewMeetingReminder={handlePreviewMeetingReminder}
       />
 
       <div className="flex-1 min-w-0 flex flex-col min-h-screen bg-[#F7F9FC]">
@@ -1940,6 +2111,8 @@ function VamxAppContent() {
               setWorkbenchTab('archive');
             }}
             onDeductMinutes={handleDeductMeetingMinutes}
+            onStartDemoTutorial={() => setShowDemoTutorial(true)}
+            demoTutorialDone={demoTutorialDone}
           />
         ) : activeSection === 'realtime-translate' ? (
           <RealtimeTranslateView
@@ -2205,6 +2378,65 @@ function VamxAppContent() {
         defaultSpeechLineId={defaultSpeechLineId}
         onCreateRoom={handleCreateRoom}
       />
+
+      <DemoMeetingTutorial
+        isOpen={showDemoTutorial}
+        onClose={() => setShowDemoTutorial(false)}
+        onComplete={() => {
+          setDemoTutorialDone(true);
+          try {
+            window.localStorage.setItem('vamx_demo_tutorial_done', '1');
+          } catch {
+            // ignore storage errors
+          }
+        }}
+        onStartRealMeeting={() => {
+          setShowDemoTutorial(false);
+          setActiveSection('ai-notes');
+          handleCreateNewMeetingNote({ pureText: false, autoFocusStart: true });
+        }}
+      />
+
+      <MeetingReminderToast
+        reminder={activeReminder}
+        onStartRecording={(rem) => {
+          dismissedReminderIdsRef.current.add(rem.id);
+          setActiveReminder(null);
+          setActiveSection('ai-notes');
+          handleCreateNewMeetingNote({
+            pureText: false,
+            autoFocusStart: true,
+            title: rem.isPreview ? `新会议记录 ${formatNowHHMM()}` : rem.title,
+          });
+        }}
+        onOpenRealtimeTranslate={(rem) => {
+          dismissedReminderIdsRef.current.add(rem.id);
+          setActiveReminder(null);
+          setActiveSection('realtime-translate');
+        }}
+        onDismiss={(id) => {
+          dismissedReminderIdsRef.current.add(id);
+          setActiveReminder(null);
+        }}
+      />
+
+      {syncNotice && (
+        <div
+          role="status"
+          className="fixed bottom-4 right-4 z-[80] max-w-sm rounded-xl bg-slate-900 text-white shadow-2xl border border-white/10 px-3.5 py-2.5 flex items-center gap-2.5 text-xs"
+        >
+          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span className="leading-snug flex-1">{syncNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSyncNotice(null)}
+            aria-label="关闭提示"
+            className="text-slate-400 hover:text-white p-0.5"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

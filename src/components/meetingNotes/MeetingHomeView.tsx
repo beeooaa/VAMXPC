@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   FileAudio,
   FileText,
   Mic,
+  Play,
   Send,
   Sparkles,
+  X,
 } from 'lucide-react';
+import { DEMO_HOST_THUMB_URL } from './DemoMeetingTutorial';
 import {
   CalendarEventItem,
   GlobalAskConversation,
@@ -34,6 +38,8 @@ interface MeetingHomeViewProps {
   onGeneratePrepBrief: (event: CalendarEventItem) => Promise<void>;
   prepLoadingId: string | null;
   prepError: string | null;
+  onStartDemoTutorial?: () => void;
+  demoTutorialDone?: boolean;
 }
 
 function parseRecordTimestamp(createdAt: string | undefined, fallback: number): number {
@@ -115,9 +121,19 @@ export const MeetingHomeView: React.FC<MeetingHomeViewProps> = ({
   onGeneratePrepBrief,
   prepLoadingId,
   prepError,
+  onStartDemoTutorial,
+  demoTutorialDone = false,
 }) => {
   const [askInput, setAskInput] = useState('');
   const [showPendingDigest, setShowPendingDigest] = useState(false);
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('vamx_demo_banner_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const askInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -220,10 +236,76 @@ export const MeetingHomeView: React.FC<MeetingHomeViewProps> = ({
           </button>
         </div>
 
-        {/* Section 1: Compact Upcoming Meeting Card */}
+        {/* Section 1: Compact Upcoming Meeting Card + Featured 2-min Demo Tutorial */}
         <section className="space-y-2.5">
           <div className="text-xs font-semibold text-slate-500">即将开始</div>
-          <div className="rounded-xl bg-white border border-slate-200/80 px-5 py-4 flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="rounded-2xl bg-white border border-slate-200/80 p-3 space-y-2.5">
+            {onStartDemoTutorial && !demoBannerDismissed && (
+              <div className="group rounded-xl bg-[#F3F6E9] border border-[#DCE5C1] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onStartDemoTutorial}
+                  className="relative w-16 h-11 rounded-lg overflow-hidden shrink-0 bg-slate-900 shadow-2xs"
+                  aria-label="播放示例会议教程"
+                >
+                  <img
+                    src={DEMO_HOST_THUMB_URL}
+                    alt="林岚 · VAMX 向导"
+                    className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                  />
+                  <span className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                    <span className="w-6 h-6 rounded-full bg-white/90 text-slate-900 flex items-center justify-center shadow-sm">
+                      <Play className="w-3 h-3 fill-slate-900 ml-0.5" />
+                    </span>
+                  </span>
+                </button>
+
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[13.5px] font-semibold text-slate-900 truncate">
+                      体验示例会议
+                    </span>
+                    {demoTutorialDone && (
+                      <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#5A711B] shrink-0">
+                        <CheckCircle2 className="w-3 h-3" />
+                        已体验
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-[#5E7029] mt-0.5 truncate">
+                    2 分钟手把手学会录音转写、随手记笔记与 AI 纪要
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onStartDemoTutorial}
+                    className="h-8 px-4 rounded-full bg-[#1E232A] hover:bg-slate-800 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    {demoTutorialDone ? '再看一遍' : '立即开始'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDemoBannerDismissed(true);
+                      try {
+                        window.localStorage.setItem('vamx_demo_banner_dismissed', '1');
+                      } catch {
+                        // ignore storage error
+                      }
+                    }}
+                    title="收起教程入口（可随时在左下角重新打开）"
+                    aria-label="收起教程入口"
+                    className="w-7 h-7 rounded-full text-slate-400 hover:text-slate-700 hover:bg-black/5 flex items-center justify-center transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="px-2 py-1.5 flex flex-col sm:flex-row sm:items-center gap-4">
             {primaryEvent ? (
               <>
                 <div className="flex items-baseline gap-2.5 sm:pr-5 sm:border-r sm:border-slate-100 shrink-0">
@@ -275,6 +357,7 @@ export const MeetingHomeView: React.FC<MeetingHomeViewProps> = ({
                 <span>暂无即将开始的日程，可随时点击「开始记录」启动录音转写</span>
               </div>
             )}
+            </div>
           </div>
 
           {(prepError || primaryEvent?.briefMarkdown) && (

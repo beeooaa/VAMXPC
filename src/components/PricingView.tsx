@@ -411,7 +411,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
           <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1">
             <span>· 模板选择、自定义模板、历史查看/编辑/复制/导出免费</span>
             <span>· 切换同传语言不额外扣费，暂停或结束即停</span>
-            <span>· Ask VAMX 与重复生成总结全开放（当前测试倍率：{m.askVamx}x）</span>
+            <span>· Ask VAMX 与重复生成总结全开放（不额外扣时长）</span>
           </div>
         </section>
 

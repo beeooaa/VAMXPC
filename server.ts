@@ -58,6 +58,12 @@ const LANG_LABEL: Record<string, string> = {
   it: '意大利语 (Italiano)',
   ru: '俄语 (Русский)',
   ar: '阿拉伯语 (العربية)',
+  tr: '土耳其语 (Türkçe)',
+  hi: '印地语 (हिन्दी)',
+  nl: '荷兰语 (Nederlands)',
+  ur: '乌尔都语 (اردو)',
+  nb: '书面挪威语 (Norsk bokmål)',
+  sv: '瑞典语 (Svenska)',
   yue: '粤语',
 };
 
@@ -358,8 +364,8 @@ async function startServer() {
     };
     warningThresholdsMin: [number, number, number];
   } = {
-    version: '2026.12-dev',
-    note: '当前价格、额度及扣费倍率为开发测试配置，正式收费上线前结合千问模型实际调用成本确认。',
+    version: '2026.12',
+    note: '当前套餐价格与时长倍率仅供参考，实际以账号结算说明为准。',
     freeMonthlyMin: 300,
     proMonthlyPriceCny: 39,
     proYearlyPriceCny: 299,
@@ -1840,6 +1846,98 @@ ${relatedMeetingsText || '（暂无历史关联记录）'}
       res.json({ transcript: interaction.output_text || '' });
     } catch (err: unknown) {
       const readable = formatReadableAiError(err, '音频转写失败，请保留原文件后重试。');
+      res.status(502).json({ error: readable });
+    }
+  });
+
+  // In-memory cache for natural Gemini TTS clips (keyed by voice|style|text)
+  const ttsAudioCache = new Map<string, { audioBase64: string; mimeType: string }>();
+
+  app.post('/api/tts', async (req, res) => {
+    try {
+      const { text, voice, style, language } = req.body as {
+        text?: string;
+        voice?: string;
+        style?: string;
+        language?: string;
+      };
+      const cleanText = (text || '').trim();
+      if (!cleanText) {
+        res.status(400).json({ error: '缺少需要合成的文本内容。' });
+        return;
+      }
+      if (cleanText.length > 500) {
+        res.status(400).json({ error: '单次语音合成文本过长，请分段请求。' });
+        return;
+      }
+
+      const audioAi = getAudioAiClient();
+      if (!audioAi) {
+        res.status(503).json({
+          error: '未检测到 GEMINI_API_KEY，自然语音合成不可用。请在 Settings > Secrets 配置后启用。',
+          code: 'NO_API_KEY',
+        });
+        return;
+      }
+
+      const resolvedVoice = (voice || 'Zephyr').trim();
+      const resolvedLang = (language || 'zh-CN').trim();
+      const resolvedStyle = (
+        style ||
+        'Warm, relaxed, natural young Chinese woman chatting with a colleague while showing an app. Conversational tone, gentle smile, natural pauses, human and authentic, not like a news anchor or robot.'
+      ).trim();
+
+      const cacheKey = `${resolvedVoice}|${resolvedLang}|${resolvedStyle}|${cleanText}`;
+      const cached = ttsAudioCache.get(cacheKey);
+      if (cached) {
+        res.json({ ...cached, cached: true });
+        return;
+      }
+
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: cleanText,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: resolvedStyle,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: resolvedLang,
+              voice: resolvedVoice,
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        res.status(502).json({ error: '语音合成未返回音频数据，请稍后重试。' });
+        return;
+      }
+
+      const payload = {
+        audioBase64: audio.data,
+        mimeType: audio.mime_type || 'audio/wav',
+      };
+      if (ttsAudioCache.size >= 60) {
+        const oldestKey = ttsAudioCache.keys().next().value;
+        if (oldestKey) ttsAudioCache.delete(oldestKey);
+      }
+      ttsAudioCache.set(cacheKey, payload);
+      res.json({ ...payload, cached: false });
+    } catch (err: unknown) {
+      const readable = formatReadableAiError(err, '自然语音合成失败，请稍后重试。');
       res.status(502).json({ error: readable });
     }
   });

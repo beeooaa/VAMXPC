@@ -450,7 +450,7 @@ export const INITIAL_MEETING_NOTES: MeetingNoteRecord[] = [
     starred: true,
     inTrash: false,
     manualNotes: `# 核心结论备忘
-- 重点对标 Granola 的低干扰桌面会议记录体验
+- 打造低干扰、专注高效的桌面端会议记录体验
 - 复用现有 10,000+ 行业模板、思维导图、跨文件问答能力，避免重复造轮子
 - 必须支持：无机器人入场、桌面悬浮小窗、人工笔记与AI转写独立存储
 
@@ -629,7 +629,7 @@ export const INITIAL_MEETING_NOTES: MeetingNoteRecord[] = [
           label: '差异化优势',
           children: [
             { id: 'mm-3-1', label: 'PC+APP+录音硬件协同' },
-            { id: 'mm-3-2', label: '复用实时翻译与同传工作台' },
+            { id: 'mm-3-2', label: '复用实时翻译与会议工作台' },
             { id: 'mm-3-3', label: 'AICRM 与 VAMX MCP 开放' },
           ],
         },

@@ -38,6 +38,12 @@ export const SUBTITLE_LANGUAGE_CATALOG: SubtitleLanguageItem[] = [
   { code: 'it', zh: '意大利语', en: 'Italian', vi: 'Tiếng Ý', speechLocale: 'it-IT' },
   { code: 'ru', zh: '俄语', en: 'Russian', vi: 'Tiếng Nga', speechLocale: 'ru-RU' },
   { code: 'ar', zh: '阿拉伯语', en: 'Arabic', vi: 'Tiếng Ả Rập', speechLocale: 'ar-SA' },
+  { code: 'tr', zh: '土耳其语', en: 'Turkish', vi: 'Tiếng Thổ Nhĩ Kỳ', speechLocale: 'tr-TR' },
+  { code: 'hi', zh: '印地语', en: 'Hindi', vi: 'Tiếng Hindi', speechLocale: 'hi-IN' },
+  { code: 'nl', zh: '荷兰语', en: 'Dutch', vi: 'Tiếng Hà Lan', speechLocale: 'nl-NL' },
+  { code: 'ur', zh: '乌尔都语', en: 'Urdu', vi: 'Tiếng Urdu', speechLocale: 'ur-PK' },
+  { code: 'nb', zh: '书面挪威语', en: 'Norwegian Bokmål', vi: 'Tiếng Na Uy', speechLocale: 'nb-NO' },
+  { code: 'sv', zh: '瑞典语', en: 'Swedish', vi: 'Tiếng Thụy Điển', speechLocale: 'sv-SE' },
   { code: 'yue', zh: '粤语', en: 'Cantonese', vi: 'Tiếng Quảng Đông', speechLocale: 'zh-HK' },
 ];
 
@@ -1273,7 +1279,7 @@ export const INITIAL_REHEARSAL_STEPS: RehearsalStep[] = [
     expectedEvidence: '译员听中文原声，听众默认听越南语译音。验原声与混音，留两轨有声时间点。',
     status: '待测',
     measuredValue: '待实测首帧 P95 ≤ 3s',
-    evidenceNote: '可在「同传工作台」点击开始广播并试音验证',
+    evidenceNote: '可在「会议工作台」点击开始广播并试音验证',
     owner: '主持人 / 测试',
   },
   {

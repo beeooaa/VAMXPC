@@ -32,7 +32,7 @@ export type TopSection =
 
 export type WorkbenchTab = 'live' | 'archive';
 
-export type RealtimeMode = 'single' | 'bilingual';
+export type RealtimeMode = 'single' | 'bilingual' | 'multilingual';
 
 export type RealtimeProjectionMode = 'none' | 'fullscreen' | 'window' | 'floating';
 
@@ -40,8 +40,8 @@ export interface RealtimeUtterance {
   id: string;
   timeLabel: string;
   timestampSec: number;
-  sourceLang: LangCode;
-  targetLang: LangCode;
+  sourceLang: SubtitleLangCode;
+  targetLang: SubtitleLangCode;
   sourceText: string;
   translatedText: string;
   status: 'translating' | 'done' | 'error';
@@ -52,8 +52,8 @@ export interface RealtimeSession {
   id: string;
   title: string;
   deviceType: 'mic' | 'file' | 'hardware';
-  sourceLang: LangCode;
-  targetLang: LangCode;
+  sourceLang: SubtitleLangCode;
+  targetLang: SubtitleLangCode;
   mode: RealtimeMode;
   createdAt: string; // YYYY/MM/DD HH:mm
   durationSec: number;

@@ -10,8 +10,8 @@ import {
 } from '../types/vamx';
 
 export const DEFAULT_BILLING_CONFIG: BillingConfig = {
-  version: '2026.12-dev',
-  note: '当前价格、额度及扣费倍率为开发测试配置，正式收费上线前结合千问模型实际调用成本确认。',
+  version: '2026.12',
+  note: '当前套餐价格与时长倍率仅供参考，实际以账号结算说明为准。',
   freeMonthlyMin: 300,
   proMonthlyPriceCny: 39,
   proYearlyPriceCny: 299,

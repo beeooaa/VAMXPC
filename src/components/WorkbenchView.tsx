@@ -2190,32 +2190,15 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
               </div>
             </div>
 
-            {/* Unified Simultaneous Interpretation Billing Rule + Non-Blocking Warning */}
+            {/* Active interpretation timer, low-balance alert & post-session summary (no permanent billing strip) */}
+            {(activeInterpSec > 0 || (interpWarnLevel && dismissedWarnLevel !== interpWarnLevel) || interpSummary) && (
             <div className="space-y-1.5 pt-1">
-              <div className="px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-slate-200/75 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="text-slate-600">
-                  扣费标准：<strong className="text-[#2563EB] font-mono">{interpMultiplier} AI 服务分钟 / 分钟</strong>
-                  （按实际开启时长计费，不按听众人数或目标语言数量叠加，切换语言不额外扣费，暂停/结束即停）
-                </span>
-                <span className="flex items-center gap-2.5 tabular-nums text-slate-500 shrink-0">
-                  {activeInterpSec > 0 && (
-                    <span className="font-mono text-emerald-700">
-                      本次已开启 {Math.floor(activeInterpSec / 60)}:{String(activeInterpSec % 60).padStart(2, '0')}
-                    </span>
-                  )}
-                  <span>
-                    余额 <strong className="font-mono text-[#0F172A]">{availableMinutes.toLocaleString()}</strong> 分
-                    （≈同传 <strong className="font-mono text-[#2563EB]">{estInterpRemainingMin}</strong> 分）
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowRechargeModal(true)}
-                    className="font-semibold text-[#2563EB] hover:underline"
-                  >
-                    充值
-                  </button>
-                </span>
-              </div>
+              {activeInterpSec > 0 && (
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px] font-medium text-emerald-700 tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  本次同传已开启 {Math.floor(activeInterpSec / 60)}:{String(activeInterpSec % 60).padStart(2, '0')}
+                </div>
+              )}
 
               {interpWarnLevel && dismissedWarnLevel !== interpWarnLevel && (
                 <div
@@ -2252,7 +2235,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   <span>
                     {interpSummary.reason
                       ? interpSummary.reason
-                      : `同传已结算（${interpSummary.roomName}）：实际开启 ${Math.floor(interpSummary.durationSec / 60)}分${interpSummary.durationSec % 60}秒，按 ${interpSummary.multiplier}x 共消耗 ${interpSummary.consumedMin} AI 服务分钟。`}
+                      : `同传已结束（${interpSummary.roomName}）· 实际开启 ${Math.floor(interpSummary.durationSec / 60)}分${interpSummary.durationSec % 60}秒`}
                   </span>
                   <button
                     type="button"
@@ -2264,6 +2247,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 </div>
               )}
             </div>
+            )}
 
             {/* Second Row: Streamlined Role-Scoped Action Toolbar + Non-Squeezing Remote Speaker Queue on Right */}
             <div className="flex items-center justify-between gap-2 flex-wrap">

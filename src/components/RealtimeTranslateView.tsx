@@ -29,16 +29,21 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_REALTIME_SETTINGS, REALTIME_QUICK_SAMPLES } from '../data/realtimeSpec';
+import {
+  SUBTITLE_LANGUAGE_CATALOG,
+  getCatalogLangLabel,
+  getSpeechLocaleForLang,
+} from '../data/vamxSpec';
 import { useI18n } from '../i18n/I18nContext';
 import {
   BillingConfig,
-  LangCode,
   MeteredServiceKey,
   RealtimeMode,
   RealtimeProjectionMode,
   RealtimeSession,
   RealtimeTranslationSettings,
   RealtimeUtterance,
+  SubtitleLangCode,
 } from '../types/vamx';
 import { audioEngine } from '../utils/audioEngine';
 import { DEFAULT_BILLING_CONFIG, getThresholdAlertLevel } from '../utils/billingEngine';
@@ -72,7 +77,7 @@ interface SpeechRecognitionLike {
 interface RealtimeTranslateViewProps {
   sessions: RealtimeSession[];
   onSaveSession: (session: RealtimeSession) => void;
-  onOpenWorkbench: () => void;
+  onOpenWorkbench?: () => void;
   billingConfig?: BillingConfig;
   availableMinutes?: number;
   onDeductMinutes?: (params: {
@@ -102,52 +107,56 @@ function formatDateSlashNow(): string {
   ).padStart(2, '0')}`;
 }
 
-function toSpeechBcp47(lang: LangCode): string {
-  if (lang === 'vi') return 'vi-VN';
-  if (lang === 'en') return 'en-US';
-  return 'zh-CN';
+function toSpeechBcp47(lang: SubtitleLangCode): string {
+  return getSpeechLocaleForLang(lang);
 }
 
-function inferLangIfBilingual(
-  text: string,
-  primarySrc: LangCode,
-  primaryTgt: LangCode
-): { src: LangCode; tgt: LangCode } {
+function detectSpokenLang(text: string, fallback: SubtitleLangCode): SubtitleLangCode {
   const trimmed = text.trim();
-  const hasCjk = /[\u4e00-\u9fff]/.test(trimmed);
-  const hasViDiacritics =
+  if (/[\u3040-\u30ff]/.test(trimmed)) return 'ja';
+  if (/[\uac00-\ud7af]/.test(trimmed)) return 'ko';
+  if (/[\u0e00-\u0e7f]/.test(trimmed)) return 'th';
+  if (/[\u0600-\u06ff]/.test(trimmed)) return 'ar';
+  if (/[\u0400-\u04ff]/.test(trimmed)) return 'ru';
+  if (/[\u0900-\u097f]/.test(trimmed)) return 'hi';
+  if (/[\u4e00-\u9fff]/.test(trimmed)) return 'zh';
+  if (
     /[ăâđêôơưĂÂĐÊÔƠƯáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/.test(
       trimmed
-    );
-  const isLatin = /^[a-zA-Z0-9\s.,?!'"-]+$/.test(trimmed);
-
-  let detected: LangCode | null = null;
-  if (hasCjk) detected = 'zh';
-  else if (hasViDiacritics) detected = 'vi';
-  else if (isLatin) detected = 'en';
-
-  if (!detected) return { src: primarySrc, tgt: primaryTgt };
-  if (detected === primaryTgt) return { src: primaryTgt, tgt: primarySrc };
-  return { src: primarySrc, tgt: primaryTgt };
+    )
+  ) {
+    return 'vi';
+  }
+  if (/^[a-zA-Z0-9\s.,?!'"-]+$/.test(trimmed)) return 'en';
+  return fallback;
 }
 
 export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   sessions,
   onSaveSession,
-  onOpenWorkbench,
   billingConfig = DEFAULT_BILLING_CONFIG,
   availableMinutes = 3000,
   onDeductMinutes,
   onBuyMinutesPack,
   onGenerateSummaryFromSession,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const rt = t.realtime;
+  const langLabel = (code: SubtitleLangCode) => getCatalogLangLabel(code, locale);
 
   const [viewMode, setViewMode] = useState<'live' | 'history'>('live');
-  const [sourceLang, setSourceLang] = useState<LangCode>('zh');
-  const [targetLang, setTargetLang] = useState<LangCode>('vi');
-  const [mode, setMode] = useState<RealtimeMode>('single');
+  const [sourceLang, setSourceLang] = useState<SubtitleLangCode>('zh');
+  const [targetLang, setTargetLang] = useState<SubtitleLangCode>('vi');
+  const [inputLangs, setInputLangs] = useState<SubtitleLangCode[]>(['zh']);
+  const [targetLangs, setTargetLangs] = useState<SubtitleLangCode[]>(['vi']);
+  const [outputLayout, setOutputLayout] = useState<'unified' | 'per-source'>('unified');
+  const [perSourceTargets, setPerSourceTargets] = useState<
+    Partial<Record<SubtitleLangCode, SubtitleLangCode[]>>
+  >({});
+  const [fallbackTargets, setFallbackTargets] = useState<SubtitleLangCode[]>(['vi']);
+  const [onlySelectedInputLangs, setOnlySelectedInputLangs] = useState(false);
+  const [mode, setMode] = useState<RealtimeMode>('multilingual');
+  const isMultilingual = mode === 'multilingual' || mode === 'bilingual';
   const [sessionState, setSessionState] = useState<'idle' | 'listening' | 'paused'>('idle');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [utterances, setUtterances] = useState<RealtimeUtterance[]>([]);
@@ -165,8 +174,12 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   const [showProjMenu, setShowProjMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'translate' | 'tts' | 'devices'>('translate');
+  const [audioInputs, setAudioInputs] = useState<string[]>(['系统默认', '桌面指向性麦克风', '蓝牙会议麦']);
+  const [audioOutputs, setAudioOutputs] = useState<string[]>(['系统默认']);
+  const [selectedOutput, setSelectedOutput] = useState('系统默认');
+  const [deviceStatus, setDeviceStatus] = useState<string | null>(null);
   const [showSamples, setShowSamples] = useState(false);
-  const [showBillingInfo, setShowBillingInfo] = useState(false);
   const [lastSavedSession, setLastSavedSession] = useState<RealtimeSession | null>(null);
 
   const [speakingUtteranceId, setSpeakingUtteranceId] = useState<string | null>(null);
@@ -214,18 +227,27 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   elapsedSecRef.current = elapsedSec;
   const readAllCancelRef = useRef(false);
 
-  const langOptions: Array<{ code: LangCode; label: string }> = [
-    { code: 'zh', label: t.langNames.zh },
-    { code: 'vi', label: t.langNames.vi },
-    { code: 'en', label: t.langNames.en },
-  ];
+  const langOptions: Array<{ code: SubtitleLangCode; label: string }> = useMemo(
+    () =>
+      SUBTITLE_LANGUAGE_CATALOG.map((item) => ({
+        code: item.code,
+        label: getCatalogLangLabel(item.code, locale),
+      })),
+    [locale]
+  );
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? null : prev));
-    }, 2600);
+    }, 3200);
   };
+
+  useEffect(() => {
+    return audioEngine.onNotice((msg) => {
+      showToast(msg);
+    });
+  }, []);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -292,14 +314,51 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
     const cleanText = rawText.trim();
     if (!cleanText) return;
 
-    const { src, tgt } =
-      mode === 'bilingual'
-        ? inferLangIfBilingual(cleanText, sourceLang, targetLang)
-        : { src: sourceLang, tgt: targetLang };
+    let src: SubtitleLangCode = sourceLang;
+    let targets: SubtitleLangCode[] = [targetLang];
+
+    if (isMultilingual) {
+      src = detectSpokenLang(cleanText, sourceLang);
+      const isSelectedInput = inputLangs.includes(src);
+      if (onlySelectedInputLangs && !isSelectedInput) {
+        showToast(`已跳过非所选输入语言（${langLabel(src)}）`);
+        return;
+      }
+      if (outputLayout === 'per-source') {
+        const mapped = isSelectedInput
+          ? perSourceTargets[src] || inputLangs.filter((l) => l !== src)
+          : fallbackTargets;
+        const filtered = mapped.filter((l) => l !== src);
+        if (filtered.length > 0) {
+          targets = filtered;
+        } else {
+          const fallbackTgt =
+            targetLangs.find((l) => l !== src) ||
+            inputLangs.find((l) => l !== src) ||
+            (src === sourceLang ? targetLang : sourceLang);
+          targets = [fallbackTgt];
+        }
+      } else {
+        const filtered = targetLangs.filter((l) => l !== src);
+        if (filtered.length > 0) {
+          targets = filtered;
+        } else {
+          const fallbackTgt =
+            inputLangs.find((l) => l !== src) ||
+            (src === sourceLang ? targetLang : sourceLang);
+          targets = [fallbackTgt];
+        }
+      }
+    }
 
     const sec = elapsedSecRef.current;
-    const uttId = `rt-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const pendingUtt: RealtimeUtterance = {
+    const baseId = `rt-u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const jobs = targets.map((tgt, idx) => ({
+      uttId: targets.length === 1 ? baseId : `${baseId}-${idx}`,
+      tgt,
+    }));
+
+    const pendingUtts: RealtimeUtterance[] = jobs.map(({ uttId, tgt }) => ({
       id: uttId,
       timeLabel: formatDuration(sec),
       timestampSec: sec,
@@ -308,78 +367,84 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
       sourceText: cleanText,
       translatedText: '',
       status: 'translating',
-    };
+    }));
 
-    setUtterances((prev) => [...prev, pendingUtt]);
+    setUtterances((prev) => [...prev, ...pendingUtts]);
     setIsTranslating(true);
 
     try {
-      const resp = await fetch('/api/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: cleanText,
-          sourceLang: src,
-          targetLang: tgt,
-          glossaryHints: settings.glossaryHints,
-        }),
-      });
-      const data = (await resp.json()) as {
-        translation?: string;
-        terminologyMatched?: string[];
-        error?: string;
-      };
-      if (!resp.ok || !data.translation) {
-        throw new Error(data.error || 'Translation unavailable');
-      }
+      await Promise.all(
+        jobs.map(async ({ uttId, tgt }, idx) => {
+          try {
+            const resp = await fetch('/api/translate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: cleanText,
+                sourceLang: src,
+                targetLang: tgt,
+                glossaryHints: settings.glossaryHints,
+              }),
+            });
+            const data = (await resp.json()) as {
+              translation?: string;
+              terminologyMatched?: string[];
+              error?: string;
+            };
+            if (!resp.ok || !data.translation) {
+              throw new Error(data.error || 'Translation unavailable');
+            }
 
-      setUtterances((prev) =>
-        prev.map((u) =>
-          u.id === uttId
-            ? {
-                ...u,
-                translatedText: data.translation || '',
-                terminologyMatched: data.terminologyMatched || [],
-                status: 'done',
-              }
-            : u
-        )
-      );
+            setUtterances((prev) =>
+              prev.map((u) =>
+                u.id === uttId
+                  ? {
+                      ...u,
+                      translatedText: data.translation || '',
+                      terminologyMatched: data.terminologyMatched || [],
+                      status: 'done',
+                    }
+                  : u
+              )
+            );
 
-      if (settings.autoRead) {
-        const speakText =
-          settings.ttsLangMode === 'source' ? cleanText : data.translation;
-        const speakLang = settings.ttsLangMode === 'source' ? src : tgt;
-        if (speakText) {
-          setSpeakingUtteranceId(uttId);
-          audioEngine.speakUtterance(
-            speakText,
-            speakLang,
-            0.9,
-            () => setSpeakingUtteranceId((curr) => (curr === uttId ? null : curr)),
-            settings.speechRate
-          );
-        }
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '翻译请求失败';
-      setUtterances((prev) =>
-        prev.map((u) =>
-          u.id === uttId
-            ? {
-                ...u,
-                translatedText: msg,
-                status: 'error',
+            if (settings.autoRead && idx === 0) {
+              const speakText =
+                settings.ttsLangMode === 'source' ? cleanText : data.translation;
+              const speakLang = settings.ttsLangMode === 'source' ? src : tgt;
+              if (speakText) {
+                setSpeakingUtteranceId(uttId);
+                audioEngine.speakUtterance(
+                  speakText,
+                  speakLang,
+                  0.9,
+                  () => setSpeakingUtteranceId((curr) => (curr === uttId ? null : curr)),
+                  settings.speechRate
+                );
               }
-            : u
-        )
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : '翻译请求失败';
+            setUtterances((prev) =>
+              prev.map((u) =>
+                u.id === uttId
+                  ? {
+                      ...u,
+                      translatedText: msg,
+                      status: 'error',
+                    }
+                  : u
+              )
+            );
+          }
+        })
       );
     } finally {
       setIsTranslating(false);
     }
   };
 
-  const startSpeechRecognition = (langOverride?: LangCode) => {
+  const startSpeechRecognition = (langOverride?: SubtitleLangCode) => {
     if (typeof window === 'undefined') return;
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike;
@@ -484,7 +549,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         rawMinutes: billedRawMin,
         rawDurationSec: finalDurationSec,
         sessionKey: activeBillingKeyRef.current,
-        title: `${activeServiceLabel}（${t.langNames[sourceLang]} → ${t.langNames[targetLang]}）`,
+        title: `${activeServiceLabel}（${langLabel(sourceLang)} → ${langLabel(targetLang)}）`,
         detailPrefix: `实际时长 ${formatDuration(finalDurationSec)}`,
       });
       setSessionCostSummary({
@@ -541,27 +606,179 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
     const prevTgt = targetLang;
     setSourceLang(prevTgt);
     setTargetLang(prevSrc);
+    setInputLangs((prev) => (prev.length <= 1 ? [prevTgt] : prev));
+    setTargetLangs((prev) => (prev.length <= 1 ? [prevSrc] : prev));
     if (sessionState === 'listening') {
       startSpeechRecognition(prevTgt);
     }
   };
 
-  const handleSourceLangChange = (next: LangCode) => {
-    if (next === targetLang) {
+  const handleSourceLangChange = (next: SubtitleLangCode) => {
+    if (next === targetLang && !isMultilingual) {
       setTargetLang(sourceLang);
+      setTargetLangs([sourceLang]);
     }
     setSourceLang(next);
+    setInputLangs((prev) => {
+      if (prev.length <= 1) return [next];
+      return prev.includes(next) ? prev : [next, ...prev.slice(1)];
+    });
     if (sessionState === 'listening') {
       startSpeechRecognition(next);
     }
   };
 
-  const handleTargetLangChange = (next: LangCode) => {
-    if (next === sourceLang) {
+  const handleTargetLangChange = (next: SubtitleLangCode) => {
+    if (next === sourceLang && !isMultilingual) {
       setSourceLang(targetLang);
+      setInputLangs([targetLang]);
     }
     setTargetLang(next);
+    setTargetLangs((prev) => {
+      if (prev.length <= 1) return [next];
+      return prev.includes(next) ? prev : [next, ...prev.slice(1)];
+    });
   };
+
+  const buildDefaultPerSourceMap = (
+    inputs: SubtitleLangCode[],
+    current: Partial<Record<SubtitleLangCode, SubtitleLangCode[]>>,
+    fallback: SubtitleLangCode[]
+  ): Partial<Record<SubtitleLangCode, SubtitleLangCode[]>> => {
+    const next: Partial<Record<SubtitleLangCode, SubtitleLangCode[]>> = {};
+    inputs.forEach((src) => {
+      const existing = current[src]?.filter((l) => l !== src);
+      if (existing && existing.length > 0) {
+        next[src] = existing;
+      } else if (inputs.length > 1) {
+        next[src] = inputs.filter((l) => l !== src);
+      } else {
+        const alt = fallback.filter((l) => l !== src);
+        next[src] = alt.length > 0 ? alt : [langOptions.find((o) => o.code !== src)?.code || 'en'];
+      }
+    });
+    return next;
+  };
+
+  const handleOutputLayoutChange = (nextLayout: 'unified' | 'per-source') => {
+    setOutputLayout(nextLayout);
+    if (nextLayout === 'per-source') {
+      setPerSourceTargets((prev) => buildDefaultPerSourceMap(inputLangs, prev, targetLangs));
+    }
+  };
+
+  const handleAddInputLang = (lang: SubtitleLangCode) => {
+    setInputLangs((prev) => {
+      if (prev.includes(lang)) return prev;
+      const nextInputs = [...prev, lang];
+      if (outputLayout === 'per-source') {
+        setPerSourceTargets((curr) => buildDefaultPerSourceMap(nextInputs, curr, targetLangs));
+      }
+      return nextInputs;
+    });
+  };
+
+  const handleRemoveInputLang = (lang: SubtitleLangCode) => {
+    setInputLangs((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((l) => l !== lang);
+      if (next[0]) setSourceLang(next[0]);
+      if (outputLayout === 'per-source') {
+        setPerSourceTargets((curr) => buildDefaultPerSourceMap(next, curr, targetLangs));
+      }
+      return next;
+    });
+  };
+
+  const handleAddPerSourceTarget = (src: SubtitleLangCode, tgt: SubtitleLangCode) => {
+    if (src === tgt) return;
+    setPerSourceTargets((prev) => {
+      const existing = prev[src] || [];
+      if (existing.includes(tgt)) return prev;
+      return { ...prev, [src]: [...existing, tgt] };
+    });
+  };
+
+  const handleRemovePerSourceTarget = (src: SubtitleLangCode, tgt: SubtitleLangCode) => {
+    setPerSourceTargets((prev) => {
+      const existing = prev[src] || [];
+      if (existing.length <= 1) return prev;
+      return { ...prev, [src]: existing.filter((l) => l !== tgt) };
+    });
+  };
+
+  const handleAddFallbackTarget = (lang: SubtitleLangCode) => {
+    setFallbackTargets((prev) => (prev.includes(lang) ? prev : [...prev, lang]));
+  };
+
+  const handleRemoveFallbackTarget = (lang: SubtitleLangCode) => {
+    setFallbackTargets((prev) => (prev.length <= 1 ? prev : prev.filter((l) => l !== lang)));
+  };
+
+  const handleAddTargetLang = (lang: SubtitleLangCode) => {
+    setTargetLangs((prev) => (prev.includes(lang) ? prev : [...prev, lang]));
+  };
+
+  const handleRemoveTargetLang = (lang: SubtitleLangCode) => {
+    setTargetLangs((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((l) => l !== lang);
+      if (next[0]) setTargetLang(next[0]);
+      return next;
+    });
+  };
+
+  const effectiveTargetSummary = useMemo(() => {
+    if (!isMultilingual) return [targetLang];
+    if (outputLayout === 'unified') return targetLangs;
+    const set = new Set<SubtitleLangCode>();
+    inputLangs.forEach((src) => {
+      const list = perSourceTargets[src] || inputLangs.filter((l) => l !== src);
+      list.forEach((tgt) => set.add(tgt));
+    });
+    if (!onlySelectedInputLangs) {
+      fallbackTargets.forEach((tgt) => set.add(tgt));
+    }
+    return set.size > 0 ? Array.from(set) : targetLangs;
+  }, [
+    isMultilingual,
+    outputLayout,
+    targetLang,
+    targetLangs,
+    inputLangs,
+    perSourceTargets,
+    fallbackTargets,
+    onlySelectedInputLangs,
+  ]);
+
+  const groupedUtterances = useMemo(() => {
+    const groups: Array<{
+      key: string;
+      timeLabel: string;
+      sourceLang: SubtitleLangCode;
+      sourceText: string;
+      items: RealtimeUtterance[];
+    }> = [];
+    const indexByKey = new Map<string, number>();
+
+    utterances.forEach((u) => {
+      const groupKey = `${u.timestampSec}|${u.sourceLang}|${u.sourceText}`;
+      const existingIdx = indexByKey.get(groupKey);
+      if (existingIdx !== undefined) {
+        groups[existingIdx].items.push(u);
+      } else {
+        indexByKey.set(groupKey, groups.length);
+        groups.push({
+          key: groupKey,
+          timeLabel: u.timeLabel,
+          sourceLang: u.sourceLang,
+          sourceText: u.sourceText,
+          items: [u],
+        });
+      }
+    });
+    return groups;
+  }, [utterances]);
 
   const handleSubmitText = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -574,7 +791,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
     void translateAndAppend(text);
   };
 
-  const handleTriggerSample = (sampleText: string, sampleLang: LangCode) => {
+  const handleTriggerSample = (sampleText: string, sampleLang: SubtitleLangCode) => {
     if (sampleLang !== sourceLang) {
       if (sampleLang === targetLang) {
         setTargetLang(sourceLang);
@@ -632,11 +849,11 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
   const exportSessionMarkdown = (
     list: RealtimeUtterance[],
     title: string,
-    src: LangCode,
-    tgt: LangCode
+    src: SubtitleLangCode,
+    tgt: SubtitleLangCode
   ) => {
     const lines = [
-      `# ${title} (${t.langNames[src]} → ${t.langNames[tgt]})`,
+      `# ${title} (${langLabel(src)} → ${langLabel(tgt)})`,
       '',
       ...list.map(
         (u) => `- [${u.timeLabel}] **原文**：${u.sourceText}\n  **译文**：${u.translatedText}`
@@ -843,7 +1060,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
                   </div>
 
                   <div className="col-span-3 sm:col-span-3 text-[#2563EB] font-medium truncate">
-                    {t.langNames[session.sourceLang]} → {t.langNames[session.targetLang]}
+                    {langLabel(session.sourceLang)} → {langLabel(session.targetLang)}
                   </div>
 
                   <div className="hidden sm:block sm:col-span-3 text-slate-400 tabular-nums font-mono">
@@ -936,10 +1153,10 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
                       className="h-8 px-2 rounded-lg border border-slate-200 bg-white text-slate-700"
                     >
                       <option value="target">
-                        {t.langNames[selectedHistorySession.targetLang]} ({rt.readLangTarget})
+                        {langLabel(selectedHistorySession.targetLang)} ({rt.readLangTarget})
                       </option>
                       <option value="source">
-                        {t.langNames[selectedHistorySession.sourceLang]} ({rt.readLangSource})
+                        {langLabel(selectedHistorySession.sourceLang)} ({rt.readLangSource})
                       </option>
                     </select>
                   </label>
@@ -1002,10 +1219,10 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
               {/* Column Header */}
               <div className="grid grid-cols-2 px-6 py-2.5 bg-slate-50/50 border-b border-slate-100 text-[11px] font-semibold text-slate-500">
                 <div>
-                  {rt.liveSourcePrefix} · {t.langNames[selectedHistorySession.sourceLang]}
+                  {rt.liveSourcePrefix} · {langLabel(selectedHistorySession.sourceLang)}
                 </div>
                 <div>
-                  {rt.liveTargetPrefix} · {t.langNames[selectedHistorySession.targetLang]}
+                  {rt.liveTargetPrefix} · {langLabel(selectedHistorySession.targetLang)}
                 </div>
               </div>
 
@@ -1021,7 +1238,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
                     </div>
                     <div className="sm:pl-4 sm:border-l sm:border-slate-100">
                       <div className="text-[11px] font-mono text-slate-400 tabular-nums mb-1">
-                        {t.langNames[u.targetLang]}
+                        {langLabel(u.targetLang)}
                       </div>
                       <p className="text-sm text-[#1D4ED8] font-medium leading-relaxed">
                         {u.translatedText}
@@ -1038,7 +1255,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
                         <Volume2 className="w-3 h-3" />
                         {speakingUtteranceId === u.id
                           ? rt.speakingBtn
-                          : `${rt.speakBtn} · ${t.langNames[u.targetLang]}`}
+                          : `${rt.speakBtn} · ${langLabel(u.targetLang)}`}
                       </button>
                     </div>
                   </div>
@@ -1223,17 +1440,6 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
                   <History className="w-3.5 h-3.5 text-slate-400" />
                   {rt.menuHistory}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    onOpenWorkbench();
-                  }}
-                  className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                >
-                  <Radio className="w-3.5 h-3.5 text-slate-400" />
-                  前往同传工作台
-                </button>
                 {utterances.length > 0 && (
                   <button
                     type="button"
@@ -1253,42 +1459,9 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         </div>
       </div>
 
-      {/* Simplified Billing Line + Optional Details Toggle */}
+      {/* Conditional low-balance alert & post-session saved banner only (no permanent billing clutter) */}
+      {(warnLevel && dismissedWarnLevel !== warnLevel) || sessionCostSummary ? (
       <div className="mb-3 space-y-2">
-        <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2 text-slate-600">
-            <span className="font-medium text-slate-800">{activeServiceLabel}</span>
-            <span className="text-slate-400 font-mono text-[11px]">
-              {activeMultiplier} AI服务分钟/分钟
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowBillingInfo((v) => !v)}
-              className="text-[11px] text-slate-400 hover:text-[#2563EB]"
-            >
-              {showBillingInfo ? '收起说明' : '计费说明'}
-            </button>
-          </div>
-          <div className="flex items-center gap-3 tabular-nums text-[11px]">
-            <span className="text-slate-500">
-              剩余 <strong className="font-mono text-slate-900">{availableMinutes.toLocaleString()}</strong> 分
-              · 预计可用 <strong className="font-mono text-[#2563EB]">{estRemainingMin.toLocaleString()}</strong> 分
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowRechargeModal(true)}
-              className="font-semibold text-[#2563EB] hover:underline"
-            >
-              充值
-            </button>
-          </div>
-        </div>
-
-        {showBillingInfo && (
-          <div className="px-3.5 py-2 rounded-lg bg-slate-50 border border-slate-200/70 text-[11px] text-slate-500 leading-relaxed">
-            按实际开启翻译的时长计费：实时文字翻译为 {billingConfig.multipliers.realtimeText}x，开启自动语音朗读为 {billingConfig.multipliers.realtimeVoice}x；暂停或结束即停止计费，历史记录查看与导出不扣额度。
-          </div>
-        )}
 
         {warnLevel && dismissedWarnLevel !== warnLevel && (
           <div
@@ -1325,7 +1498,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
             <span>
               {sessionCostSummary.reason
                 ? sessionCostSummary.reason
-                : `已保存至历史记录 · 实际时长 ${formatDuration(sessionCostSummary.durationSec)}，消耗 ${sessionCostSummary.consumedMin} AI 服务分钟。`}
+                : `已保存至历史记录 · 本次时长 ${formatDuration(sessionCostSummary.durationSec)}`}
             </span>
             <div className="flex items-center gap-3 shrink-0">
               {lastSavedSession && onGenerateSummaryFromSession && (
@@ -1351,55 +1524,77 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
           </div>
         )}
       </div>
+      ) : null}
 
       {/* Row 2: Language Direction + Mode + Auto-Read + Start/Pause/End */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center bg-white border border-slate-200/90 rounded-lg px-2 h-9 gap-1 text-xs">
-            <select
-              aria-label="Source language"
-              value={sourceLang}
-              onChange={(e) => handleSourceLangChange(e.target.value as LangCode)}
-              className="bg-transparent font-medium text-slate-800 focus:outline-none cursor-pointer"
-            >
-              {langOptions.map((o) => (
-                <option key={o.code} value={o.code}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-
+          {isMultilingual ? (
             <button
               type="button"
-              onClick={handleSwapLanguages}
-              title={rt.swapLangs}
-              className="w-6 h-6 rounded hover:bg-slate-100 text-slate-400 hover:text-[#2563EB] flex items-center justify-center transition-colors"
+              onClick={() => {
+                setSettingsTab('translate');
+                setShowSettingsModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-lg px-3 h-9 text-xs transition-colors max-w-[360px]"
+              title="点击调整多语翻译配置"
             >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span className="font-medium text-slate-800 truncate">
+                {inputLangs.map((l) => langLabel(l)).join(' / ')}
+              </span>
+              <span className="text-slate-400 shrink-0">→</span>
+              <span className="font-medium text-[#2563EB] truncate">
+                {effectiveTargetSummary.map((l) => langLabel(l)).join(' / ')}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             </button>
+          ) : (
+            <div className="inline-flex items-center bg-white border border-slate-200/90 rounded-lg px-2 h-9 gap-1 text-xs">
+              <select
+                aria-label="Source language"
+                value={sourceLang}
+                onChange={(e) => handleSourceLangChange(e.target.value as SubtitleLangCode)}
+                className="bg-transparent font-medium text-slate-800 focus:outline-none cursor-pointer"
+              >
+                {langOptions.map((o) => (
+                  <option key={o.code} value={o.code}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              aria-label="Target language"
-              value={targetLang}
-              onChange={(e) => handleTargetLangChange(e.target.value as LangCode)}
-              className="bg-transparent font-medium text-[#2563EB] focus:outline-none cursor-pointer"
-            >
-              {langOptions.map((o) => (
-                <option key={o.code} value={o.code}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
+              <button
+                type="button"
+                onClick={handleSwapLanguages}
+                title={rt.swapLangs}
+                className="w-6 h-6 rounded hover:bg-slate-100 text-slate-400 hover:text-[#2563EB] flex items-center justify-center transition-colors"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+              </button>
+
+              <select
+                aria-label="Target language"
+                value={targetLang}
+                onChange={(e) => handleTargetLangChange(e.target.value as SubtitleLangCode)}
+                className="bg-transparent font-medium text-[#2563EB] focus:outline-none cursor-pointer"
+              >
+                {langOptions.map((o) => (
+                  <option key={o.code} value={o.code}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <select
             aria-label="Translation mode"
-            value={mode}
+            value={isMultilingual ? 'multilingual' : 'single'}
             onChange={(e) => setMode(e.target.value as RealtimeMode)}
             className="h-9 px-2.5 rounded-lg border border-slate-200/90 bg-white text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
           >
             <option value="single">{rt.modeSingle}</option>
-            <option value="bilingual">{rt.modeBilingual}</option>
+            <option value="multilingual">{rt.modeMultilingual}</option>
           </select>
 
           <button
@@ -1497,12 +1692,15 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         >
           {!onlyTranslation && (
             <div>
-              {rt.liveSourcePrefix} · {t.langNames[sourceLang]}
-              {mode === 'bilingual' ? ` / ${t.langNames[targetLang]}` : ''}
+              {rt.liveSourcePrefix} ·{' '}
+              {isMultilingual
+                ? inputLangs.map((l) => langLabel(l)).join(' / ')
+                : langLabel(sourceLang)}
             </div>
           )}
           <div className={!onlyTranslation ? 'sm:pl-5' : ''}>
-            {rt.liveTargetPrefix} · {t.langNames[targetLang]}
+            {rt.liveTargetPrefix} ·{' '}
+            {effectiveTargetSummary.map((l) => langLabel(l)).join(' / ')}
           </div>
         </div>
 
@@ -1515,9 +1713,9 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
             </div>
           ) : (
             <>
-              {utterances.map((u) => (
+              {groupedUtterances.map((group) => (
                 <div
-                  key={u.id}
+                  key={group.key}
                   className={`py-4 grid gap-4 ${
                     onlyTranslation ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
                   }`}
@@ -1525,62 +1723,87 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
                   {!onlyTranslation && (
                     <div>
                       <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400 tabular-nums mb-1">
-                        <span>{u.timeLabel}</span>
+                        <span>{group.timeLabel}</span>
                         <span>·</span>
-                        <span>{t.langNames[u.sourceLang]}</span>
+                        <span>{langLabel(group.sourceLang)}</span>
                       </div>
-                      <p className="text-sm text-slate-900 leading-relaxed">{u.sourceText}</p>
+                      <p className="text-sm text-slate-900 leading-relaxed">{group.sourceText}</p>
                     </div>
                   )}
 
-                  <div className={!onlyTranslation ? 'sm:pl-5 sm:border-l sm:border-slate-100' : ''}>
-                    {onlyTranslation && (
-                      <div className="text-[11px] font-mono text-slate-400 tabular-nums mb-1">
-                        {u.timeLabel}
-                      </div>
-                    )}
-
-                    {u.status === 'translating' ? (
-                      <div className="text-sm text-slate-400 animate-pulse">
-                        {rt.translatingBtn}
-                      </div>
-                    ) : u.status === 'error' ? (
-                      <div className="space-y-1.5">
-                        <p className="text-xs text-rose-600">{u.translatedText}</p>
-                        <button
-                          type="button"
-                          onClick={() => void translateAndAppend(u.sourceText)}
-                          className="h-7 px-2.5 rounded border border-rose-200 bg-rose-50 text-rose-600 text-[11px] font-medium"
-                        >
-                          重试翻译
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <p className="text-sm font-medium text-[#2563EB] leading-relaxed">
-                          {u.translatedText}
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleSpeakUtterance(u, true)}
-                            className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
-                              speakingUtteranceId === u.id
-                                ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
-                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                            }`}
-                          >
-                            <Volume2 className="w-3 h-3" />
-                            {speakingUtteranceId === u.id ? rt.speakingBtn : rt.speakBtn}
-                          </button>
-                          {u.terminologyMatched && u.terminologyMatched.length > 0 && (
-                            <span className="text-[11px] text-emerald-700">
-                              术语：{u.terminologyMatched.join(' · ')}
-                            </span>
+                  <div
+                    className={`divide-y divide-slate-100 ${
+                      !onlyTranslation ? 'sm:pl-5 sm:border-l sm:border-slate-100' : ''
+                    }`}
+                  >
+                    {group.items.map((u, idx) => (
+                      <div
+                        key={u.id}
+                        className={idx > 0 ? 'pt-3 mt-3' : ''}
+                      >
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mb-1">
+                          {onlyTranslation && idx === 0 && (
+                            <>
+                              <span className="font-mono tabular-nums">{u.timeLabel}</span>
+                              <span>·</span>
+                            </>
                           )}
+                          <span className="font-medium text-slate-500">
+                            {langLabel(u.targetLang)}
+                          </span>
+                          <span>·</span>
+                          <span>
+                            {u.status === 'done'
+                              ? '已确认'
+                              : u.status === 'translating'
+                              ? '翻译中'
+                              : '失败'}
+                          </span>
                         </div>
-                      </>
-                    )}
+
+                        {u.status === 'translating' ? (
+                          <div className="text-sm text-slate-400 animate-pulse">
+                            {rt.translatingBtn}
+                          </div>
+                        ) : u.status === 'error' ? (
+                          <div className="space-y-1.5">
+                            <p className="text-xs text-rose-600">{u.translatedText}</p>
+                            <button
+                              type="button"
+                              onClick={() => void translateAndAppend(u.sourceText)}
+                              className="h-7 px-2.5 rounded border border-rose-200 bg-rose-50 text-rose-600 text-[11px] font-medium"
+                            >
+                              重试翻译
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="text-sm font-medium text-[#2563EB] leading-relaxed">
+                              {u.translatedText}
+                            </p>
+                            <div className="mt-2 flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleSpeakUtterance(u, true)}
+                                className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
+                                  speakingUtteranceId === u.id
+                                    ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
+                                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Volume2 className="w-3 h-3" />
+                                {speakingUtteranceId === u.id ? rt.speakingBtn : rt.speakBtn}
+                              </button>
+                              {u.terminologyMatched && u.terminologyMatched.length > 0 && (
+                                <span className="text-[11px] text-emerald-700">
+                                  术语：{u.terminologyMatched.join(' · ')}
+                                </span>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 </div>
               ))}
@@ -1673,147 +1896,582 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
       </div>
 
       {/* ========================================== */}
-      {/* SETTINGS MODAL (翻译设置)                  */}
+      {/* SETTINGS MODAL (翻译设置 · 3 Tab 精简版)    */}
       {/* ========================================== */}
       {showSettingsModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">{rt.settingsTitle}</h2>
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setShowSettingsModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_24px_60px_rgba(15,23,42,0.18)] w-full max-w-[460px] max-h-[82vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-5 pt-4 pb-3 flex items-center justify-between">
+              <h2 className="text-[15px] font-bold text-slate-900">{rt.settingsTitle}</h2>
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
-                className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center"
+                aria-label="关闭设置"
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-semibold text-slate-800">{rt.autoReadLabel}</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    生成译文后自动语音播报
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSettings((prev) => ({ ...prev, autoRead: !prev.autoRead }))
-                  }
-                  className={`w-10 h-6 rounded-full transition-colors px-0.5 flex items-center ${
-                    settings.autoRead ? 'bg-[#2563EB] justify-end' : 'bg-slate-200 justify-start'
-                  }`}
-                >
-                  <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-medium text-slate-600 mb-1">
-                    {rt.readLangLabel}
-                  </label>
-                  <select
-                    value={settings.ttsLangMode}
-                    onChange={(e) =>
-                      setSettings((prev) => ({
-                        ...prev,
-                        ttsLangMode: e.target.value as 'target' | 'source',
-                      }))
-                    }
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-800"
+            {/* Clean Segmented Tabs */}
+            <div className="px-5 pb-3.5 border-b border-slate-100">
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100/90">
+                {(
+                  [
+                    { id: 'translate', label: '翻译' },
+                    { id: 'tts', label: '朗读' },
+                    { id: 'devices', label: '音频设备' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSettingsTab(tab.id)}
+                    className={`h-8 rounded-lg text-xs font-semibold transition-all ${
+                      settingsTab === tab.id
+                        ? 'bg-white text-[#2563EB] shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
                   >
-                    <option value="target">{rt.readLangTarget}</option>
-                    <option value="source">{rt.readLangSource}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-medium text-slate-600 mb-1">
-                    {rt.rateLabel}
-                  </label>
-                  <select
-                    value={settings.speechRate}
-                    onChange={(e) =>
-                      setSettings((prev) => ({
-                        ...prev,
-                        speechRate: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-800 tabular-nums"
-                  >
-                    <option value={0.85}>0.85x</option>
-                    <option value={1.0}>1.0x</option>
-                    <option value={1.2}>1.2x</option>
-                    <option value={1.5}>1.5x</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-medium text-slate-600 mb-1">
-                  {rt.listenWayLabel}
-                </label>
-                <select
-                  value={settings.listenRoute}
-                  onChange={(e) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      listenRoute: e.target.value as 'speaker-pause' | 'earpiece-continuous',
-                    }))
-                  }
-                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-800"
-                >
-                  <option value="speaker-pause">{rt.routeSpeakerPause}</option>
-                  <option value="earpiece-continuous">{rt.routeEarpieceContinuous}</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-medium text-slate-600 mb-1">
-                  {rt.micDeviceLabel}
-                </label>
-                <select
-                  value={settings.micLabel}
-                  onChange={(e) =>
-                    setSettings((prev) => ({ ...prev, micLabel: e.target.value }))
-                  }
-                  className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-800"
-                >
-                  <option value="系统默认">系统默认</option>
-                  <option value="桌面指向性麦克风">桌面指向性麦克风</option>
-                  <option value="蓝牙会议麦">蓝牙会议麦</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-medium text-slate-600 mb-1">
-                  {rt.glossaryLabel}
-                </label>
-                <input
-                  type="text"
-                  value={settings.glossaryHints.join(', ')}
-                  onChange={(e) =>
-                    setSettings((prev) => ({
-                      ...prev,
-                      glossaryHints: e.target.value
-                        .split(/[,，]/)
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    }))
-                  }
-                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-800"
-                />
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex justify-end">
+            {/* Tab Content (Zero billing noise, generous rhythm, scrollable body) */}
+            <div className="px-5 py-5 space-y-5 text-xs min-h-[300px] overflow-y-auto flex-1">
+              {settingsTab === 'translate' && (
+                <>
+                  <div className="space-y-2">
+                    <div className="font-semibold text-slate-800">翻译模式</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: 'single', label: '单语', desc: '固定方向实时转译' },
+                          { id: 'multilingual', label: '多语', desc: '识别一次，生成各语种译文' },
+                        ] as const
+                      ).map((opt) => {
+                        const active =
+                          opt.id === 'multilingual' ? isMultilingual : mode === 'single';
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setMode(opt.id)}
+                            className={`p-3 rounded-xl border text-left transition-all ${
+                              active
+                                ? 'bg-[#EEF4FF] border-[#2563EB] text-slate-900'
+                                : 'bg-white border-slate-200 hover:border-slate-300 text-slate-700'
+                            }`}
+                          >
+                            <div className="font-semibold text-[12.5px]">{opt.label}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {isMultilingual && (
+                      <p className="text-[11px] text-slate-500 leading-relaxed pt-0.5">
+                        识别一次，分别生成各语种译文。输入语言和目标语言均可选择一种或多种。
+                      </p>
+                    )}
+                  </div>
+
+                  {isMultilingual ? (
+                    <div className="space-y-4">
+                      {/* Multi Input Languages */}
+                      <div className="space-y-2">
+                        <div className="font-medium text-slate-700">输入语言</div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {inputLangs.map((code) => (
+                            <span
+                              key={code}
+                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#EEF4FF] border border-blue-200/80 text-[#2563EB] font-medium"
+                            >
+                              {langLabel(code)}
+                              {inputLangs.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveInputLang(code)}
+                                  aria-label={`移除${langLabel(code)}`}
+                                  className="text-blue-400 hover:text-blue-700"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                          {langOptions.some((o) => !inputLangs.includes(o.code)) && (
+                            <select
+                              value=""
+                              aria-label="添加输入语言"
+                              onChange={(e) => {
+                                if (e.target.value) handleAddInputLang(e.target.value as SubtitleLangCode);
+                              }}
+                              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-600 focus:outline-none focus:border-[#2563EB]"
+                            >
+                              <option value="">添加语言</option>
+                              {langOptions
+                                .filter((o) => !inputLangs.includes(o.code))
+                                .map((opt) => (
+                                  <option key={opt.code} value={opt.code}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                            </select>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Output Layout */}
+                      <div className="flex items-center gap-3">
+                        <label className="font-medium text-slate-700 shrink-0">输出方式</label>
+                        <select
+                          value={outputLayout}
+                          onChange={(e) =>
+                            handleOutputLayoutChange(e.target.value as 'unified' | 'per-source')
+                          }
+                          className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                        >
+                          <option value="unified">统一输出目标语言</option>
+                          <option value="per-source">按源语言配置目标</option>
+                        </select>
+                      </div>
+
+                      {outputLayout === 'per-source' ? (
+                        <div className="space-y-3">
+                          <p className="text-[11px] text-slate-500 leading-relaxed">
+                            选择多种输入语言时，每种语言默认翻译为其余输入语言，仍可手动调整。
+                          </p>
+                          <div className="space-y-2.5">
+                            {inputLangs.map((src) => {
+                              const targetsForSrc =
+                                perSourceTargets[src] || inputLangs.filter((l) => l !== src);
+                              const availableForSrc = langOptions.filter(
+                                (o) => o.code !== src && !targetsForSrc.includes(o.code)
+                              );
+                              return (
+                                <div
+                                  key={src}
+                                  className="rounded-xl bg-slate-50/80 border border-slate-200/70 p-3 space-y-2"
+                                >
+                                  <div className="text-[11.5px] font-medium text-slate-700">
+                                    {langLabel(src)} → 目标语言
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {targetsForSrc.map((tgt) => (
+                                      <span
+                                        key={tgt}
+                                        className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-white border border-blue-200/80 text-[#2563EB] font-medium"
+                                      >
+                                        {langLabel(tgt)}
+                                        {targetsForSrc.length > 1 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRemovePerSourceTarget(src, tgt)}
+                                            aria-label={`移除${langLabel(src)}的目标语言${langLabel(tgt)}`}
+                                            className="text-blue-400 hover:text-blue-700"
+                                          >
+                                            <X className="w-3 h-3" />
+                                          </button>
+                                        )}
+                                      </span>
+                                    ))}
+                                    {availableForSrc.length > 0 && (
+                                      <select
+                                        value=""
+                                        aria-label={`为${langLabel(src)}添加目标语言`}
+                                        onChange={(e) => {
+                                          if (e.target.value) {
+                                            handleAddPerSourceTarget(
+                                              src,
+                                              e.target.value as SubtitleLangCode
+                                            );
+                                          }
+                                        }}
+                                        className="h-7 px-2 rounded-lg border border-dashed border-slate-300 bg-white text-slate-500 text-[11px] focus:outline-none focus:border-[#2563EB]"
+                                      >
+                                        <option value="">+ 添加语言</option>
+                                        {availableForSrc.map((opt) => (
+                                          <option key={opt.code} value={opt.code}>
+                                            {opt.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Fallback targets — only shown when unmatched languages are translated */}
+                          {!onlySelectedInputLangs && (
+                            <div className="rounded-xl bg-slate-50/50 border border-dashed border-slate-200 p-3 space-y-2">
+                              <div className="text-[11.5px] font-medium text-slate-600">
+                                未匹配语言的默认目标
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {fallbackTargets.map((code) => (
+                                  <span
+                                    key={code}
+                                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 font-medium"
+                                  >
+                                    {langLabel(code)}
+                                    {fallbackTargets.length > 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveFallbackTarget(code)}
+                                        aria-label={`移除默认目标语言${langLabel(code)}`}
+                                        className="text-slate-400 hover:text-slate-700"
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </span>
+                                ))}
+                                {langOptions.some((o) => !fallbackTargets.includes(o.code)) && (
+                                  <select
+                                    value=""
+                                    aria-label="添加默认目标语言"
+                                    onChange={(e) => {
+                                      if (e.target.value) {
+                                        handleAddFallbackTarget(e.target.value as SubtitleLangCode);
+                                      }
+                                    }}
+                                    className="h-7 px-2 rounded-lg border border-dashed border-slate-300 bg-white text-slate-500 text-[11px] focus:outline-none focus:border-[#2563EB]"
+                                  >
+                                    <option value="">+ 添加语言</option>
+                                    {langOptions
+                                      .filter((o) => !fallbackTargets.includes(o.code))
+                                      .map((opt) => (
+                                        <option key={opt.code} value={opt.code}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                  </select>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        /* Unified Multi Target Languages */
+                        <div className="space-y-2">
+                          <div className="font-medium text-slate-700">目标语言</div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {targetLangs.map((code) => (
+                              <span
+                                key={code}
+                                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#EEF4FF] border border-blue-200/80 text-[#2563EB] font-medium"
+                              >
+                                {langLabel(code)}
+                                {targetLangs.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveTargetLang(code)}
+                                    aria-label={`移除${langLabel(code)}`}
+                                    className="text-blue-400 hover:text-blue-700"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </span>
+                            ))}
+                            {langOptions.some((o) => !targetLangs.includes(o.code)) && (
+                              <select
+                                value=""
+                                aria-label="添加目标语言"
+                                onChange={(e) => {
+                                  if (e.target.value) handleAddTargetLang(e.target.value as SubtitleLangCode);
+                                }}
+                                className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-600 focus:outline-none focus:border-[#2563EB]"
+                              >
+                                <option value="">+ 添加语言</option>
+                                {langOptions
+                                  .filter((o) => !targetLangs.includes(o.code))
+                                  .map((opt) => (
+                                    <option key={opt.code} value={opt.code}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                              </select>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={onlySelectedInputLangs}
+                          onChange={(e) => setOnlySelectedInputLangs(e.target.checked)}
+                          className="w-4 h-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                        />
+                        <span>仅翻译所选输入语言</span>
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="font-semibold text-slate-800">语言方向</div>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 min-w-0">
+                          <label className="block text-[11px] text-slate-400 mb-1">输入语言</label>
+                          <select
+                            value={sourceLang}
+                            onChange={(e) => handleSourceLangChange(e.target.value as SubtitleLangCode)}
+                            className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 font-medium focus:outline-none focus:border-[#2563EB]"
+                          >
+                            {langOptions.map((opt) => (
+                              <option key={opt.code} value={opt.code}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleSwapLanguages}
+                          title={rt.swapLangs}
+                          className="mt-5 w-9 h-9 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-[#2563EB] flex items-center justify-center shrink-0 transition-colors"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                        </button>
+                        <div className="flex-1 min-w-0">
+                          <label className="block text-[11px] text-slate-400 mb-1">目标语言</label>
+                          <select
+                            value={targetLang}
+                            onChange={(e) => handleTargetLangChange(e.target.value as SubtitleLangCode)}
+                            className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 font-medium focus:outline-none focus:border-[#2563EB]"
+                          >
+                            {langOptions.map((opt) => (
+                              <option key={opt.code} value={opt.code}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="block font-semibold text-slate-800">
+                      {rt.glossaryLabel}
+                    </label>
+                    <input
+                      type="text"
+                      value={settings.glossaryHints.join(', ')}
+                      onChange={(e) =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          glossaryHints: e.target.value
+                            .split(/[,，]/)
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        }))
+                      }
+                      placeholder="用逗号分隔专有名词、人名或产品型号"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB]"
+                    />
+                    <p className="text-[11px] text-slate-400">
+                      识别与翻译时会优先匹配这些术语，减少同音误差。
+                    </p>
+                  </div>
+                </>
+              )}
+
+              {settingsTab === 'tts' && (
+                <>
+                  <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200/70 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-semibold text-slate-900 text-[13px]">{rt.autoReadLabel}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        译文生成后自动进行自然语音播报
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.autoRead}
+                      onClick={() =>
+                        setSettings((prev) => ({ ...prev, autoRead: !prev.autoRead }))
+                      }
+                      className={`w-11 h-6 rounded-full transition-colors p-0.5 flex items-center shrink-0 ${
+                        settings.autoRead ? 'bg-[#2563EB] justify-end' : 'bg-slate-300 justify-start'
+                      }`}
+                    >
+                      <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-slate-700">
+                        {rt.readLangLabel}
+                      </label>
+                      <select
+                        value={settings.ttsLangMode}
+                        onChange={(e) =>
+                          setSettings((prev) => ({
+                            ...prev,
+                            ttsLangMode: e.target.value as 'target' | 'source',
+                          }))
+                        }
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                      >
+                        <option value="target">{rt.readLangTarget}</option>
+                        <option value="source">{rt.readLangSource}</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-slate-700">
+                        {rt.rateLabel}
+                      </label>
+                      <select
+                        value={settings.speechRate}
+                        onChange={(e) =>
+                          setSettings((prev) => ({
+                            ...prev,
+                            speechRate: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 tabular-nums focus:outline-none focus:border-[#2563EB]"
+                      >
+                        <option value={0.85}>0.85x 舒缓</option>
+                        <option value={1.0}>1.0x 标准</option>
+                        <option value={1.2}>1.2x 较快</option>
+                        <option value={1.5}>1.5x 快速</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block font-medium text-slate-700">
+                      {rt.listenWayLabel}
+                    </label>
+                    <select
+                      value={settings.listenRoute}
+                      onChange={(e) =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          listenRoute: e.target.value as 'speaker-pause' | 'earpiece-continuous',
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    >
+                      <option value="speaker-pause">{rt.routeSpeakerPause}</option>
+                      <option value="earpiece-continuous">{rt.routeEarpieceContinuous}</option>
+                    </select>
+                  </div>
+
+                  <div
+                    className={`p-3.5 rounded-xl border text-[11.5px] leading-relaxed ${
+                      settings.autoRead
+                        ? 'bg-[#EEF4FF]/70 border-blue-200/70 text-slate-700'
+                        : 'bg-slate-50 border-slate-200/70 text-slate-500'
+                    }`}
+                  >
+                    <div className={`font-semibold mb-1 ${settings.autoRead ? 'text-[#2563EB]' : 'text-slate-700'}`}>
+                      {settings.autoRead ? '自动朗读已开启' : '自动朗读已关闭'}
+                    </div>
+                    {settings.listenRoute === 'speaker-pause'
+                      ? '外放朗读期间会暂停收音，避免回声干扰；读完后自动恢复识别。'
+                      : '耳机连续收听模式下可一边播报一边继续识别现场新发言。'}
+                  </div>
+                </>
+              )}
+
+              {settingsTab === 'devices' && (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="block font-medium text-slate-700">
+                      {rt.micDeviceLabel}
+                    </label>
+                    <select
+                      value={settings.micLabel}
+                      onChange={(e) =>
+                        setSettings((prev) => ({ ...prev, micLabel: e.target.value }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    >
+                      {audioInputs.map((label) => (
+                        <option key={label} value={label}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block font-medium text-slate-700">音频输出</label>
+                    <select
+                      value={selectedOutput}
+                      onChange={(e) => setSelectedOutput(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:border-[#2563EB]"
+                    >
+                      {audioOutputs.map((label) => (
+                        <option key={label} value={label}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!navigator.mediaDevices?.getUserMedia) {
+                        setDeviceStatus('当前浏览器不支持读取设备列表，将使用系统默认设备。');
+                        return;
+                      }
+                      try {
+                        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                        stream.getTracks().forEach((tr) => tr.stop());
+                        const devs = await navigator.mediaDevices.enumerateDevices();
+                        const ins = devs
+                          .filter((d) => d.kind === 'audioinput')
+                          .map((d, i) => d.label || `麦克风 ${i + 1}`);
+                        const outs = devs
+                          .filter((d) => d.kind === 'audiooutput')
+                          .map((d, i) => d.label || `扬声器 ${i + 1}`);
+                        if (ins.length > 0) setAudioInputs(['系统默认', ...Array.from(new Set(ins))]);
+                        if (outs.length > 0) setAudioOutputs(['系统默认', ...Array.from(new Set(outs))]);
+                        setDeviceStatus(`已授权并刷新，检测到 ${ins.length} 个输入设备。`);
+                      } catch {
+                        setDeviceStatus('未获取到麦克风权限，请在浏览器地址栏允许访问后重试。');
+                      }
+                    }}
+                    className="w-full h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
+                    刷新设备并授权
+                  </button>
+
+                  {deviceStatus && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-[11.5px] text-slate-600 leading-relaxed">
+                      {deviceStatus}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-5 py-3.5 bg-slate-50/70 border-t border-slate-100 flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
-                className="h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold"
+                className="h-9 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors"
               >
                 完成
               </button>
@@ -1842,7 +2500,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
               <span>{statusLabel}</span>
               <span className="text-slate-600">·</span>
               <span>
-                {t.langNames[sourceLang]} → {t.langNames[targetLang]}
+                {langLabel(sourceLang)} → {langLabel(targetLang)}
               </span>
             </div>
 
@@ -1989,7 +2647,7 @@ export const RealtimeTranslateView: React.FC<RealtimeTranslateViewProps> = ({
         <div className="fixed bottom-5 right-5 z-40 w-[400px] max-w-[calc(100vw-2rem)] bg-[#0F172A]/95 backdrop-blur-xs text-white rounded-xl border border-slate-700/90 shadow-2xl px-4 py-3">
           <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
             <span>
-              {rt.floatingTitle} · {t.langNames[sourceLang]} → {t.langNames[targetLang]}
+              {rt.floatingTitle} · {langLabel(sourceLang)} → {langLabel(targetLang)}
             </span>
             <div className="flex items-center gap-2">
               {latestUtterance && latestUtterance.status === 'done' && (

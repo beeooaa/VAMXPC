@@ -86,6 +86,8 @@ interface MeetingNotesModuleProps {
   linkedNoteIds?: Record<string, string>;
   onOpenWorkbenchArchive: (roomId: string) => void;
   onDeductMinutes: (noteId: string, minutes: number, sessionKey: string, label: string) => boolean;
+  onStartDemoTutorial?: () => void;
+  demoTutorialDone?: boolean;
 }
 
 export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => {
@@ -268,6 +270,8 @@ export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => 
           onGeneratePrepBrief={props.onGeneratePrepBrief}
           prepLoadingId={props.prepLoadingId}
           prepError={props.prepError}
+          onStartDemoTutorial={props.onStartDemoTutorial}
+          demoTutorialDone={props.demoTutorialDone}
         />
       )}
 

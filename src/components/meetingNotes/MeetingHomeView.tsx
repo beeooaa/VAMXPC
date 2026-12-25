@@ -449,9 +449,14 @@ export const MeetingHomeView: React.FC<MeetingHomeViewProps> = ({
             type="text"
             value={askInput}
             onChange={(e) => setAskInput(e.target.value)}
-            placeholder="向 Ask VAMX 提问任何文件内容... (⌘J)"
+            placeholder="向 Ask VAMX 提问任何文件内容..."
             className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none min-w-0"
           />
+          {!askInput && (
+            <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200/80 text-[10px] font-mono text-slate-400 shrink-0 select-none">
+              ⌘J
+            </kbd>
+          )}
           <button
             type="submit"
             disabled={!askInput.trim()}

@@ -9,6 +9,7 @@ import {
   FileText,
   Gift,
   Home,
+  Keyboard,
   KeyRound,
   Languages,
   Link2,
@@ -111,6 +112,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showCreateMenu, setShowCreateMenu] = useState(false);
+  const [showShortcutsPopover, setShowShortcutsPopover] = useState(false);
   const [foldersExpanded, setFoldersExpanded] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -123,6 +125,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   const quotaRef = useRef<HTMLDivElement | null>(null);
   const userRef = useRef<HTMLDivElement | null>(null);
   const createMenuRef = useRef<HTMLDivElement | null>(null);
+  const shortcutsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -135,6 +138,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
       }
       if (createMenuRef.current && !createMenuRef.current.contains(target)) {
         setShowCreateMenu(false);
+      }
+      if (shortcutsRef.current && !shortcutsRef.current.contains(target)) {
+        setShowShortcutsPopover(false);
       }
       if (!target.closest?.('[data-conv-menu]')) {
         setOpenConvMenuId(null);
@@ -725,8 +731,112 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
         </div>
       </nav>
 
-      {/* Bottom Compact Utility Footer: Quiet Quota Progress Bar + User Profile */}
-      <div className="px-2.5 pt-2.5 pb-2.5 border-t border-slate-200/80 space-y-1.5">
+      {/* Bottom Compact Utility Footer: Quick Utility Icon Strip + Quota Bar + User Profile */}
+      <div className="px-2.5 pt-2 pb-2.5 border-t border-slate-200/80 space-y-1.5">
+        {!isCollapsed && activeActorContext === 'org-a-host' && (
+          <div
+            className="flex items-center gap-1 px-1 pb-0.5 relative"
+            ref={isMobileDrawer ? undefined : shortcutsRef}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setShowShortcutsPopover(false);
+                onOpenQuickSearch();
+                if (isMobileDrawer) setMobileOpen(false);
+              }}
+              aria-label="全局搜索"
+              className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors"
+            >
+              <Search className="w-4 h-4" />
+              <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
+                搜索
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowShortcutsPopover(false);
+                onSelectConversation(null);
+                goMeetingSub('ask');
+              }}
+              aria-label="Ask VAMX"
+              className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
+                快捷提问
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowShortcutsPopover(false);
+                goSection('referral');
+              }}
+              aria-label="邀请好友"
+              className={`group/tip relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                activeSection === 'referral'
+                  ? 'bg-slate-200/75 text-slate-900'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <Gift className="w-4 h-4" />
+              <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
+                邀请好友
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowShortcutsPopover((v) => !v);
+                setShowQuotaPopover(false);
+                setShowUserMenu(false);
+              }}
+              aria-label="快捷键说明"
+              className={`group/tip relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                showShortcutsPopover
+                  ? 'bg-slate-200/75 text-slate-900'
+                  : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+            >
+              <Keyboard className="w-4 h-4" />
+              <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
+                快捷键
+              </span>
+            </button>
+
+            {showShortcutsPopover && (
+              <div className="absolute left-0 bottom-full mb-2 w-60 bg-white rounded-xl border border-slate-200 shadow-2xl p-3 space-y-2 z-50 text-xs">
+                <div className="text-[11px] font-semibold text-slate-900">键盘快捷键</div>
+                <div className="space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-slate-600">
+                    <span>全局搜索</span>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700">
+                      ⌘K / Ctrl+K
+                    </kbd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-slate-600">
+                    <span>聚焦提问框</span>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700">
+                      ⌘J / Ctrl+J
+                    </kbd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-slate-600">
+                    <span>关闭弹窗/菜单</span>
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700">
+                      Esc
+                    </kbd>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Quota Balance Row with Subtle Progress Bar + Popover */}
         {activeActorContext === 'org-a-host' && (
           <div className="relative" ref={isMobileDrawer ? undefined : quotaRef}>

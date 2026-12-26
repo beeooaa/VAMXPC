@@ -43,6 +43,7 @@ import {
   UtteranceSegment,
 } from '../types/vamx';
 import { audioEngine } from '../utils/audioEngine';
+import { getRoomOnlineCount } from '../utils/roomPresence';
 import { QrScannerPanel } from './QrScannerPanel';
 
 interface AudienceExperienceViewProps {
@@ -2131,7 +2132,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
         ) : (
           <div className="px-5 sm:px-8 py-2.5 border-t border-slate-900 text-xs text-slate-500 flex items-center justify-between shrink-0">
             <span>
-              VAMX 实时大屏字幕 · {room.activeAudienceCount} 人在线
+              VAMX 实时大屏字幕 · {getRoomOnlineCount(room)} 人在线
             </span>
             <span className="font-mono">已同步 {room.utterances.length} 条字幕</span>
           </div>

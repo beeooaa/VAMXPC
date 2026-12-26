@@ -1062,6 +1062,7 @@ export const SOURCE_META: Record<
   'app-recording': { label: 'APP录音', colorClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/70' },
   'hardware-card': { label: 'VAMX录音硬件', colorClass: 'bg-indigo-50 text-indigo-700 border-indigo-200/70' },
   'interpretation-archive': { label: '同传归档', colorClass: 'bg-violet-50 text-violet-700 border-violet-200/70' },
+  'realtime-translation': { label: '实时翻译', colorClass: 'bg-cyan-50 text-cyan-700 border-cyan-200/70' },
   'media-import': { label: '音视频导入', colorClass: 'bg-amber-50 text-amber-700 border-amber-200/70' },
   'text-note': { label: '纯文字笔记', colorClass: 'bg-slate-100 text-slate-700 border-slate-200' },
 };

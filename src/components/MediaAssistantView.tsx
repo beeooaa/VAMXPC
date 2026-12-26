@@ -53,6 +53,7 @@ type DetailSectionKey =
   | 'polished';
 
 interface MediaAssistantViewProps {
+  unifiedMode?: boolean;
   folders: MediaFolder[];
   items: MediaTranscriptItem[];
   meetingNotes?: MeetingNoteRecord[];
@@ -90,7 +91,7 @@ interface MediaAssistantViewProps {
 }
 
 function formatDurationLabel(sec: number): string {
-  const safe = Math.max(1, Math.floor(sec));
+  const safe = Math.max(0, Math.floor(sec));
   const m = Math.floor(safe / 60);
   const s = safe % 60;
   if (m === 0) return `${s}秒`;
@@ -108,7 +109,7 @@ function formatClockTime(sec: number): string {
 
 function getDateGroupLabel(dateStr?: string): '今天' | '昨天' | '更早' {
   if (!dateStr) return '更早';
-  const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const match = dateStr.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (!match) return '更早';
   const itemDate = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   const now = new Date();
@@ -117,6 +118,11 @@ function getDateGroupLabel(dateStr?: string): '今天' | '昨天' | '更早' {
   if (diffDays <= 0) return '今天';
   if (diffDays === 1) return '昨天';
   return '更早';
+}
+
+function getRecordTime(dateStr: string): number {
+  const timestamp = Date.parse(dateStr.replace(/[/.]/g, '-').replace(' ', 'T'));
+  return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
 function getMediaSourceLabel(item: MediaTranscriptItem, isLinked: boolean): string {
@@ -146,6 +152,8 @@ function getNoteSourceLabel(note: MeetingNoteRecord): string {
       return '硬件录音';
     case 'interpretation-archive':
       return '同传归档';
+    case 'realtime-translation':
+      return '实时翻译';
     case 'media-import':
       return '本地导入';
     case 'text-note':
@@ -165,13 +173,21 @@ function getNoteAiStatus(note: MeetingNoteRecord): { label: string; colorClass: 
   if (note.isPureTextNote || note.source === 'text-note') {
     return { label: '已保存', colorClass: 'text-slate-500' };
   }
+  if (note.minutesStatus === 'pending') {
+    return { label: '纪要生成中', colorClass: 'text-blue-600' };
+  }
+  if (note.minutesStatus === 'failed') {
+    return { label: '纪要生成失败', colorClass: 'text-amber-700' };
+  }
   if (note.generatedVersions.length > 0) {
     return { label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium' };
   }
   if (note.rawTranscript.length > 0) {
     return { label: '已转写', colorClass: 'text-emerald-700' };
   }
-  return { label: '待转写', colorClass: 'text-slate-400' };
+  return note.recordingState === 'idle'
+    ? { label: '待开始', colorClass: 'text-slate-400' }
+    : { label: '已保存', colorClass: 'text-slate-400' };
 }
 
 const DETAIL_TABS: Array<{ key: DetailSectionKey; label: string }> = [
@@ -204,6 +220,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   onUpdateMeetingNoteFolder,
   onDeleteMeetingNote,
   onOpenInAiNotes,
+  unifiedMode = false,
   onOpenMeetingNote,
   onAskInVamx,
   onAskFolderInVamx,
@@ -333,11 +350,19 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
   useEffect(() => {
     if (initialSelectedItemId) {
-      setActiveDetailId(initialSelectedItemId);
-      setDetailTab('transcript');
+      const selected = items.find(item => item.id === initialSelectedItemId);
+      if (unifiedMode && selected && onOpenInAiNotes) onOpenInAiNotes(selected);
+      else {
+        setActiveDetailId(initialSelectedItemId);
+        setDetailTab('transcript');
+      }
       onConsumeInitialItem?.();
     }
-  }, [initialSelectedItemId, onConsumeInitialItem]);
+  }, [initialSelectedItemId, onConsumeInitialItem, items, unifiedMode, onOpenInAiNotes]);
+
+  useEffect(() => {
+    if (unifiedMode) setActiveDetailId(null);
+  }, [unifiedMode]);
 
   useEffect(() => {
     if (pendingImportType) {
@@ -431,6 +456,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       return (
         n.title.toLowerCase().includes(q) ||
         n.manualNotes.toLowerCase().includes(q) ||
+        n.generatedVersions.some(v => v.contentMarkdown.toLowerCase().includes(q) || v.summary.toLowerCase().includes(q)) ||
         n.rawTranscript.some(
           (s) =>
             s.sourceText.toLowerCase().includes(q) ||
@@ -469,7 +495,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       note,
     }));
     return [...noteEntries, ...mediaEntries].sort((a, b) =>
-      b.sortKey.localeCompare(a.sortKey)
+      getRecordTime(b.sortKey) - getRecordTime(a.sortKey)
     );
   }, [filteredItems, filteredMeetingOnlyNotes]);
 
@@ -1441,7 +1467,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       </div>
 
                       <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0 gap-2">
-                        <span>{isPureText ? '—' : formatDurationLabel(note.durationSec || 60)}</span>
+                        <span>{isPureText ? '—' : formatDurationLabel(note.durationSec || 0)}</span>
                         <span className={aiStatus.colorClass}>{aiStatus.label}</span>
                       </div>
                     </div>
@@ -1456,6 +1482,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   <div
                     key={entryKey}
                     onClick={() => {
+                      if(unifiedMode && onOpenInAiNotes) { onOpenInAiNotes(item); return; }
                       setActiveDetailId(item.id);
                       setDetailTab('transcript');
                     }}
@@ -1700,7 +1727,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             {srcLabel}
                           </td>
                           <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[11px]">
-                            {isPureText ? '—' : formatDurationLabel(note.durationSec || 60)}
+                            {isPureText ? '—' : formatDurationLabel(note.durationSec || 0)}
                           </td>
                           <td className={`py-3 px-3 whitespace-nowrap text-[11px] ${aiStatus.colorClass}`}>
                             {aiStatus.label}
@@ -1738,7 +1765,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       <tr
                         onClick={() => {
                           if (renamingId === item.id) return;
-                          setActiveDetailId(item.id);
+                          if(unifiedMode && onOpenInAiNotes) { onOpenInAiNotes(item); return; }
+                      setActiveDetailId(item.id);
                           setDetailTab('transcript');
                         }}
                         className={`cursor-pointer group ${
@@ -1820,7 +1848,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                setActiveDetailId(item.id);
+                                if(unifiedMode && onOpenInAiNotes) { onOpenInAiNotes(item); return; }
+                      setActiveDetailId(item.id);
                                 setDetailTab('transcript');
                               }}
                               className="text-[11px] font-medium text-[#2563EB] hover:underline"

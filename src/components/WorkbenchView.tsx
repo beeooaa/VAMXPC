@@ -62,6 +62,7 @@ import {
   UtteranceSegment,
 } from '../types/vamx';
 import { audioEngine } from '../utils/audioEngine';
+import { getRoomOnlineCount } from '../utils/roomPresence';
 import { DEFAULT_BILLING_CONFIG, getThresholdAlertLevel } from '../utils/billingEngine';
 import { AudienceExperienceView } from './AudienceExperienceView';
 import { QrCodeDisplay, buildRoomJoinUrl } from './QrCodeDisplay';
@@ -2076,7 +2077,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                         )}`}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>{room.activeAudienceCount} 人在线</span>
+                  <span>{getRoomOnlineCount(room)} 人在线</span>
                   {(isHumanInterp || isRemoteSpeakerActive) && (
                     <>
                       <span aria-hidden="true">·</span>

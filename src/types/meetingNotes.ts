@@ -5,6 +5,7 @@ export type MeetingNoteSource =
   | 'app-recording'
   | 'hardware-card'
   | 'interpretation-archive'
+  | 'realtime-translation'
   | 'media-import'
   | 'text-note';
 
@@ -22,6 +23,10 @@ export interface MeetingTranscriptSegment {
   lang: string;
   sourceText: string;
   translatedText?: string;
+  translations?: Record<string,string>;
+  translationStatus?: 'processing' | 'completed' | 'failed';
+  originalSourceText?: string;
+  originalTranslatedText?: string;
   isEdited?: boolean;
   isHighlight?: boolean;
   noteRef?: string;
@@ -145,6 +150,16 @@ export interface MeetingSharedMember {
 }
 
 export interface MeetingNoteRecord {
+  linkedRoomId?: string;
+  translationMode?: 'transcribe' | 'fixed' | 'bilingual' | 'multilingual';
+  inputLanguages?: string[];
+  targetLanguages?: string[];
+  saveRecording?: boolean;
+  autoGenerateMinutes?: boolean;
+  minutesStatus?: 'idle' | 'pending' | 'processing' | 'completed' | 'failed';
+  microphoneDeviceId?: string;
+  glossary?: string;
+  autoReadTranslation?: boolean;
   id: string;
   title: string;
   createdAt: string;

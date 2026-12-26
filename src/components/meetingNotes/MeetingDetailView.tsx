@@ -1,3 +1,4 @@
+import { prepareRecordMinutes } from '../../utils/unifiedRecord';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -57,7 +58,8 @@ import {
   MeetingTemplateItem,
   MeetingTranscriptSegment,
 } from '../../types/meetingNotes';
-import { MediaFolder } from '../../types/vamx';
+import { RecordTools } from './RecordTools';
+import { InterpretationRoom, MediaFolder } from '../../types/vamx';
 import {
   formatClockMMSS,
   formatNowFull,
@@ -67,6 +69,10 @@ import { MindMapRenderer } from './MindMapRenderer';
 import { TemplateCatalogModal } from './TemplateCatalogModal';
 
 interface MeetingDetailViewProps {
+  legacyMode?: boolean;
+  room?: InterpretationRoom;
+  onEnableCollaboration?: () => void;
+  onUpdateRoom?: (updater: (room: InterpretationRoom) => InterpretationRoom) => void;
   note: MeetingNoteRecord;
   allNotes: MeetingNoteRecord[];
   customers: CustomerKnowledgeRecord[];
@@ -119,6 +125,10 @@ const SCOPE_LABELS: Record<'current' | 'recent5' | 'selected' | 'customer' | 'al
 };
 
 export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
+  legacyMode = false,
+  room,
+  onEnableCollaboration,
+  onUpdateRoom,
   note,
   allNotes,
   customers,
@@ -167,6 +177,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const [manualUtterance, setManualUtterance] = useState('');
   const [editingSegId, setEditingSegId] = useState<string | null>(null);
   const [editingSegText, setEditingSegText] = useState('');
+  const [editingTranslation, setEditingTranslation] = useState('');
   const [highlightNoteDraft, setHighlightNoteDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showMoreAiMenu, setShowMoreAiMenu] = useState(false);
@@ -641,6 +652,10 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       .join('\n');
 
     try {
+      let data: any;
+      if (!legacyMode) {
+        data = prepareRecordMinutes(note);
+      } else {
       const resp = await fetch('/api/meeting-notes/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -656,12 +671,13 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           templatePrompt: selectedTemplate?.promptInstruction,
         }),
       });
-      const data = await resp.json();
+      data = await resp.json();
       if (!resp.ok || data.error) {
-        setAiGenError(data.error || 'AI 生成失败，原始数据已完整保留，可稍后重试。');
+        setAiGenError('纪要暂时生成失败，原始记录已保存，请稍后重试。');
         return;
       }
 
+      }
       if (mode === 'entities') {
         onUpdateNote(note.id, (prev) => ({
           ...prev,
@@ -738,13 +754,14 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       onUpdateNote(note.id, (prev) => ({
         ...prev,
         generatedVersions: [newVer, ...prev.generatedVersions],
+        minutesStatus: 'completed',
         activeVersionId: newVer.id,
         actionItems: actions.length > 0 ? actions : prev.actionItems,
         mindMap: data.mindMap || prev.mindMap,
         updatedAt: Date.now(),
       }));
     } catch {
-      setAiGenError('网络异常导致 AI 生成中断，原始笔记与转写未受影响，请重试。');
+      setAiGenError(note.rawTranscript.length || note.manualNotes.trim() ? '暂时无法生成纪要，原始记录已保存，可稍后重试。' : '暂无可整理的内容，请先添加笔记或转写。');
     } finally {
       setAiGenLoading(null);
     }
@@ -885,13 +902,14 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-50"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{aiGenLoading ? '整理中...' : '会后整理'}</span>
+            <span>{aiGenLoading ? '整理中...' : '生成纪要'}</span>
           </button>
         </div>
       </header>
 
       {/* Calm Distraction-Free Document Canvas */}
       <main className="flex-1 w-full max-w-[780px] mx-auto px-6 sm:px-10 pt-8 pb-16 space-y-5">
+        {!legacyMode && note.recordingState === 'ended' && <div className="rounded-lg bg-slate-50 px-4 py-3 text-xs text-slate-600 flex justify-between items-center"><span>{note.minutesStatus === 'pending' || note.minutesStatus === 'processing' ? '记录已保存 · 正在整理纪要…' : note.minutesStatus === 'failed' ? '记录已保存 · 纪要未生成' : '记录已保存 · 可直接编辑和分享'}</span>{note.minutesStatus === 'failed' && <button className="text-blue-600" onClick={() => handleGenerateAi('minutes')}>重新生成</button>}</div>}
         {/* Editable Display Title */}
         <div className="space-y-1">
           <input
@@ -917,6 +935,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           </div>
         </div>
 
+        {!legacyMode && !note.isPureTextNote && <RecordTools note={note} room={room} onEnableCollaboration={onEnableCollaboration} onUpdateRoom={onUpdateRoom} onOpenFloating={onOpenFloating} onUpdate={patch => onUpdateNote(note.id, prev => ({...prev, ...patch, updatedAt:Date.now()}))} />}
         {/* Compact VAMX Segmented Toolbar */}
         <div ref={toolbarRef} className="relative flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
           {/* Left: [ 我的笔记 | 转写记录 | AI 纪要 ] + Language Select */}
@@ -960,8 +979,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               </button>
             </div>
 
-            {/* Auto v Language + Live Translation Pill */}
-            <div className="relative">
+            {/* Legacy language controls */}
+            {legacyMode && <div className="relative">
               <button
                 type="button"
                 onClick={() => {
@@ -1048,7 +1067,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   </div>
                 </div>
               )}
-            </div>
+            </div>}
           </div>
 
           {/* Right: Copy, Search, Live Green Waveform Pill [ ||||| v | ■ ] */}
@@ -1196,6 +1215,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                         onUpdateNote(note.id, (prev) => ({
                           ...prev,
                           audioSourceMode: 'mic+system',
+                          microphoneDeviceId: undefined,
                           updatedAt: Date.now(),
                         }));
                       }}
@@ -1223,6 +1243,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           onUpdateNote(note.id, (prev) => ({
                             ...prev,
                             micDeviceName: dev.label,
+                            microphoneDeviceId: dev.deviceId,
                             audioSourceMode: 'mic',
                             updatedAt: Date.now(),
                           }));
@@ -1506,7 +1527,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               </div>
             )}
 
-            {note.localAudioUrl && (
+            {note.saveRecording !== false && note.localAudioUrl && (
               <div className="p-3 rounded-2xl bg-white border border-slate-200/80 flex items-center gap-3">
                 <FileAudio className="w-4 h-4 text-[#2563EB] shrink-0" />
                 <audio controls src={note.localAudioUrl} className="w-full h-8" />
@@ -1516,7 +1537,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             {filteredSegments.length === 0 && !interimText ? (
               <div className="py-16 text-center text-xs text-slate-400 space-y-2">
                 <p>暂无语音转写内容</p>
-                <p>点击右上方绿色波形旁的「开始」启动记录，或在下方补充一句发言测试。</p>
+                <p>{legacyMode ? '点击右上方绿色波形旁的「开始」启动记录，或在下方补充一句发言测试。' : '点击「开始」后，转写内容会显示在这里。'}</p>
               </div>
             ) : (
               <div className="space-y-4">
@@ -1621,6 +1642,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                             onClick={() => {
                               setEditingSegId(seg.id);
                               setEditingSegText(seg.sourceText);
+                              setEditingTranslation(seg.translatedText || '');
                             }}
                             className="px-2 py-0.5 rounded-full text-[10px] text-slate-600 hover:bg-white/80"
                           >
@@ -1637,6 +1659,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                             onChange={(e) => setEditingSegText(e.target.value)}
                             className="w-full p-2 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none"
                           />
+                          <textarea aria-label="编辑译文" placeholder="译文" rows={2} value={editingTranslation} onChange={e=>setEditingTranslation(e.target.value)} className="w-full p-2 text-xs border rounded-xl"/>
                           <div className="flex items-center gap-2 justify-end">
                             <button
                               type="button"
@@ -1651,7 +1674,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                                 onUpdateNote(note.id, (prev) => ({
                                   ...prev,
                                   rawTranscript: prev.rawTranscript.map((s) =>
-                                    s.id === seg.id ? { ...s, sourceText: editingSegText, isEdited: true } : s
+                                    s.id === seg.id ? { ...s, originalSourceText:s.originalSourceText || s.sourceText,originalTranslatedText:s.originalTranslatedText || s.translatedText, sourceText: editingSegText,translatedText:editingTranslation, isEdited: true } : s
                                   ),
                                   updatedAt: Date.now(),
                                 }));
@@ -1666,6 +1689,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                       ) : (
                         <>
                           <p className="text-[14px] leading-relaxed text-slate-800">{seg.sourceText}</p>
+                          {seg.translationStatus === 'failed' && <p className="text-xs text-amber-700 mt-2">翻译暂时未完成，原文已保存。</p>}
                           {showBilingual && seg.translatedText && (
                             <p className="text-xs leading-relaxed text-[#2563EB]/90 mt-1.5">
                               {seg.translatedText}
@@ -1782,6 +1806,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               )}
             </div>
 
+            {!legacyMode && activeVersion && <details className="rounded-lg border border-slate-200 p-3"><summary className="cursor-pointer text-xs text-blue-600">编辑当前纪要</summary><textarea aria-label="编辑当前纪要" className="mt-3 w-full min-h-64 text-sm leading-7 outline-none" value={activeVersion.contentMarkdown} onChange={e => onUpdateNote(note.id, prev => ({...prev, generatedVersions:prev.generatedVersions.map(v => v.id === activeVersion.id ? {...v,contentMarkdown:e.target.value,summary:e.target.value} : v),updatedAt:Date.now()}))}/><p className="text-xs text-slate-500">修改自动保存，重新生成会创建新版本。</p></details>}
             {/* Streamlined AI Sub-Tabs: Core 2 + More Views Dropdown */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">

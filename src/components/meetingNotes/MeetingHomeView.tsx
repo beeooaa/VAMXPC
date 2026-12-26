@@ -84,6 +84,8 @@ function getSourceDisplayLabel(source: MeetingNoteRecord['source']): string {
       return '本地导入';
     case 'interpretation-archive':
       return '同传归档';
+    case 'realtime-translation':
+      return '实时翻译';
     case 'text-note':
       return '文字笔记';
     default:
@@ -101,13 +103,21 @@ function getAiStatusInfo(note: MeetingNoteRecord): { label: string; colorClass: 
   if (note.isPureTextNote || note.source === 'text-note') {
     return { label: '已保存', colorClass: 'text-slate-500' };
   }
-  if (note.generatedVersions.length > 0) {
+  if (note.minutesStatus === 'pending') {
+    return { label: '纪要生成中', colorClass: 'text-blue-600' };
+  }
+  if (note.minutesStatus === 'failed') {
+    return { label: '纪要生成失败', colorClass: 'text-amber-700' };
+  }
+  if ((note.generatedVersions || []).length > 0) {
     return { label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium' };
   }
-  if (note.rawTranscript.length > 0) {
+  if ((note.rawTranscript || '').length > 0) {
     return { label: '已转写', colorClass: 'text-emerald-700' };
   }
-  return { label: '待转写', colorClass: 'text-slate-400' };
+  return note.recordingState === 'idle'
+    ? { label: '待开始', colorClass: 'text-slate-400' }
+    : { label: '已保存', colorClass: 'text-slate-400' };
 }
 
 export const MeetingHomeView: React.FC<MeetingHomeViewProps> = ({
@@ -193,7 +203,7 @@ export const MeetingHomeView: React.FC<MeetingHomeViewProps> = ({
     notes
       .filter((n) => !n.inTrash)
       .forEach((n) => {
-        n.actionItems.forEach((a) => {
+        (Array.isArray(n.actionItems) ? n.actionItems : []).forEach((a) => {
           if (a.status !== '已完成') {
             items.push({
               id: `${n.id}-${a.id}`,

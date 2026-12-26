@@ -29,6 +29,9 @@ import { MeetingHomeView } from './MeetingHomeView';
 import { SharedNotesView } from './SharedNotesView';
 
 interface MeetingNotesModuleProps {
+  legacyMode?: boolean;
+  onEnableCollaboration?: (noteId: string) => void;
+  onUpdateRoom?: (id: string, updater: (room: InterpretationRoom) => InterpretationRoom) => void;
   subSection: MeetingNoteSubSection;
   onSelectSubSection: (sub: MeetingNoteSubSection) => void;
   notes: MeetingNoteRecord[];
@@ -62,6 +65,7 @@ interface MeetingNotesModuleProps {
   onCloseQuickSearch?: () => void;
   onCreateNewNote: (opts?: { pureText?: boolean; autoFocusStart?: boolean; title?: string; folderId?: string }) => void;
   onOpenNote: (noteId: string) => void;
+  onBackFromDetail?: () => void;
   onUpdateNote: (noteId: string, updater: (prev: MeetingNoteRecord) => MeetingNoteRecord) => void;
   onDeleteNotePermanent: (noteId: string) => void;
   onStartRecording: (noteId: string, mode: AudioSourceMode) => Promise<void>;
@@ -170,6 +174,10 @@ export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => 
       {isDetail && activeNote ? (
         <MeetingDetailView
           note={activeNote}
+          legacyMode={props.legacyMode}
+          room={rooms.find(r => r.id === activeNote.linkedRoomId)}
+          onEnableCollaboration={() => props.onEnableCollaboration?.(activeNote.id)}
+          onUpdateRoom={updater => { if(activeNote.linkedRoomId) props.onUpdateRoom?.(activeNote.linkedRoomId, updater); }}
           allNotes={notes}
           customers={props.customers}
           templates={props.templates}
@@ -183,7 +191,10 @@ export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => 
           interimText={props.interimText}
           isCurrentRecordingSession={activeRecordingNoteId === activeNote.id}
           floatingMode={props.floatingMode}
-          onBack={() => onSelectSubSection('home')}
+          onBack={() => {
+            if (props.onBackFromDetail) props.onBackFromDetail();
+            else onSelectSubSection('home');
+          }}
           onUpdateNote={props.onUpdateNote}
           onStartRecording={props.onStartRecording}
           onPauseRecording={props.onPauseRecording}
@@ -224,7 +235,7 @@ export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => 
       ) : subSection === 'ask' ? (
         <GlobalAskVamxView
           notes={notes}
-          rooms={props.rooms}
+          rooms={props.legacyMode ? props.rooms : []}
           mediaItems={props.mediaItems}
           mediaFolders={props.mediaFolders}
           templates={props.templates}

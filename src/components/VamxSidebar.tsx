@@ -45,6 +45,8 @@ import { AccountSubTab } from './AccountPlanView';
 import { FOLDER_ICON_OPTIONS, FolderIcon } from './FolderIcon';
 
 interface VamxSidebarProps {
+  legacyMode?: boolean;
+  onToggleLegacy?: () => void;
   activeSection: TopSection;
   meetingSubSection: MeetingNoteSubSection;
   onSelectSection: (section: TopSection) => void;
@@ -85,6 +87,8 @@ interface VamxSidebarProps {
 }
 
 export const VamxSidebar: React.FC<VamxSidebarProps> = ({
+  legacyMode = false,
+  onToggleLegacy,
   activeSection,
   meetingSubSection,
   onSelectSection,
@@ -289,30 +293,34 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
 
       {/* Unified Global Create Record Entry */}
       <div className="px-2.5 pb-3 relative" ref={isMobileDrawer ? undefined : createMenuRef}>
+        <div className="flex h-9 w-full rounded-lg bg-[#2563EB] text-white shadow-2xs overflow-hidden">
         <button
           type="button"
           onClick={() => {
-            setShowCreateMenu((v) => !v);
+            if (legacyMode) setShowCreateMenu((v) => !v);
+            else onQuickNewRecording();
             setShowQuotaPopover(false);
             setShowUserMenu(false);
           }}
           title="新建记录"
-          className={`w-full h-9 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-2xs transition-colors ${
-            isCollapsed ? 'px-0' : 'px-3 justify-between'
+          className={`min-w-0 flex-1 h-9 hover:bg-[#1D4ED8] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+            isCollapsed ? 'px-0' : 'px-3'
           }`}
         >
           <span className="inline-flex items-center gap-1.5">
             <Mic className={`w-3.5 h-3.5 shrink-0 ${hasActiveRecording ? 'animate-pulse' : ''}`} />
             {!isCollapsed && <span>新建记录</span>}
           </span>
+        </button>
           {!isCollapsed && (
+            <button type="button" aria-label="更多新建方式" aria-expanded={showCreateMenu} onClick={() => setShowCreateMenu(v => !v)} className="w-9 h-9 shrink-0 flex items-center justify-center border-l border-white/20 hover:bg-[#1D4ED8]">
             <ChevronDown
               className={`w-3.5 h-3.5 opacity-80 transition-transform ${
                 showCreateMenu ? 'rotate-180' : ''
               }`}
-            />
+            /></button>
           )}
-        </button>
+        </div>
 
         {showCreateMenu && (
           <div
@@ -699,7 +707,8 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           {!isCollapsed && <span className="truncate">与我共享</span>}
         </button>
 
-        {/* Secondary Live Tools */}
+        {/* Legacy tools remain accessible without duplicating the new navigation. */}
+        {legacyMode && <>
         {!isCollapsed ? (
           <div className="pt-5 pb-1 px-2.5 text-[11px] font-medium text-slate-400">
             实时工具
@@ -745,6 +754,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             </button>
           )}
         </div>
+        </>}
       </nav>
 
       {/* Bottom Compact Utility Footer: Quick Utility Icon Strip + Quota Bar + User Profile */}
@@ -913,7 +923,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                   )}
                 </div>
 
-                <button
+                {legacyMode && <button
                   type="button"
                   onClick={() => {
                     setShowReminderPopover(false);
@@ -923,7 +933,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                   className="w-full h-8 rounded-lg bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] text-[11.5px] font-semibold transition-colors"
                 >
                   预览右上角提醒
-                </button>
+                </button>}
 
                 <p className="text-[10.5px] text-slate-400 leading-relaxed">
                   网页版支持会前提醒与浏览器通知；桌面客户端可进一步检测其他软件的麦克风占用。
@@ -1174,6 +1184,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 {t.header.speechLineMenu}
               </button>
 
+              <button type="button" className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50" onClick={() => { onToggleLegacy?.(); setShowUserMenu(false); }}>{legacyMode ? '切换新版' : '切换旧版'}</button>
               <div className="my-1.5 border-t border-slate-100" />
               <button
                 type="button"
@@ -1217,7 +1228,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 </select>
               </div>
 
-              <div className="my-1.5 border-t border-slate-100" />
+              {legacyMode && <><div className="my-1.5 border-t border-slate-100" />
               <div className="px-3.5 py-1 text-[10px] font-medium text-slate-400">
                 视角切换
               </div>
@@ -1245,7 +1256,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                   <span className="truncate">{opt.label}</span>
                   {activeActorContext === opt.id && <span className="text-[10px]">当前</span>}
                 </button>
-              ))}
+              ))}</>}
             </div>
           )}
         </div>

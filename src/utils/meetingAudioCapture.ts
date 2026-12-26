@@ -24,7 +24,7 @@ export class MeetingAudioCaptureEngine {
   private callbacks: AudioCaptureCallbacks | null = null;
   private lowSignalFrames = 0;
 
-  async start(mode: AudioSourceMode, callbacks: AudioCaptureCallbacks): Promise<{
+  async start(mode: AudioSourceMode, callbacks: AudioCaptureCallbacks, deviceId?: string, saveRecording = true): Promise<{
     ok: boolean;
     micDeviceName: string;
     systemAudioActive: boolean;
@@ -58,6 +58,7 @@ export class MeetingAudioCaptureEngine {
         try {
           this.micStream = await navigator.mediaDevices.getUserMedia({
             audio: {
+              ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
               echoCancellation: true,
               noiseSuppression: true,
               autoGainControl: true,
@@ -168,7 +169,7 @@ export class MeetingAudioCaptureEngine {
 
       // Real local recording via MediaRecorder
       try {
-        if (typeof MediaRecorder !== 'undefined') {
+        if (saveRecording && typeof MediaRecorder !== 'undefined') {
           this.mediaRecorder = new MediaRecorder(destination.stream);
           this.mediaRecorder.ondataavailable = (ev) => {
             if (ev.data && ev.data.size > 0) {
@@ -368,7 +369,8 @@ export function startBrowserSpeechRecognition(opts: {
 
   let active = true;
   const rec = new Ctor();
-  rec.lang = opts.lang === 'en' ? 'en-US' : opts.lang === 'vi' ? 'vi-VN' : 'zh-CN';
+  const languageLocales: Record<string,string> = {zh:'zh-CN',en:'en-US',vi:'vi-VN',ja:'ja-JP',ko:'ko-KR',fr:'fr-FR',de:'de-DE',es:'es-ES',th:'th-TH',id:'id-ID'};
+  rec.lang = languageLocales[opts.lang] || navigator.language || 'zh-CN';
   rec.continuous = true;
   rec.interimResults = true;
 

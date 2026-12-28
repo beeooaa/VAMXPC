@@ -17,6 +17,7 @@ export const RECORD_LANGUAGE_OPTIONS: LanguageOption[] = [
   { code: 'fr', label: 'Français', short: 'FR', speechLocale: 'fr-FR' },
   { code: 'de', label: 'Deutsch', short: 'DE', speechLocale: 'de-DE' },
   { code: 'es', label: 'Español', short: 'ES', speechLocale: 'es-ES' },
+  { code: 'it', label: '意大利语', short: 'IT', speechLocale: 'it-IT' },
   { code: 'th', label: 'ไทย', short: 'TH', speechLocale: 'th-TH' },
 ];
 
@@ -93,6 +94,11 @@ export interface SavedLanguagePrefs {
   sourceLang: string;
   targetLang: string;
   bilingualPair: [string, string];
+  multiInputLangs: string[];
+  multiOutputLayout: 'unified' | 'per-source';
+  perSourceTargets: Record<string, string[]>;
+  fallbackTargetLangs: string[];
+  onlySelectedInputLangs: boolean;
   targetLangs: string[];
   autoReadTts: boolean;
   ttsRate: number;
@@ -101,13 +107,39 @@ export interface SavedLanguagePrefs {
 
 const LANG_PREFS_KEY = 'vamx_record_lang_prefs_v1';
 
+export function buildDefaultPerSourceTargets(
+  inputs: string[],
+  existing: Record<string, string[]> | undefined,
+  fallback: string[]
+): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  for (const src of inputs) {
+    const prevList = existing?.[src]?.filter((c) => c !== src);
+    if (prevList && prevList.length > 0) {
+      result[src] = prevList;
+    } else {
+      const others = inputs.filter((c) => c !== src);
+      result[src] = others.length > 0 ? others : fallback.filter((c) => c !== src);
+      if (result[src].length === 0) {
+        result[src] = [src === 'zh' ? 'en' : 'zh'];
+      }
+    }
+  }
+  return result;
+}
+
 export function loadSavedLanguagePrefs(): SavedLanguagePrefs {
   const fallback: SavedLanguagePrefs = {
     translationMode: 'transcribe-only',
     sourceLang: 'auto',
     targetLang: 'zh',
     bilingualPair: ['zh', 'en'],
-    targetLangs: ['zh', 'en'],
+    multiInputLangs: ['zh', 'en'],
+    multiOutputLayout: 'unified',
+    perSourceTargets: { zh: ['en'], en: ['zh'] },
+    fallbackTargetLangs: ['zh'],
+    onlySelectedInputLangs: false,
+    targetLangs: ['en'],
     autoReadTts: false,
     ttsRate: 1.0,
     glossaryHints: [],
@@ -117,6 +149,18 @@ export function loadSavedLanguagePrefs(): SavedLanguagePrefs {
     const raw = window.localStorage.getItem(LANG_PREFS_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<SavedLanguagePrefs>;
+    const multiInputLangs =
+      Array.isArray(parsed.multiInputLangs) && parsed.multiInputLangs.length > 0
+        ? parsed.multiInputLangs
+        : fallback.multiInputLangs;
+    const targetLangs =
+      Array.isArray(parsed.targetLangs) && parsed.targetLangs.length > 0
+        ? parsed.targetLangs
+        : fallback.targetLangs;
+    const fallbackTargetLangs =
+      Array.isArray(parsed.fallbackTargetLangs) && parsed.fallbackTargetLangs.length > 0
+        ? parsed.fallbackTargetLangs
+        : fallback.fallbackTargetLangs;
     return {
       translationMode: parsed.translationMode || fallback.translationMode,
       sourceLang: parsed.sourceLang || fallback.sourceLang,
@@ -125,10 +169,16 @@ export function loadSavedLanguagePrefs(): SavedLanguagePrefs {
         Array.isArray(parsed.bilingualPair) && parsed.bilingualPair.length === 2
           ? [parsed.bilingualPair[0], parsed.bilingualPair[1]]
           : fallback.bilingualPair,
-      targetLangs:
-        Array.isArray(parsed.targetLangs) && parsed.targetLangs.length > 0
-          ? parsed.targetLangs
-          : fallback.targetLangs,
+      multiInputLangs,
+      multiOutputLayout: parsed.multiOutputLayout === 'per-source' ? 'per-source' : 'unified',
+      perSourceTargets: buildDefaultPerSourceTargets(
+        multiInputLangs,
+        parsed.perSourceTargets,
+        targetLangs
+      ),
+      fallbackTargetLangs,
+      onlySelectedInputLangs: Boolean(parsed.onlySelectedInputLangs),
+      targetLangs,
       autoReadTts: Boolean(parsed.autoReadTts),
       ttsRate: typeof parsed.ttsRate === 'number' ? parsed.ttsRate : fallback.ttsRate,
       glossaryHints: Array.isArray(parsed.glossaryHints) ? parsed.glossaryHints : [],

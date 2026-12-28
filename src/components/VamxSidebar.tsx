@@ -14,6 +14,7 @@ import {
   KeyRound,
   Languages,
   Link2,
+  LogIn,
   Menu,
   MessageSquare,
   Mic,
@@ -82,6 +83,7 @@ interface VamxSidebarProps {
   notificationPerm?: NotificationPermission | 'unsupported';
   onRequestNotificationPerm?: () => void;
   onPreviewMeetingReminder?: () => void;
+  onOpenAuthPreview?: () => void;
 }
 
 export const VamxSidebar: React.FC<VamxSidebarProps> = ({
@@ -121,6 +123,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   notificationPerm = 'default',
   onRequestNotificationPerm,
   onPreviewMeetingReminder,
+  onOpenAuthPreview,
 }) => {
   const { locale, setLocale, t } = useI18n();
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
@@ -230,7 +233,10 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
       >
         <button
           type="button"
-          onClick={() => goMeetingSub('home')}
+          onClick={() => {
+            onSelectMediaFolder?.('folder-all');
+            goSection('media-assistant');
+          }}
           className={`flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
             isCollapsed ? 'justify-center' : 'px-1'
           }`}
@@ -398,22 +404,8 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
         )}
       </div>
 
-      {/* Navigation Sections */}
+      {/* Navigation Sections (3 Nav Items + Primary 新建记录 = 4 Core Entries) */}
       <nav className="flex-1 overflow-y-auto px-2.5 space-y-0.5">
-        <button
-          type="button"
-          onClick={() => goMeetingSub('home')}
-          title="首页"
-          className={navItemClass(
-            activeSection === 'ai-notes' &&
-              (meetingSubSection === 'home' || meetingSubSection === 'detail'),
-            isCollapsed
-          )}
-        >
-          <Home className="w-4 h-4 shrink-0 opacity-85" />
-          {!isCollapsed && <span className="truncate">首页</span>}
-        </button>
-
         <button
           type="button"
           onClick={() => {
@@ -718,22 +710,6 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               <Search className="w-4 h-4" />
               <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
                 搜索
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowShortcutsPopover(false);
-                onSelectConversation(null);
-                goMeetingSub('ask');
-              }}
-              aria-label="Ask VAMX"
-              className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
-                快捷提问
               </span>
             </button>
 
@@ -1148,6 +1124,20 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 <Gift className="w-3.5 h-3.5 text-slate-400" />
                 {t.header.navReferral}
               </button>
+              {onOpenAuthPreview && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUserMenu(false);
+                    setMobileOpen(false);
+                    onOpenAuthPreview();
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-slate-400" />
+                  登录 / 注册页预览
+                </button>
+              )}
 
               <div className="my-1.5 border-t border-slate-100" />
               <div className="px-3.5 py-1 text-[11px] font-medium text-slate-400">

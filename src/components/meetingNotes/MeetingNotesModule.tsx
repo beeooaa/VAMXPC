@@ -32,6 +32,7 @@ import { SharedNotesView } from './SharedNotesView';
 interface MeetingNotesModuleProps {
   subSection: MeetingNoteSubSection;
   onSelectSubSection: (sub: MeetingNoteSubSection) => void;
+  currentUserName?: string;
   notes: MeetingNoteRecord[];
   activeNoteId: string | null;
   activeRecordingNoteId: string | null;
@@ -74,12 +75,18 @@ interface MeetingNotesModuleProps {
   onOpenFloating: (mode: FloatingWidgetMode) => void;
   onToggleRecorderFloat?: (open: boolean) => void;
   onToggleSubtitleFloat?: (open: boolean) => void;
-  onEnableCollaboration?: (noteId: string, mode: 'ai-caption' | 'human-interpretation') => void;
+  onEnableCollaboration?: (
+    noteId: string,
+    mode: 'ai-caption' | 'human-interpretation',
+    options?: { aiVoiceBroadcastEnabled?: boolean }
+  ) => void;
   onUpdateRoom?: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;
   onEndCollaboration?: (noteId: string) => void;
   onOpenFullBooth?: (roomId: string) => void;
   onExitDetail?: (noteId: string) => void;
   onCreateCustomTemplate: (tpl: MeetingTemplateItem) => void;
+  onUpdateCustomTemplate?: (tpl: MeetingTemplateItem) => void;
+  onDeleteCustomTemplate?: (templateId: string) => void;
   onSyncCrmDraft: (noteId: string) => void;
   onSyncDevice: (deviceId: string) => void;
   onToggleIntegration: (integrationId: string) => void;
@@ -180,6 +187,7 @@ export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => 
       {isDetail && activeNote ? (
         <MeetingDetailView
           note={activeNote}
+          currentUserName={props.currentUserName}
           allNotes={notes}
           customers={props.customers}
           templates={props.templates}
@@ -217,6 +225,8 @@ export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => 
           onEndCollaboration={props.onEndCollaboration}
           onOpenFullBooth={props.onOpenFullBooth}
           onCreateCustomTemplate={props.onCreateCustomTemplate}
+          onUpdateCustomTemplate={props.onUpdateCustomTemplate}
+          onDeleteCustomTemplate={props.onDeleteCustomTemplate}
           onSyncCrmDraft={props.onSyncCrmDraft}
           onDeductMinutes={props.onDeductMinutes}
           onOpenInMediaAssistant={props.onOpenInMediaAssistant}

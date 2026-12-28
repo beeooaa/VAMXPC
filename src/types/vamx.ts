@@ -189,6 +189,16 @@ export interface MediaSpeakerSummary {
   summary: string;
 }
 
+export interface MediaCommentItem {
+  id: string;
+  author: string;
+  avatarUrl?: string;
+  avatarColor?: string;
+  publishedAt: string;
+  dateGroup: string;
+  text: string;
+}
+
 export interface MediaTranscriptItem {
   id: string;
   folderId: string;
@@ -206,6 +216,7 @@ export interface MediaTranscriptItem {
   translatedSummary?: string;
   highlights?: MediaHighlight[];
   notes?: string;
+  comments?: MediaCommentItem[];
   speakerSegments?: MediaSpeakerSegment[];
   speakerSummaries?: MediaSpeakerSummary[];
   polishedArticle?: string;
@@ -406,6 +417,7 @@ export interface InterpretationRoom {
   activeSpeakerId: string;
   activeInterpreterId: string;
   humanInterpretationEnabled?: boolean;
+  aiVoiceBroadcastEnabled?: boolean;
   subtitleLanguages?: string[];
   supportedSpeakerLanguages?: string[];
   activeSubtitleLang?: string;

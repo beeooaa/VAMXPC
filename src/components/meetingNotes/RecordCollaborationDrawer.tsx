@@ -10,24 +10,37 @@ import {
   Mic,
   QrCode,
   Radio,
+  Send,
   ShieldCheck,
   StopCircle,
   Users,
+  Volume2,
   X,
 } from 'lucide-react';
 import { MeetingNoteRecord } from '../../types/meetingNotes';
-import { InterpretationRoom } from '../../types/vamx';
+import { InterpretationRoom, UtteranceSegment } from '../../types/vamx';
 import { getRecordLangLabel } from '../../utils/meetingDraft';
+import {
+  approveSpeakerRequestInRoom,
+  endRemoteSpeakerInRoom,
+  getActiveRemoteSpeaker,
+  getPendingSpeakerRequests,
+  rejectSpeakerRequestInRoom,
+} from '../../utils/speakerRequests';
 
 interface RecordCollaborationDrawerProps {
   isOpen: boolean;
   note: MeetingNoteRecord;
   linkedRoom: InterpretationRoom | null;
   onClose: () => void;
-  onEnableCollaboration: (mode: 'ai-caption' | 'human-interpretation') => void;
+  onEnableCollaboration: (
+    mode: 'ai-caption' | 'human-interpretation',
+    options?: { aiVoiceBroadcastEnabled?: boolean }
+  ) => void;
   onUpdateRoom: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;
   onEndCollaboration: () => void;
   onOpenFullBooth?: (roomId: string) => void;
+  readOnly?: boolean;
 }
 
 export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps> = ({
@@ -39,12 +52,36 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
   onUpdateRoom,
   onEndCollaboration,
   onOpenFullBooth,
+  readOnly = false,
 }) => {
   const [collabMode, setCollabMode] = useState<'ai-caption' | 'human-interpretation'>('ai-caption');
+  const [enableAiVoiceBroadcast, setEnableAiVoiceBroadcast] = useState(false);
+  const [textSpeechDraft, setTextSpeechDraft] = useState('');
+  const [textSpeechSending, setTextSpeechSending] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberRole, setNewMemberRole] = useState<'发言人' | '主译员' | '替补译员' | '听众'>('发言人');
   const [editingPassword, setEditingPassword] = useState('');
+
+  const languageRuleSummary = useMemo(() => {
+    const mode = note.translationMode || (note.enableLiveTranslation ? 'fixed' : 'transcribe-only');
+    if (mode === 'bilingual') {
+      const a = getRecordLangLabel(note.bilingualPair?.[0] || 'zh');
+      const b = getRecordLangLabel(note.bilingualPair?.[1] || 'en');
+      return `双语互转 · ${a} ↔ ${b}`;
+    }
+    if (mode === 'multilingual') {
+      const inputs = (note.multiInputLangs && note.multiInputLangs.length > 0
+        ? note.multiInputLangs
+        : ['zh', 'en']
+      ).map(getRecordLangLabel);
+      return `多语言 · ${inputs.join(' / ')}（听众自选接收语言）`;
+    }
+    if (mode === 'transcribe-only') {
+      return `仅转写 · ${getRecordLangLabel(note.sourceLang || 'zh')}`;
+    }
+    return `固定语言 · ${getRecordLangLabel(note.sourceLang || 'en')} → ${getRecordLangLabel(note.targetLang || 'zh')}`;
+  }, [note]);
 
   const activeLangs = useMemo(() => {
     const set = new Set<string>();
@@ -98,6 +135,58 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
   const isClosedEntry = Boolean(linkedRoom?.status === '已结束' || linkedRoom?.entryOpen === false);
   const members = linkedRoom?.members || [];
   const hasPrimaryInterpreter = members.some((p) => p.role === '主译员');
+  const pendingRequests = getPendingSpeakerRequests(linkedRoom);
+  const activeRemoteSpeaker = getActiveRemoteSpeaker(linkedRoom);
+
+  const handleBroadcastTextSpeech = async () => {
+    const clean = textSpeechDraft.trim();
+    if (!clean || !linkedRoom || textSpeechSending) return;
+    setTextSpeechDraft('');
+    setTextSpeechSending(true);
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const timeLabel = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    let translated = '';
+    const targetLang = linkedRoom.targetLang || 'en';
+    const sourceLang = linkedRoom.sourceLang || 'zh';
+    try {
+      const resp = await fetch('/api/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: clean,
+          sourceLang,
+          targetLang,
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { translation?: string };
+        if (data.translation) translated = data.translation;
+      }
+    } catch {
+      // Keep original text broadcast even if translation temporarily fails
+    }
+    const seg: UtteranceSegment = {
+      id: `txt-${Date.now()}`,
+      timestampSec: note.durationSec || 0,
+      timeLabel,
+      speakerRole: '主持人',
+      interpreterName: linkedRoom.humanInterpretationEnabled ? '人工译员参考' : 'AI 字幕引擎',
+      sourceText: clean,
+      detectedSourceLang: sourceLang,
+      targetLang,
+      draftTranslation: translated || clean,
+      confirmedTranslation: translated || clean,
+      status: 'confirmed',
+      terminologyMatched: [],
+    };
+    onUpdateRoom(linkedRoom.id, (prev) => ({
+      ...prev,
+      utterances: [...(prev.utterances || []), seg],
+      updatedAt: Date.now(),
+    }));
+    setTextSpeechSending(false);
+  };
 
   return (
     <div
@@ -110,18 +199,26 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
       >
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <Radio className="w-4 h-4 text-[#2563EB] shrink-0" />
+            {readOnly ? (
+              <Users className="w-4 h-4 text-[#2563EB] shrink-0" />
+            ) : (
+              <Radio className="w-4 h-4 text-[#2563EB] shrink-0" />
+            )}
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-slate-900 truncate">会议协作</h2>
+              <h2 className="text-sm font-bold text-slate-900 truncate">
+                {readOnly ? '参与成员' : '会议协作'}
+              </h2>
               <p className="text-[11px] text-slate-500 truncate">
-                与当前记录共用同一条主记录，不重复生成文件
+                {readOnly
+                  ? '历史参会与发言记录（仅查看）'
+                  : '与当前记录共用同一条主记录，不重复生成文件'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭协作面板"
+            aria-label={readOnly ? '关闭成员面板' : '关闭协作面板'}
             className="w-7 h-7 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center"
           >
             <X className="w-4 h-4" />
@@ -129,17 +226,79 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-          {!linkedRoom ? (
+          {readOnly ? (
+            (() => {
+              const speakerMap = new Map<string, number>();
+              note.rawTranscript.forEach((seg) => {
+                speakerMap.set(seg.speaker, (speakerMap.get(seg.speaker) || 0) + 1);
+              });
+              const historicalList =
+                members.length > 0
+                  ? members.map((m) => ({
+                      id: m.id,
+                      name: m.name,
+                      role: m.role,
+                      meta: speakerMap.has(m.name)
+                        ? `${speakerMap.get(m.name)} 段发言`
+                        : m.device || '历史参会',
+                    }))
+                  : Array.from(speakerMap.entries()).map(([name, count], idx) => ({
+                      id: `spk-${idx}`,
+                      name,
+                      role: idx === 0 ? '主持人 / 发言人' : '发言人',
+                      meta: `${count} 段发言`,
+                    }));
+
+              return (
+                <div className="space-y-4">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[11px] font-medium text-slate-500">本场语言配置</div>
+                    <div className="text-xs font-semibold text-slate-900">{languageRuleSummary}</div>
+                    <p className="text-[11px] text-slate-400 leading-relaxed pt-0.5">
+                      会议已结束，邀请链接、二维码及角色管理已关闭，仅保留历史成员信息查看。
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5" />
+                      历史参与成员 ({historicalList.length})
+                    </div>
+                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+                      {historicalList.length === 0 ? (
+                        <div className="py-8 text-center text-slate-400">
+                          暂无历史参会成员或发言记录
+                        </div>
+                      ) : (
+                        historicalList.map((p) => (
+                          <div key={p.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-800 truncate">{p.name}</div>
+                              <div className="text-[11px] text-slate-400">{p.role}</div>
+                            </div>
+                            <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                              {p.meta}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()
+          ) : !linkedRoom ? (
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
-                <div className="font-semibold text-slate-900">按需开启多人协作</div>
-                <p className="text-slate-600 leading-relaxed">
-                  普通录音与转写无需创建房间。需要让参会人扫码看实时字幕，或启用人工同声传译时，再在此开启协作。
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                <div className="text-[11px] font-medium text-slate-500">已同步当前记录语言规则</div>
+                <div className="text-xs font-semibold text-slate-900">{languageRuleSummary}</div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  无需重复创建房间；开启后自动生成邀请链接与二维码，听众扫码即可按自身语言收看或收听。
                 </p>
               </div>
 
               <div className="space-y-2">
-                <div className="text-[11px] font-semibold text-slate-500">选择协作方式</div>
+                <div className="text-[11px] font-semibold text-slate-500">选择会议能力（三者独立区分）</div>
                 <button
                   type="button"
                   onClick={() => setCollabMode('ai-caption')}
@@ -151,12 +310,32 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                 >
                   <div className="font-semibold flex items-center gap-1.5">
                     <QrCode className="w-3.5 h-3.5 text-[#2563EB]" />
-                    AI 实时字幕共享
+                    AI 实时字幕翻译
                   </div>
                   <p className="text-[11px] text-slate-600 leading-relaxed">
-                    生成二维码与入会链接，参会人手机免下载查看多语言实时字幕，不会自动获得会后录音与纪要权限。
+                    实时转写并推送多语种文字字幕，听众可切换双语、仅原文或仅译文；默认不开启合成译音广播。
                   </p>
                 </button>
+
+                {collabMode === 'ai-caption' && (
+                  <label className="ml-1 p-3 rounded-xl border border-slate-200/80 bg-[#FAFBFD] flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={enableAiVoiceBroadcast}
+                      onChange={(e) => setEnableAiVoiceBroadcast(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[#2563EB]"
+                    />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                        <Volume2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                        同时开启 AI 翻译语音广播
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        与文字字幕分离控制，开启后听众可切换收听「AI 译音广播」或「会议原声」。
+                      </p>
+                    </div>
+                  </label>
+                )}
 
                 <button
                   type="button"
@@ -172,21 +351,108 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                     人工同声传译协作
                   </div>
                   <p className="text-[11px] text-slate-600 leading-relaxed">
-                    支持主持人、发言人、主译员、替补译员与听众角色；同一频道仅允许一名主译员播音，原声与译声可按授权分开留存。
+                    真人主译员查看 AI 参考译文并朗读广播译音（同一频道仅允许一名主译员播音），听众可听原声、译音或双轨混听。
                   </p>
                 </button>
               </div>
 
               <button
                 type="button"
-                onClick={() => onEnableCollaboration(collabMode)}
+                onClick={() =>
+                  onEnableCollaboration(collabMode, {
+                    aiVoiceBroadcastEnabled: collabMode === 'ai-caption' ? enableAiVoiceBroadcast : false,
+                  })
+                }
                 className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold transition-colors"
               >
-                开启会议协作
+                开启会议协作并生成二维码
               </button>
             </div>
           ) : (
             <>
+              {/* Speaker Requests Approval Queue & Active Remote Speaker */}
+              {(pendingRequests.length > 0 || activeRemoteSpeaker) && (
+                <div className="space-y-2.5">
+                  {activeRemoteSpeaker && (
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-emerald-900 truncate">
+                            正在发言：{activeRemoteSpeaker.name}
+                          </div>
+                          <div className="text-[11px] text-emerald-700">
+                            {activeRemoteSpeaker.online
+                              ? '单主音源生效中 · 主持人麦克风已自动让位'
+                              : '当前离线，建议结束并切回主持人'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateRoom(linkedRoom.id, endRemoteSpeakerInRoom)}
+                        className="h-7 px-2.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold shrink-0 transition-colors"
+                      >
+                        结束发言
+                      </button>
+                    </div>
+                  )}
+
+                  {pendingRequests.length > 0 && (
+                    <div className="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-amber-900 inline-flex items-center gap-1.5">
+                          <Mic className="w-3.5 h-3.5 text-amber-600" />
+                          发言申请队列（{pendingRequests.length}）
+                        </span>
+                        <span className="text-[11px] text-amber-700">批准后切换为当前发言人</span>
+                      </div>
+                      <div className="space-y-2">
+                        {pendingRequests.map((req) => (
+                          <div
+                            key={req.id}
+                            className="p-2.5 rounded-xl bg-white border border-amber-200/80 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 truncate">
+                                {req.requesterName}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {req.requestedAt} · {req.network}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateRoom(linkedRoom.id, (prev) =>
+                                    approveSpeakerRequestInRoom(prev, req)
+                                  )
+                                }
+                                className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+                              >
+                                批准
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateRoom(linkedRoom.id, (prev) =>
+                                    rejectSpeakerRequestInRoom(prev, req.id)
+                                  )
+                                }
+                                className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition-colors"
+                              >
+                                拒绝
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Live status + invite card */}
               <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-slate-200/80 space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -207,14 +473,59 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                       : '协作进行中'}
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    {linkedRoom.humanInterpretationEnabled ? '人工同传' : 'AI 字幕协作'}
+                    {linkedRoom.humanInterpretationEnabled
+                      ? '人工同声传译'
+                      : linkedRoom.aiVoiceBroadcastEnabled
+                      ? 'AI 字幕 + 译音广播'
+                      : 'AI 字幕翻译'}
                   </span>
+                </div>
+
+                {/* Active language rule + distinct capability switches */}
+                <div className="text-[11px] text-slate-600 bg-white border border-slate-200/70 rounded-lg px-2.5 py-1.5">
+                  <span className="text-slate-400">语言规则：</span>
+                  <span className="font-medium text-slate-800">{languageRuleSummary}</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-700">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={linkedRoom.audienceCaptionsEnabled !== false}
+                      onChange={(e) =>
+                        onUpdateRoom(linkedRoom.id, (prev) => ({
+                          ...prev,
+                          audienceCaptionsEnabled: e.target.checked,
+                          updatedAt: Date.now(),
+                        }))
+                      }
+                      className="rounded border-slate-300 text-[#2563EB]"
+                    />
+                    <span>推送实时字幕</span>
+                  </label>
+                  {!linkedRoom.humanInterpretationEnabled && (
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(linkedRoom.aiVoiceBroadcastEnabled)}
+                        onChange={(e) =>
+                          onUpdateRoom(linkedRoom.id, (prev) => ({
+                            ...prev,
+                            aiVoiceBroadcastEnabled: e.target.checked,
+                            updatedAt: Date.now(),
+                          }))
+                        }
+                        className="rounded border-slate-300 text-[#2563EB]"
+                      />
+                      <span>AI 译音广播</span>
+                    </label>
+                  )}
                 </div>
 
                 {/* Only active languages shown */}
                 {activeLangs.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-                    <span className="text-slate-400">当前开放语言：</span>
+                    <span className="text-slate-400">开放字幕语言：</span>
                     {activeLangs.map((code) => (
                       <span key={code} className="font-medium text-slate-800">
                         {getRecordLangLabel(code)}
@@ -282,6 +593,40 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                   </span>
                 </p>
               </div>
+
+              {/* Live Text Speech Broadcast (No-Mic Input Synced to Listeners) */}
+              {linkedRoom.status !== '已结束' && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between">
+                    <span>文字发言广播</span>
+                    <span className="font-normal text-slate-400">自动翻译并推送给所有听众</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={textSpeechDraft}
+                      onChange={(e) => setTextSpeechDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void handleBroadcastTextSpeech();
+                        }
+                      }}
+                      placeholder="不使用麦克风时，在此输入文字并回车发送..."
+                      className="flex-1 h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-[#2563EB]"
+                    />
+                    <button
+                      type="button"
+                      disabled={!textSpeechDraft.trim() || textSpeechSending}
+                      onClick={() => void handleBroadcastTextSpeech()}
+                      className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-300 text-white text-xs font-medium inline-flex items-center gap-1 shrink-0 transition-colors"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>{textSpeechSending ? '发送中' : '发送'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Entry Password & Access Control */}
               <div className="space-y-2.5">
@@ -495,22 +840,11 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                   )}
                 </div>
               </div>
-
-              {onOpenFullBooth && (
-                <button
-                  type="button"
-                  onClick={() => onOpenFullBooth(linkedRoom.id)}
-                  className="w-full h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium inline-flex items-center justify-center gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  打开专业同传译员台
-                </button>
-              )}
             </>
           )}
         </div>
 
-        {linkedRoom && linkedRoom.status !== '已结束' && (
+        {!readOnly && linkedRoom && linkedRoom.status !== '已结束' && (
           <div className="p-4 border-t border-slate-100 flex items-center justify-between gap-2 shrink-0 bg-slate-50/70">
             <span className="text-[11px] text-slate-500">结束协作不影响本地录音与笔记</span>
             <button

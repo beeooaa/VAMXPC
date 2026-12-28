@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   FileAudio,
   FileText,
   Folder,
@@ -25,6 +26,7 @@ import {
   Loader2,
   Mail,
   Maximize2,
+  MessageSquare,
   Mic,
   Minimize2,
   NotebookPen,
@@ -49,7 +51,7 @@ import { MindMapRenderer } from './meetingNotes/MindMapRenderer';
 import { TemplateCatalogModal } from './meetingNotes/TemplateCatalogModal';
 
 type WorkspaceMode = 'enhanced' | 'my-notes' | 'original';
-type OriginalSubTab = 'highlights' | 'notes' | 'transcript' | 'diarization' | 'speaker-summary' | 'polished' | 'mindmap';
+type OriginalSubTab = 'highlights' | 'notes' | 'transcript' | 'comments' | 'diarization' | 'speaker-summary' | 'polished' | 'mindmap';
 
 interface ResolvedMediaDetail {
   highlights: Array<{ time: string; timeSec: number; text: string }>;
@@ -72,6 +74,8 @@ interface MediaDetailWorkspaceProps {
   onSelectItem: (itemId: string) => void;
   onUpdateItem: (itemId: string, patch: Partial<MediaTranscriptItem>) => void;
   onCreateCustomTemplate: (tpl: MeetingTemplateItem) => void;
+  onUpdateCustomTemplate?: (tpl: MeetingTemplateItem) => void;
+  onDeleteCustomTemplate?: (templateId: string) => void;
   onOpenInAiNotes?: (item: MediaTranscriptItem) => void;
   onStartAiRecordingInFolder?: (folderId: string) => void;
   isLinked?: boolean;
@@ -222,6 +226,7 @@ const EnhancedMarkdownBody: React.FC<{ markdown: string }> = ({ markdown }) => {
 
 const ORIGINAL_TABS: Array<{ key: OriginalSubTab; label: string }> = [
   { key: 'transcript', label: '原文内容' },
+  { key: 'comments', label: '关联评论' },
   { key: 'diarization', label: '区分发言人' },
   { key: 'speaker-summary', label: '发言人总结' },
   { key: 'highlights', label: '重点' },
@@ -242,6 +247,8 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
   onSelectItem,
   onUpdateItem,
   onCreateCustomTemplate,
+  onUpdateCustomTemplate,
+  onDeleteCustomTemplate,
   onOpenInAiNotes,
   onStartAiRecordingInFolder,
   isLinked,
@@ -251,11 +258,13 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [templateQuery, setTemplateQuery] = useState('');
   const [showTemplateModal, setShowTemplateModal] = useState(false);
+  const [templateModalMode, setTemplateModalMode] = useState<'list' | 'create'>('list');
   const [showArchiveMenu, setShowArchiveMenu] = useState(false);
   const [showPlayer, setShowPlayer] = useState(false);
   const [isEditingText, setIsEditingText] = useState(false);
   const [textAlignCenter, setTextAlignCenter] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedSourceUrl, setCopiedSourceUrl] = useState(false);
   const [copiedDoc, setCopiedDoc] = useState(false);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
 
@@ -275,7 +284,7 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
   const archiveMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const selectedTemplateId = item.appliedTemplateId || templates[1]?.id || 'tpl-enhanced-granola';
+  const selectedTemplateId = item.appliedTemplateId || templates[0]?.id || 'tpl-general';
   const selectedTemplate = templates.find((tpl) => tpl.id === selectedTemplateId) || templates[0];
   const askHistory = item.askHistory || [];
   const enhancedMarkdown = useMemo(
@@ -291,8 +300,43 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
     setShowModeMenu(false);
     setShowArchiveMenu(false);
     setCopiedLink(false);
+    setCopiedSourceUrl(false);
     setCopiedDoc(false);
   }, [item.id]);
+
+  const isYouTubeSource = Boolean(
+    item.sourceType === 'comment' ||
+      (item.sourceUrl && /(?:youtube\.com|youtu\.be)/i.test(item.sourceUrl))
+  );
+  const showCommentsTab = Boolean(
+    item.sourceType === 'comment' ||
+      item.linkOptions?.downloadComments ||
+      (item.comments && item.comments.length > 0) ||
+      isYouTubeSource
+  );
+  const visibleOriginalTabs = useMemo(
+    () => ORIGINAL_TABS.filter((tab) => tab.key !== 'comments' || showCommentsTab),
+    [showCommentsTab]
+  );
+  const groupedComments = useMemo(() => {
+    const list = item.comments || [];
+    const map = new Map<string, typeof list>();
+    list.forEach((c) => {
+      const key = c.dateGroup || c.publishedAt.slice(0, 10) || '未知日期';
+      const arr = map.get(key) || [];
+      arr.push(c);
+      map.set(key, arr);
+    });
+    return Array.from(map.entries()).map(([dateKey, entries]) => {
+      const parts = dateKey.split('-');
+      return {
+        dateKey,
+        day: parts[2] || dateKey,
+        yearMonth: parts.length >= 2 ? `${parts[0]}-${parts[1]}` : '',
+        entries,
+      };
+    });
+  }, [item.comments]);
 
   // Playback simulator
   useEffect(() => {
@@ -710,31 +754,6 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="px-2 py-0.5 rounded-md bg-[#EEF4FF] text-[#2563EB] text-[11px] font-mono font-semibold tabular-nums hidden sm:inline">
-              -{item.billedMinutes} 分钟
-            </span>
-            {onOpenInAiNotes && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onOpenInAiNotes(item)}
-                  title="打开实时翻译、字幕展示与投屏"
-                  className="h-7 px-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-medium text-slate-600 inline-flex items-center gap-1"
-                >
-                  <Subtitles className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">翻译 / 字幕</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenInAiNotes(item)}
-                  title="打开会议协作、扫码字幕与参与成员"
-                  className="h-7 px-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-medium text-slate-600 inline-flex items-center gap-1"
-                >
-                  <Radio className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">协作 / 成员</span>
-                </button>
-              </>
-            )}
             <button
               type="button"
               onClick={handleCopyDoc}
@@ -776,7 +795,7 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
         {/* Scrollable Document Area */}
         <div className="flex-1 overflow-y-auto pb-40">
           <div className="max-w-3xl mx-auto px-6 sm:px-10 pt-8 space-y-5">
-            {/* Editable Document Title + Auto-Generate Title Button */}
+            {/* Editable Document Title (no manual auto-title button) */}
             <div className="group flex items-start gap-2.5">
               <input
                 type="text"
@@ -785,16 +804,6 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                 placeholder="输入文件标题..."
                 className="flex-1 min-w-0 text-2xl sm:text-[26px] font-bold tracking-tight text-[#0F172A] bg-transparent border-0 focus:outline-none focus:ring-0 p-0 leading-snug"
               />
-              <button
-                type="button"
-                onClick={() => void handleGenerateTitle()}
-                disabled={Boolean(genProgress)}
-                title="根据原文与重点自动提炼标题"
-                className="mt-1 h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-[#EEF4FF] hover:border-blue-200 hover:text-[#2563EB] text-slate-500 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors disabled:opacity-50"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>自动标题</span>
-              </button>
             </div>
 
             {/* Unified Mode & Action Controls Row (Enhanced Notes | Original | Audio | Archive | Resume) */}
@@ -822,7 +831,7 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                     ) : (
                       <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
                     )}
-                    <span>{mode === 'my-notes' ? '我的笔记' : 'AI 增强笔记'}</span>
+                    <span>{mode === 'my-notes' ? '我的笔记' : selectedTemplate?.name || 'AI 总结'}</span>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                   </button>
 
@@ -870,12 +879,12 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                           className="inline-flex items-center gap-2 text-xs font-semibold text-[#0F172A] flex-1 text-left"
                         >
                           <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                          AI 增强笔记
+                          AI 总结
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleGenerateEnhanced(selectedTemplate)}
-                          title="按当前模板重新生成增强笔记"
+                          title="按当前总结模板重新生成"
                           className="p-1 rounded-md text-slate-400 hover:text-[#2563EB] hover:bg-white transition-colors"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${genProgress ? 'animate-spin text-[#2563EB]' : ''}`} />
@@ -925,17 +934,19 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                         type="button"
                         onClick={() => {
                           setShowModeMenu(false);
+                          setTemplateModalMode('list');
                           setShowTemplateModal(true);
                         }}
                         className="w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                       >
                         <LayoutGrid className="w-3.5 h-3.5 text-slate-400" />
-                        <span>全部模板（行业模板库）...</span>
+                        <span>全部总结模板...</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => {
                           setShowModeMenu(false);
+                          setTemplateModalMode('create');
                           setShowTemplateModal(true);
                         }}
                         className="w-full px-3 py-1.5 text-left text-xs text-[#2563EB] hover:bg-[#EEF4FF]/60 font-medium flex items-center gap-2"
@@ -946,26 +957,6 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                     </div>
                   )}
                 </div>
-
-                {/* Quick Mind Map Toggle Icon */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('original');
-                    setOriginalTab('mindmap');
-                    setShowModeMenu(false);
-                    setIsEditingText(false);
-                  }}
-                  title="查看思维导图"
-                  className={`h-8 px-2.5 rounded-full border inline-flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                    mode === 'original' && originalTab === 'mindmap'
-                      ? 'bg-[#EEF4FF] border-[#2563EB]/40 text-[#2563EB]'
-                      : 'bg-white border-slate-200/90 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                  }`}
-                >
-                  <GitBranch className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">思维导图</span>
-                </button>
 
                 {/* Audio Player Toggle Icon */}
                 <button
@@ -1036,19 +1027,73 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                   </span>
                 )}
               </div>
-
-              {/* Right: Resume Recording Button */}
-              {(onOpenInAiNotes || onStartAiRecordingInFolder) && (
-                <button
-                  type="button"
-                  onClick={handleResumeRecording}
-                  className="h-8 px-3.5 rounded-full border border-slate-200/90 bg-white hover:bg-[#EEF4FF] hover:border-blue-200 hover:text-[#2563EB] text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors shadow-2xs"
-                >
-                  <Mic className="w-3.5 h-3.5" />
-                  <span>继续录音</span>
-                </button>
-              )}
             </div>
+
+            {/* Source Link Card — Visible Inside Detail Page for Link / YouTube Imports */}
+            {item.sourceUrl && (
+              <div className="rounded-xl border border-slate-200/80 bg-[#FAFBFD] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex items-center gap-2.5 flex-1">
+                  {isYouTubeSource ? (
+                    <span className="h-6 px-1.5 rounded-md bg-[#FF0000] text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0 tracking-tight">
+                      YouTube
+                    </span>
+                  ) : (
+                    <span className="w-6 h-6 rounded-md bg-[#EEF4FF] text-[#2563EB] inline-flex items-center justify-center shrink-0">
+                      <Link2 className="w-3.5 h-3.5" />
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] text-slate-400 leading-none mb-1">来源链接</div>
+                    <a
+                      href={item.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs font-medium text-[#2563EB] hover:underline truncate inline-flex items-center gap-1 max-w-full"
+                    >
+                      <span className="truncate">{item.sourceUrl}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
+                    </a>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {showCommentsTab && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('original');
+                        setOriginalTab('comments');
+                        setIsEditingText(false);
+                      }}
+                      className="h-7 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-[#EEF4FF] hover:border-blue-200 hover:text-[#2563EB] text-slate-600 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+                    >
+                      <MessageSquare className="w-3 h-3" />
+                      <span>关联评论{item.comments?.length ? ` (${item.comments.length})` : ''}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(item.sourceUrl || '').catch(() => {});
+                      setCopiedSourceUrl(true);
+                      window.setTimeout(() => setCopiedSourceUrl(false), 1800);
+                    }}
+                    className="h-7 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+                  >
+                    {copiedSourceUrl ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600" />
+                        <span className="text-emerald-700">已复制</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3 text-slate-400" />
+                        <span>复制</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Collapsible Zero-Overlap Audio Player Card */}
             {(showPlayer || isPlaying) && (
@@ -1169,7 +1214,7 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
               <div className="space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-200/75 gap-2">
                   <div className="flex items-center gap-5 overflow-x-auto">
-                    {ORIGINAL_TABS.map((tab) => {
+                    {visibleOriginalTabs.map((tab) => {
                       const active = originalTab === tab.key;
                       return (
                         <button
@@ -1255,6 +1300,84 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                             {para}
                           </p>
                         ))
+                    )}
+                  </div>
+                )}
+
+                {originalTab === 'comments' && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+                        <MessageSquare className="w-4 h-4 text-[#2563EB]" />
+                        <span>关联评论</span>
+                        {item.comments && item.comments.length > 0 && (
+                          <span className="text-xs font-normal text-slate-400 tabular-nums">
+                            （{item.comments.length} 条）
+                          </span>
+                        )}
+                      </h3>
+                    </div>
+
+                    {groupedComments.length === 0 ? (
+                      <div className="py-12 px-6 rounded-2xl border border-dashed border-slate-200 bg-[#FAFBFD] text-center space-y-2">
+                        <MessageSquare className="w-6 h-6 text-slate-300 mx-auto" />
+                        <p className="text-xs font-medium text-slate-600">暂无已同步的关联评论</p>
+                        <p className="text-[11px] text-slate-400 max-w-md mx-auto leading-relaxed">
+                          仅支持通过公开的 YouTube 链接勾选「下载评论（只适用于油管）」抓取评论并按日期展示。
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-6">
+                        {groupedComments.map((group) => (
+                          <div key={group.dateKey} className="flex items-start gap-5">
+                            <div className="w-16 shrink-0 text-right pt-0.5 select-none">
+                              <div className="text-xl font-bold text-slate-900 leading-none tabular-nums">
+                                {group.day}
+                              </div>
+                              {group.yearMonth && (
+                                <div className="text-[11px] text-slate-400 mt-1 tabular-nums">
+                                  {group.yearMonth}
+                                </div>
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0 divide-y divide-slate-100">
+                              {group.entries.map((c) => {
+                                const initial = c.author.replace(/^@/, '').slice(0, 1).toUpperCase() || 'U';
+                                return (
+                                  <div key={c.id} className="py-3 first:pt-0 flex items-start gap-3">
+                                    {c.avatarUrl ? (
+                                      <img
+                                        src={c.avatarUrl}
+                                        alt={c.author}
+                                        className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-200/70"
+                                      />
+                                    ) : (
+                                      <span
+                                        className={`w-8 h-8 rounded-full text-xs font-semibold flex items-center justify-center shrink-0 ${
+                                          c.avatarColor || 'bg-slate-200 text-slate-700'
+                                        }`}
+                                      >
+                                        {initial}
+                                      </span>
+                                    )}
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div className="text-xs font-semibold text-slate-900 truncate">
+                                        {c.author}
+                                      </div>
+                                      <div className="text-[11px] text-slate-400 tabular-nums">
+                                        {c.publishedAt}
+                                      </div>
+                                      <p className="text-[13px] text-slate-800 leading-relaxed whitespace-pre-wrap break-words pt-0.5">
+                                        {c.text}
+                                      </p>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 )}
@@ -1438,7 +1561,7 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                 <div ref={askScrollRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 relative">
                   {askHistory.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-center gap-3">
-                      <div className="text-xs text-slate-400">围绕当前文件随时提问、提炼待办或撰写跟进邮件</div>
+                      <div className="text-xs text-slate-400">围绕当前文件随时提问、提炼核心观点或整理要点</div>
                       <div className="flex flex-wrap justify-center gap-1.5">
                         {['总结核心结论', '提取所有待办', '提取关键数字', '帮我写跟进邮件'].map((chip) => (
                           <button
@@ -1544,11 +1667,11 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
               {!askInput.trim() && (
                 <button
                   type="button"
-                  onClick={() => void handleAskSubmit('根据这份记录帮我起草一封专业得体的跟进邮件。', '撰写跟进邮件')}
+                  onClick={() => void handleAskSubmit('请提炼这份内容的核心观点、关键结论与可复用建议。', '提炼核心观点')}
                   className="hidden sm:inline-flex h-8 px-3 rounded-full border border-slate-200/90 hover:bg-[#EEF4FF] hover:border-blue-200 hover:text-[#2563EB] text-xs font-medium text-slate-600 items-center gap-1.5 shrink-0 transition-colors"
                 >
-                  <Mail className="w-3.5 h-3.5" />
-                  <span>撰写跟进邮件</span>
+                  <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>提炼核心观点</span>
                 </button>
               )}
               <button
@@ -1568,16 +1691,19 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
         </div>
       </main>
 
-      {/* Reuse Existing Industry & Custom Template Catalog Modal */}
+      {/* Summary Templates Modal */}
       <TemplateCatalogModal
         isOpen={showTemplateModal}
         templates={templates}
         selectedTemplateId={selectedTemplateId}
+        initialMode={templateModalMode}
         onSelectTemplate={(tpl) => {
           setShowTemplateModal(false);
           void handleGenerateEnhanced(tpl);
         }}
         onCreateCustomTemplate={onCreateCustomTemplate}
+        onUpdateCustomTemplate={onUpdateCustomTemplate}
+        onDeleteCustomTemplate={onDeleteCustomTemplate}
         onClose={() => setShowTemplateModal(false)}
       />
     </div>

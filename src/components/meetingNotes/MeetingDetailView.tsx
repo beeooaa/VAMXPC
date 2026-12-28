@@ -13,6 +13,7 @@ import {
   FileText,
   GitBranch,
   Headphones,
+  HelpCircle,
   Home,
   Languages,
   Layers,
@@ -32,6 +33,7 @@ import {
   Plus,
   Quote,
   Radio,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Search,
@@ -45,6 +47,7 @@ import {
   ThumbsUp,
   Trash2,
   Upload,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -72,8 +75,17 @@ import {
   formatNowHHMM,
 } from '../../utils/meetingAudioCapture';
 import {
+  approveSpeakerRequestInRoom,
+  endRemoteSpeakerInRoom,
+  getActiveRemoteSpeaker,
+  getPendingSpeakerRequests,
+  rejectSpeakerRequestInRoom,
+} from '../../utils/speakerRequests';
+import {
+  buildDefaultPerSourceTargets,
   getMeetingAiStatusInfo,
   getMeetingRecordStateInfo,
+  getRecordLangLabel,
   getRecordLangShort,
   RECORD_LANGUAGE_OPTIONS,
   resolveTranslationMode,
@@ -89,6 +101,7 @@ import { TemplateCatalogModal } from './TemplateCatalogModal';
 
 interface MeetingDetailViewProps {
   note: MeetingNoteRecord;
+  currentUserName?: string;
   allNotes: MeetingNoteRecord[];
   customers: CustomerKnowledgeRecord[];
   templates: MeetingTemplateItem[];
@@ -114,19 +127,25 @@ interface MeetingDetailViewProps {
   onOpenFloating: (mode: FloatingWidgetMode) => void;
   onToggleRecorderFloat?: (open: boolean) => void;
   onToggleSubtitleFloat?: (open: boolean) => void;
-  onEnableCollaboration?: (noteId: string, mode: 'ai-caption' | 'human-interpretation') => void;
+  onEnableCollaboration?: (
+    noteId: string,
+    mode: 'ai-caption' | 'human-interpretation',
+    options?: { aiVoiceBroadcastEnabled?: boolean }
+  ) => void;
   onUpdateRoom?: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;
   onEndCollaboration?: (noteId: string) => void;
   onOpenFullBooth?: (roomId: string) => void;
   onCreateCustomTemplate: (tpl: MeetingTemplateItem) => void;
+  onUpdateCustomTemplate?: (tpl: MeetingTemplateItem) => void;
+  onDeleteCustomTemplate?: (templateId: string) => void;
   onSyncCrmDraft: (noteId: string) => void;
   onDeductMinutes: (noteId: string, minutes: number, sessionKey: string, label: string) => boolean;
   onOpenInMediaAssistant?: (noteId: string) => void;
   onPopoutToGlobalAsk?: (query?: string) => void;
 }
 
-type DetailTab = 'notes' | 'transcript' | 'ai-minutes';
-type AiSubTab = 'enhanced' | 'minutes' | 'actions' | 'mindmap' | 'export';
+type DetailTab = 'notes' | 'transcript' | 'ai-minutes' | 'mindmap' | 'highlights';
+type AiSubTab = 'minutes' | 'actions' | 'export';
 
 interface AudioDeviceOption {
   deviceId: string;
@@ -143,6 +162,7 @@ const SCOPE_LABELS: Record<'current' | 'recent5' | 'selected' | 'customer' | 'al
 
 export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   note,
+  currentUserName = '张明',
   allNotes,
   templates,
   mediaFolders,
@@ -172,13 +192,18 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   onEndCollaboration,
   onOpenFullBooth,
   onCreateCustomTemplate,
+  onUpdateCustomTemplate,
+  onDeleteCustomTemplate,
   onDeductMinutes,
   onPopoutToGlobalAsk,
 }) => {
-  const [activeTab, setActiveTab] = useState<DetailTab>('notes');
+  const [activeTab, setActiveTab] = useState<DetailTab>(() =>
+    note.recordingState === 'ended' ? 'ai-minutes' : 'notes'
+  );
   const [aiSubTab, setAiSubTab] = useState<AiSubTab>('minutes');
 
   // Inline popovers & unified overlays
+  const [showNotesMenu, setShowNotesMenu] = useState(false);
   const [showLangMenu, setShowLangMenu] = useState(false);
   const [showMicMenu, setShowMicMenu] = useState(false);
   const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
@@ -187,7 +212,6 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const [showSearchBar, setShowSearchBar] = useState(false);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
-  const [glossaryDraft, setGlossaryDraft] = useState((note.glossaryHints || []).join('，'));
   const subtitleMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Real microphone device list
@@ -200,23 +224,90 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   >('content');
   const [transcriptSearch, setTranscriptSearch] = useState('');
   const [showBilingual, setShowBilingual] = useState(true);
-  const [manualUtterance, setManualUtterance] = useState('');
+  const [transcriptDisplayMode, setTranscriptDisplayMode] = useState<'bilingual' | 'source' | 'target'>('bilingual');
+  const [transcriptTargetLangFilter, setTranscriptTargetLangFilter] = useState<string>('all');
+  const [retranslatingAll, setRetranslatingAll] = useState(false);
   const [editingSegId, setEditingSegId] = useState<string | null>(null);
   const [editingSegText, setEditingSegText] = useState('');
   const [highlightNoteDraft, setHighlightNoteDraft] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [renamingSpeaker, setRenamingSpeaker] = useState<string | null>(null);
+  const [renamingSegId, setRenamingSegId] = useState<string | null>(null);
   const [renamingSpeakerValue, setRenamingSpeakerValue] = useState('');
-  const [autoTitleHint, setAutoTitleHint] = useState<string | null>(null);
+  const [selectedSegIds, setSelectedSegIds] = useState<string[]>([]);
+  const [batchTranslating, setBatchTranslating] = useState(false);
+  const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
+
+  const showSelectionToast = (msg: string) => {
+    setSelectionNotice(msg);
+    window.setTimeout(() => {
+      setSelectionNotice((curr) => (curr === msg ? null : curr));
+    }, 2200);
+  };
+
+  useEffect(() => {
+    setSelectedSegIds([]);
+    setRenamingSpeaker(null);
+    setRenamingSegId(null);
+    setTranscriptTargetLangFilter('all');
+    setTranscriptDisplayMode('bilingual');
+    setActiveTab(note.recordingState === 'ended' ? 'ai-minutes' : 'notes');
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+    }
+    setAudioIsPlaying(false);
+    setAudioCurrentSec(0);
+    setShowAudioPlayer(note.recordingState === 'ended' && Boolean(note.localAudioUrl || note.durationSec > 0));
+  }, [note.id]);
 
   // Collapsible inline audio player with timestamp seeking
-  const [showAudioPlayer, setShowAudioPlayer] = useState(false);
+  const [showAudioPlayer, setShowAudioPlayer] = useState(() =>
+    note.recordingState === 'ended' && Boolean(note.localAudioUrl || note.durationSec > 0)
+  );
   const [audioIsPlaying, setAudioIsPlaying] = useState(false);
   const [audioCurrentSec, setAudioCurrentSec] = useState(0);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
 
   const translationMode = resolveTranslationMode(note);
   const isTranscribeOnly = translationMode === 'transcribe-only';
+  const isPostMeeting = note.recordingState === 'ended';
+  const prevIsPostRef = useRef(isPostMeeting);
+  useEffect(() => {
+    if (!prevIsPostRef.current && isPostMeeting) {
+      setActiveTab('ai-minutes');
+      setAiSubTab('minutes');
+      setShowSubtitleMenu(false);
+      setSubtitleOverlayMode(null);
+      setShowMicMenu(false);
+      setShowLangMenu(false);
+      setShowAudioPlayer(Boolean(note.localAudioUrl || note.durationSec > 0));
+    }
+    prevIsPostRef.current = isPostMeeting;
+  }, [isPostMeeting, note.localAudioUrl, note.durationSec]);
+  const effectiveTranscriptSubTab = isPostMeeting ? transcriptSubTab : 'content';
+  const multiInputs =
+    note.multiInputLangs && note.multiInputLangs.length > 0 ? note.multiInputLangs : ['zh', 'en'];
+  const multiTargets =
+    note.targetLangs && note.targetLangs.length > 0 ? note.targetLangs : [note.targetLang || 'en'];
+  const multiOutputLayout: 'unified' | 'per-source' = note.multiOutputLayout || 'unified';
+  const multiFallbackTargets =
+    note.fallbackTargetLangs && note.fallbackTargetLangs.length > 0
+      ? note.fallbackTargetLangs
+      : [note.targetLang || 'en'];
+  const multiPerSourceTargets = buildDefaultPerSourceTargets(
+    multiInputs,
+    note.perSourceTargets,
+    multiTargets
+  );
+  const multiTargetSummary =
+    multiOutputLayout === 'per-source'
+      ? Array.from(
+          new Set([
+            ...multiInputs.flatMap((src) => multiPerSourceTargets[src] || []),
+            ...(!note.onlySelectedInputLangs ? multiFallbackTargets : []),
+          ])
+        )
+      : multiTargets;
   const recordStateInfo = getMeetingRecordStateInfo(note);
   const aiStatusInfo = getMeetingAiStatusInfo(note);
 
@@ -286,8 +377,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
-        setShowLangMenu(false);
         setShowMicMenu(false);
+        setShowNotesMenu(false);
       }
       if (subtitleMenuRef.current && !subtitleMenuRef.current.contains(e.target as Node)) {
         setShowSubtitleMenu(false);
@@ -332,6 +423,15 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     [note.generatedVersions, note.activeVersionId]
   );
 
+  const pendingSpeakerRequests = useMemo(
+    () => getPendingSpeakerRequests(linkedRoom),
+    [linkedRoom]
+  );
+  const activeRemoteSpeaker = useMemo(
+    () => getActiveRemoteSpeaker(linkedRoom),
+    [linkedRoom]
+  );
+
   const filteredSegments = useMemo(() => {
     const q = transcriptSearch.trim().toLowerCase();
     if (!q) return note.rawTranscript;
@@ -342,6 +442,200 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         s.speaker.toLowerCase().includes(q)
     );
   }, [note.rawTranscript, transcriptSearch]);
+
+  const isMyMicSegment = (seg: MeetingTranscriptSegment) =>
+    seg.speakerSource === 'my-mic' || seg.speakerId === 'self-mic';
+
+  const selectedSegments = useMemo(() => {
+    if (selectedSegIds.length === 0) return [];
+    const idSet = new Set(selectedSegIds);
+    return note.rawTranscript.filter((s) => idSet.has(s.id));
+  }, [note.rawTranscript, selectedSegIds]);
+
+  const selectedSpeakerCount = useMemo(
+    () => new Set(selectedSegments.map((s) => s.speaker)).size,
+    [selectedSegments]
+  );
+
+  const allFilteredSelected =
+    filteredSegments.length > 0 &&
+    filteredSegments.every((s) => selectedSegIds.includes(s.id));
+
+  const toggleSelectSeg = (segId: string) => {
+    setSelectedSegIds((prev) =>
+      prev.includes(segId) ? prev.filter((id) => id !== segId) : [...prev, segId]
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const visibleSet = new Set(filteredSegments.map((s) => s.id));
+      setSelectedSegIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      const nextSet = new Set(selectedSegIds);
+      filteredSegments.forEach((s) => nextSet.add(s.id));
+      setSelectedSegIds(Array.from(nextSet));
+    }
+  };
+
+  const formatSegmentsText = (segs: MeetingTranscriptSegment[]) =>
+    segs
+      .map((s) => {
+        const micTag = isMyMicSegment(s) ? '（我的麦克风）' : '';
+        const trans = s.translatedText ? `\n  译：${s.translatedText}` : '';
+        return `[${s.timeLabel}] ${s.speaker}${micTag}：${s.sourceText}${trans}`;
+      })
+      .join('\n\n');
+
+  const handleBatchCopySelected = () => {
+    if (selectedSegments.length === 0) return;
+    navigator.clipboard?.writeText(formatSegmentsText(selectedSegments));
+    showSelectionToast(`已复制 ${selectedSegments.length} 段转写`);
+  };
+
+  const handleBatchHighlightSelected = () => {
+    if (selectedSegments.length === 0) return;
+    const idSet = new Set(selectedSegments.map((s) => s.id));
+    const existingSegIds = new Set(note.highlights.map((h) => h.segmentId).filter(Boolean));
+    const newMarks = selectedSegments
+      .filter((s) => !existingSegIds.has(s.id))
+      .map((s, idx) => ({
+        id: `hl-batch-${Date.now()}-${idx}`,
+        timestampSec: s.timestampSec,
+        timeLabel: s.timeLabel,
+        segmentId: s.id,
+        quote: s.sourceText,
+        note: `${s.speaker} 重点片段`,
+        createdAt: formatNowFull(),
+      }));
+    onUpdateNote(note.id, (prev) => ({
+      ...prev,
+      highlights: [...newMarks, ...prev.highlights],
+      rawTranscript: prev.rawTranscript.map((s) =>
+        idSet.has(s.id) ? { ...s, isHighlight: true } : s
+      ),
+      updatedAt: Date.now(),
+    }));
+    showSelectionToast(`已标记 ${selectedSegments.length} 段重点`);
+  };
+
+  const handleBatchAddSelectedToNotes = () => {
+    if (selectedSegments.length === 0) return;
+    const block = selectedSegments
+      .map((s) => `> [${s.timeLabel}] ${s.speaker}${isMyMicSegment(s) ? '（我的麦克风）' : ''}：${s.sourceText}`)
+      .join('\n');
+    insertIntoManualNotes(block);
+    showSelectionToast(`已添加 ${selectedSegments.length} 段至我的笔记`);
+  };
+
+  const handleBatchTranslateSelected = async () => {
+    if (selectedSegments.length === 0 || batchTranslating) return;
+    const targetLang = note.targetLang || (note.sourceLang === 'en' ? 'zh' : 'en');
+    setBatchTranslating(true);
+    setShowBilingual(true);
+    try {
+      let count = 0;
+      for (const seg of selectedSegments) {
+        const resp = await fetch('/api/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: seg.sourceText,
+            sourceLang: seg.lang || note.sourceLang || 'auto',
+            targetLang,
+          }),
+        });
+        if (!resp.ok) continue;
+        const data = (await resp.json()) as { translation?: string };
+        if (!data.translation) continue;
+        count += 1;
+        onUpdateNote(note.id, (prev) => ({
+          ...prev,
+          rawTranscript: prev.rawTranscript.map((s) =>
+            s.id === seg.id
+              ? {
+                  ...s,
+                  translatedText: data.translation,
+                  translations: { ...(s.translations || {}), [targetLang]: data.translation! },
+                }
+              : s
+          ),
+          updatedAt: Date.now(),
+        }));
+      }
+      showSelectionToast(count > 0 ? `已翻译 ${count} 段至${getRecordLangLabel(targetLang)}` : '翻译服务暂不可用');
+    } catch {
+      showSelectionToast('翻译失败，请稍后重试');
+    } finally {
+      setBatchTranslating(false);
+    }
+  };
+
+  const handleRetranslateAll = async (targetLangOverride?: string) => {
+    if (note.rawTranscript.length === 0 || retranslatingAll) return;
+    const targetLang =
+      targetLangOverride && targetLangOverride !== 'all'
+        ? targetLangOverride
+        : transcriptTargetLangFilter !== 'all'
+        ? transcriptTargetLangFilter
+        : note.targetLang || (note.sourceLang === 'en' ? 'zh' : 'en');
+    setRetranslatingAll(true);
+    setTranscriptDisplayMode('bilingual');
+    setShowBilingual(true);
+    try {
+      let count = 0;
+      for (const seg of note.rawTranscript) {
+        const resp = await fetch('/api/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: seg.sourceText,
+            sourceLang: seg.lang || note.sourceLang || 'auto',
+            targetLang,
+          }),
+        });
+        if (!resp.ok) continue;
+        const data = (await resp.json()) as { translation?: string };
+        if (!data.translation) continue;
+        count += 1;
+        onUpdateNote(note.id, (prev) => ({
+          ...prev,
+          rawTranscript: prev.rawTranscript.map((s) =>
+            s.id === seg.id
+              ? {
+                  ...s,
+                  translatedText: data.translation,
+                  translations: { ...(s.translations || {}), [targetLang]: data.translation! },
+                }
+              : s
+          ),
+          updatedAt: Date.now(),
+        }));
+      }
+      if (count > 0) {
+        setTranscriptTargetLangFilter(targetLang);
+        showSelectionToast(`已重新翻译 ${count} 段至${getRecordLangLabel(targetLang)}`);
+      } else {
+        showSelectionToast('翻译服务暂不可用，请稍后重试');
+      }
+    } catch {
+      showSelectionToast('重新翻译失败，请稍后重试');
+    } finally {
+      setRetranslatingAll(false);
+    }
+  };
+
+  const handleAskSelectedSegments = (promptOverride?: string, quickAction?: string) => {
+    if (selectedSegments.length === 0) return;
+    setAskScope('selected');
+    setAskFocused(true);
+    setAskCardOpen(true);
+    if (promptOverride) {
+      void handleAsk(promptOverride, quickAction);
+    } else {
+      window.setTimeout(() => askInputRef.current?.focus(), 20);
+    }
+  };
 
   const speakerSummaryList = useMemo(() => {
     const map = new Map<
@@ -384,6 +678,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   }, [note.rawTranscript]);
 
   const seekToTimestamp = (sec: number) => {
+    if (!isPostMeeting) return;
     const safe = Math.max(0, Math.min(Math.max(1, note.durationSec || sec), sec));
     setShowAudioPlayer(true);
     setAudioCurrentSec(safe);
@@ -398,40 +693,23 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     }
   };
 
-  const handleAutoTitle = () => {
-    const candidate = suggestAutoMeetingTitle({ ...note, titleManuallyEdited: false });
-    if (candidate) {
-      onUpdateNote(note.id, (prev) => ({
+  // Silently auto-generate a concise title from transcript/notes when not manually edited
+  useEffect(() => {
+    if (note.titleManuallyEdited) return;
+    const candidate = suggestAutoMeetingTitle(note);
+    if (!candidate || candidate === note.title.trim()) return;
+    onUpdateNote(note.id, (prev) => {
+      if (prev.titleManuallyEdited) return prev;
+      const latest = suggestAutoMeetingTitle(prev);
+      if (!latest || latest === prev.title.trim()) return prev;
+      return {
         ...prev,
-        title: candidate,
+        title: latest,
         isDraft: false,
         updatedAt: Date.now(),
-      }));
-      setAutoTitleHint('已根据内容生成标题');
-      window.setTimeout(() => setAutoTitleHint(null), 1800);
-      return;
-    }
-    const firstQuote =
-      note.highlights[0]?.note ||
-      note.rawTranscript[0]?.sourceText?.slice(0, 22) ||
-      note.manualNotes.replace(/^#+\s*/gm, '').trim().slice(0, 22);
-    if (firstQuote) {
-      const clean = firstQuote.replace(/[，。！？、；：]+$/, '').trim();
-      if (clean) {
-        onUpdateNote(note.id, (prev) => ({
-          ...prev,
-          title: clean,
-          isDraft: false,
-          updatedAt: Date.now(),
-        }));
-        setAutoTitleHint('已根据内容生成标题');
-        window.setTimeout(() => setAutoTitleHint(null), 1800);
-        return;
-      }
-    }
-    setAutoTitleHint('请先补充转写或笔记内容');
-    window.setTimeout(() => setAutoTitleHint(null), 1800);
-  };
+      };
+    });
+  }, [note.id, note.title, note.titleManuallyEdited, note.rawTranscript, note.manualNotes, onUpdateNote]);
 
   const latestUserQuestions = useMemo(
     () => note.askHistory.filter((m) => m.role === 'user').slice(-8).reverse(),
@@ -510,54 +788,6 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   };
   addHighlightRef.current = () => handleAddHighlight();
 
-  const handleAddManualUtterance = async () => {
-    const text = manualUtterance.trim();
-    if (!text) return;
-    setManualUtterance('');
-    const segId = `seg-${Date.now()}`;
-    const newSeg: MeetingTranscriptSegment = {
-      id: segId,
-      speaker: '发言人 A',
-      timeLabel: formatNowHHMM(),
-      timestampSec: note.durationSec,
-      lang: note.sourceLang,
-      sourceText: text,
-    };
-    onUpdateNote(note.id, (prev) => ({
-      ...prev,
-      rawTranscript: [...prev.rawTranscript, newSeg],
-      updatedAt: Date.now(),
-    }));
-
-    if (note.enableLiveTranslation && note.sourceLang !== note.targetLang) {
-      try {
-        const res = await fetch('/api/translate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text,
-            sourceLang: note.sourceLang,
-            targetLang: note.targetLang,
-          }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { translation?: string };
-          if (data.translation) {
-            onUpdateNote(note.id, (prev) => ({
-              ...prev,
-              rawTranscript: prev.rawTranscript.map((s) =>
-                s.id === segId ? { ...s, translatedText: data.translation } : s
-              ),
-              updatedAt: Date.now(),
-            }));
-          }
-        }
-      } catch {
-        // translation failure must never drop transcript
-      }
-    }
-  };
-
   const handleAudioFileUpload = async (file: File) => {
     if (file.size > 15 * 1024 * 1024) {
       setUploadStatus('文件超过 15MB 限制，请压缩或在「全部文件」分段处理。');
@@ -598,9 +828,17 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       }
 
       onDeductMinutes(note.id, estMinutes, sessionKey, `音频转写 · ${file.name}`);
+      const existingUnknowns = note.rawTranscript
+        .map((s) => s.speaker.match(/^未知发言人\s*(\d+)$/)?.[1])
+        .filter(Boolean)
+        .map(Number);
+      const nextRemoteNum = existingUnknowns.length > 0 ? Math.max(...existingUnknowns) + 1 : 1;
       const seg: MeetingTranscriptSegment = {
         id: `seg-file-${Date.now()}`,
-        speaker: '未知发言人',
+        speaker: `未知发言人 ${nextRemoteNum}`,
+        speakerId: `remote-${nextRemoteNum}`,
+        speakerSource: 'file',
+        speakerConfirmed: false,
         timeLabel: formatNowHHMM(),
         timestampSec: note.durationSec,
         lang: note.sourceLang,
@@ -623,6 +861,13 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 
   const buildMeetingContext = (scopeOverride?: typeof askScope): string => {
     const scope = scopeOverride || askScope;
+    if (scope === 'selected' && selectedSegments.length > 0) {
+      return [
+        `会议标题：${note.title}（${note.dateLabel} ${note.timeLabel}）`,
+        `【当前问答范围：仅限用户选中的 ${selectedSegments.length} 段转写（涉及 ${selectedSpeakerCount} 位发言人）】`,
+        formatSegmentsText(selectedSegments),
+      ].join('\n\n');
+    }
     const segs = scope === 'recent5' ? note.rawTranscript.slice(-6) : note.rawTranscript;
 
     const lines = [
@@ -634,7 +879,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         : '',
       segs.length > 0
         ? `转写记录：\n${segs
-            .map((s) => `[${s.timeLabel}] ${s.speaker}: ${s.sourceText}${s.translatedText ? ` (译: ${s.translatedText})` : ''}`)
+            .map((s) => `[${s.timeLabel}] ${s.speaker}${isMyMicSegment(s) ? '（我的麦克风）' : ''}: ${s.sourceText}${s.translatedText ? ` (译: ${s.translatedText})` : ''}`)
             .join('\n')}`
         : '（当前暂无语音转写文本）',
     ];
@@ -664,7 +909,10 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     setAskCardOpen(true);
     setShowAllRecipes(false);
 
-    const scopeLabel = SCOPE_LABELS[askScope];
+    const scopeLabel =
+      askScope === 'selected' && selectedSegments.length > 0
+        ? `已选 ${selectedSegments.length} 段转写`
+        : SCOPE_LABELS[askScope];
     const userMsg: AskVamxMessage = {
       id: `ask-u-${Date.now()}`,
       role: 'user',
@@ -766,10 +1014,12 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 
     setAiGenError(null);
     setAiGenLoading(mode);
-    setActiveTab('ai-minutes');
-    if (mode === 'enhanced') setAiSubTab('enhanced');
-    else if (mode === 'minutes') setAiSubTab('minutes');
-    else if (mode === 'mindmap') setAiSubTab('mindmap');
+    if (mode === 'mindmap') {
+      setActiveTab('mindmap');
+    } else {
+      setActiveTab('ai-minutes');
+      setAiSubTab('minutes');
+    }
 
     if (mode === 'minutes' || mode === 'enhanced') {
       onUpdateNote(note.id, (prev) => ({ ...prev, aiStatus: 'generating-minutes' }));
@@ -792,7 +1042,12 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode,
+          mode:
+            mode === 'mindmap'
+              ? 'mindmap'
+              : selectedTemplate?.id === 'tpl-enhanced-granola'
+              ? 'enhanced'
+              : mode,
           meetingTitle: note.title,
           dateLabel: `${note.dateLabel} ${note.timeLabel}`,
           manualNotes: note.manualNotes,
@@ -956,7 +1211,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {note.billedMinutes > 0 && (
+          {!isPostMeeting && note.billedMinutes > 0 && (
             <span className="hidden sm:inline px-2 py-0.5 rounded-md bg-[#EEF4FF] text-[#2563EB] text-[11px] font-mono font-semibold tabular-nums">
               -{note.billedMinutes} 分钟
             </span>
@@ -976,7 +1231,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             <Star className={`w-3.5 h-3.5 ${note.starred ? 'text-amber-400 fill-amber-400' : ''}`} />
           </button>
 
-          {/* Unified Subtitle & Floating Assistant Menu */}
+          {/* In-Meeting ONLY: Live Subtitle & Floating Assistant Menu */}
+          {!isPostMeeting && (
           <div className="relative" ref={subtitleMenuRef}>
             <button
               type="button"
@@ -1090,54 +1346,151 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               </div>
             )}
           </div>
+          )}
 
-          {/* Opt-in Meeting Collaboration Button */}
-          {onEnableCollaboration && (
+          {/* Post-meeting: Read-only Historical Members / In-meeting: Live Collaboration */}
+          {isPostMeeting ? (
             <button
               type="button"
               onClick={() => setShowCollabDrawer(true)}
-              className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors border ${
-                note.collaborationEnabled && linkedRoom?.status !== '已结束'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                  : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-              }`}
-              title="会议协作（扫码看字幕 / 人工同传）"
+              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1.5 transition-colors"
+              title="查看历史参与成员"
             >
-              <Radio className="w-3.5 h-3.5" />
+              <Users className="w-3.5 h-3.5 text-slate-500" />
               <span className="hidden sm:inline">
-                {note.collaborationEnabled && linkedRoom?.status !== '已结束'
-                  ? `协作中${linkedRoom?.members?.length ? ` (${linkedRoom.members.length})` : ''}`
-                  : linkedRoom?.members?.length
-                  ? `成员 (${linkedRoom.members.length})`
-                  : '协作 / 成员'}
+                参与成员{linkedRoom?.members?.length ? ` (${linkedRoom.members.length})` : ''}
               </span>
             </button>
+          ) : (
+            onEnableCollaboration && (
+              <button
+                type="button"
+                onClick={() => setShowCollabDrawer(true)}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                  pendingSpeakerRequests.length > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                    : note.collaborationEnabled && linkedRoom?.status !== '已结束'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+                title="会议协作（扫码看字幕 / 人工同传 / 发言申请）"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {note.collaborationEnabled && linkedRoom?.status !== '已结束'
+                    ? `协作中${linkedRoom?.members?.length ? ` (${linkedRoom.members.length})` : ''}`
+                    : linkedRoom?.members?.length
+                    ? `成员 (${linkedRoom.members.length})`
+                    : '协作 / 成员'}
+                </span>
+                {pendingSpeakerRequests.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-semibold leading-none tabular-nums">
+                    待批 {pendingSpeakerRequests.length}
+                  </span>
+                )}
+              </button>
+            )
           )}
 
           <button
             type="button"
             onClick={() => setShowShareModal(true)}
             className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1 transition-colors"
-            title="共享记录"
+            title="分享记录"
           >
             <Share2 className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">共享</span>
+            <span className="hidden md:inline">分享</span>
           </button>
-          <button
-            type="button"
-            onClick={() => handleGenerateAi('minutes')}
-            disabled={Boolean(aiGenLoading)}
-            className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-50"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{aiGenLoading ? '整理中...' : '生成纪要'}</span>
-          </button>
+
+          {isPostMeeting && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('ai-minutes');
+                setAiSubTab('export');
+              }}
+              className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>导出</span>
+            </button>
+          )}
         </div>
       </header>
 
       {/* Calm Distraction-Free Document Canvas */}
-      <main className="flex-1 w-full max-w-[780px] mx-auto px-6 sm:px-10 pt-8 pb-16 space-y-5">
-        {/* Editable Display Title + Auto Title + Clearly Separated Recording State vs AI Status */}
+      <main className="flex-1 w-full max-w-[920px] mx-auto px-6 sm:px-10 pt-8 pb-28 space-y-5">
+        {/* Live Listener Speaking Request / Active Remote Speaker Banner (in-meeting only) */}
+        {!isPostMeeting && linkedRoom && onUpdateRoom && (pendingSpeakerRequests.length > 0 || activeRemoteSpeaker) && (
+          <div className="space-y-2">
+            {pendingSpeakerRequests.length > 0 && (
+              <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                  <Mic className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span className="text-amber-900 truncate">
+                    <strong>{pendingSpeakerRequests[0].requesterName}</strong> 申请发言
+                    {pendingSpeakerRequests.length > 1 ? `（另有 ${pendingSpeakerRequests.length - 1} 人排队）` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateRoom(linkedRoom.id, (prev) =>
+                        approveSpeakerRequestInRoom(prev, pendingSpeakerRequests[0])
+                      )
+                    }
+                    className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+                  >
+                    批准发言
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateRoom(linkedRoom.id, (prev) =>
+                        rejectSpeakerRequestInRoom(prev, pendingSpeakerRequests[0].id)
+                      )
+                    }
+                    className="h-7 px-2.5 rounded-lg bg-white border border-amber-200 hover:bg-amber-100 text-amber-900 text-[11px] font-medium transition-colors"
+                  >
+                    拒绝
+                  </button>
+                  {pendingSpeakerRequests.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCollabDrawer(true)}
+                      className="h-7 px-2 rounded-lg text-amber-800 hover:bg-amber-100 text-[11px] font-medium transition-colors"
+                    >
+                      查看队列
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeRemoteSpeaker && (
+              <div className="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                  <span className="text-emerald-900 truncate">
+                    远程听众 <strong>{activeRemoteSpeaker.name}</strong> 正在发言
+                    {!activeRemoteSpeaker.online ? '（已离线）' : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpdateRoom(linkedRoom.id, endRemoteSpeakerInRoom)}
+                  className="h-7 px-2.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold shrink-0 transition-colors"
+                >
+                  结束发言
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Editable Display Title (Auto-generated from content unless manually renamed) */}
         <div className="space-y-1">
           <div className="flex items-start gap-2.5">
             <input
@@ -1152,18 +1505,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   updatedAt: Date.now(),
                 }))
               }
-              placeholder="输入记录标题..."
+              placeholder="输入记录标题（留空将根据内容自动生成）..."
               className="flex-1 min-w-0 text-2xl sm:text-[26px] font-bold text-slate-900 placeholder:text-slate-300 bg-transparent border-none focus:outline-none tracking-tight leading-snug"
             />
-            <button
-              type="button"
-              onClick={handleAutoTitle}
-              title="根据原文与重点自动提炼标题"
-              className="mt-1 h-7 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-[#EEF4FF] hover:border-blue-200 hover:text-[#2563EB] text-slate-500 text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors"
-            >
-              <Sparkles className="w-3 h-3" />
-              <span>{autoTitleHint || '自动标题'}</span>
-            </button>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
             <span>{note.dateLabel} · {note.timeLabel}</span>
@@ -1183,27 +1527,88 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           </div>
         </div>
 
-        {/* Compact VAMX Segmented Toolbar */}
-        <div ref={toolbarRef} className="relative flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
-          {/* Left: [ 我的笔记 | 转写记录 | AI 纪要 ] + Language Select */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200/70">
+        {/* Compact Toolbar — Strict Separation Between Post-Meeting & In-Meeting */}
+        <div ref={toolbarRef} className="relative flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          {isPostMeeting ? (
+            /* Post-Meeting Flat 5-Tab Bar: AI 纪要 | 转写与翻译 | 我的笔记 | 重点标记 | 思维导图 */
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 border border-slate-200/70 overflow-x-auto max-w-full">
+              {(
+                [
+                  { id: 'ai-minutes', label: 'AI 纪要', icon: Sparkles },
+                  {
+                    id: 'transcript',
+                    label: `转写与翻译${note.rawTranscript.length > 0 ? ` (${note.rawTranscript.length})` : ''}`,
+                    icon: Quote,
+                  },
+                  { id: 'notes', label: '我的笔记', icon: FileText },
+                  {
+                    id: 'highlights',
+                    label: `重点标记${note.highlights.length > 0 ? ` (${note.highlights.length})` : ''}`,
+                    icon: Bookmark,
+                  },
+                  { id: 'mindmap', label: '思维导图', icon: GitBranch },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`h-7 px-2.5 sm:px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-white text-[#2563EB] shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+          /* In-Meeting: [ 我的笔记/AI 纪要 ▾ | 转写记录 ] + Real-time Language Select */
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="relative inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200/70 shrink-0">
               <button
                 type="button"
-                onClick={() => setActiveTab('notes')}
-                className={`h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
-                  activeTab === 'notes'
+                onClick={() => {
+                  setShowLangMenu(false);
+                  setShowMicMenu(false);
+                  setShowNotesMenu((v) => !v);
+                }}
+                className={`h-7 px-2.5 sm:px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                  activeTab === 'notes' || activeTab === 'ai-minutes'
                     ? 'bg-white text-[#2563EB] shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" />
-                <span>我的笔记</span>
+                {activeTab === 'ai-minutes' ? (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>AI 纪要</span>
+                  </>
+                ) : (
+                  <>
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>我的笔记</span>
+                  </>
+                )}
+                <ChevronDown
+                  className={`w-3 h-3 opacity-60 transition-transform ${
+                    showNotesMenu ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('transcript')}
-                className={`h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                onClick={() => {
+                  setShowNotesMenu(false);
+                  setActiveTab('transcript');
+                }}
+                className={`h-7 px-2.5 sm:px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
                   activeTab === 'transcript'
                     ? 'bg-white text-[#2563EB] shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1212,46 +1617,178 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 <Quote className="w-3.5 h-3.5" />
                 <span>转写记录{note.rawTranscript.length > 0 ? ` (${note.rawTranscript.length})` : ''}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('ai-minutes')}
-                className={`h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
-                  activeTab === 'ai-minutes'
-                    ? 'bg-white text-[#2563EB] shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>AI 纪要</span>
-              </button>
+
+              {/* Merged Notes / AI Minutes Dropdown */}
+              {showNotesMenu && (
+                <div className="absolute left-0 top-9 w-[236px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_12px_36px_rgba(15,23,42,0.12)] p-1.5 z-[60] text-xs space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('notes');
+                      setShowNotesMenu(false);
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 transition-colors ${
+                      activeTab === 'notes'
+                        ? 'bg-slate-100 text-slate-900 font-medium'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <FileText className="w-3.5 h-3.5 text-slate-500" />
+                      <span>我的笔记</span>
+                    </span>
+                    {activeTab === 'notes' && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                  </button>
+
+                  <div
+                    className={`w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 transition-colors ${
+                      activeTab === 'ai-minutes'
+                        ? 'bg-slate-100 text-slate-900 font-medium'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('ai-minutes');
+                        setShowNotesMenu(false);
+                      }}
+                      className="flex-1 min-w-0 py-0.5 flex items-center gap-2 text-left"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                      <span className="truncate">AI 纪要</span>
+                      {!isPostMeeting && (
+                        <span className="text-[10px] text-slate-400 font-normal shrink-0">
+                          结束后生成
+                        </span>
+                      )}
+                    </button>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isPostMeeting && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setShowNotesMenu(false);
+                            void handleGenerateAi('minutes');
+                          }}
+                          disabled={Boolean(aiGenLoading) || note.aiStatus === 'generating-minutes'}
+                          title="重新生成 AI 纪要"
+                          aria-label="重新生成 AI 纪要"
+                          className="h-6 px-1.5 rounded-lg bg-white border border-slate-200 hover:bg-[#EEF4FF] hover:border-blue-200 hover:text-[#2563EB] text-slate-600 inline-flex items-center gap-1 text-[10px] font-medium transition-colors disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${
+                              aiGenLoading || note.aiStatus === 'generating-minutes'
+                                ? 'animate-spin'
+                                : ''
+                            }`}
+                          />
+                          <span>重生成</span>
+                        </button>
+                      )}
+                      {activeTab === 'ai-minutes' && (
+                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      )}
+                    </div>
+                  </div>
+
+                  {templates.length > 0 && (
+                    <>
+                      <div className="my-1 border-t border-slate-100" />
+                      <div className="px-2.5 py-1 text-[10px] font-medium text-slate-400">
+                        {isPostMeeting ? '切换模板并生成' : '默认纪要模板'}
+                      </div>
+                      {templates.slice(0, 3).map((tpl) => {
+                        const isSel = selectedTemplateId === tpl.id;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTemplateId(tpl.id);
+                              setShowNotesMenu(false);
+                              if (isPostMeeting) {
+                                void handleGenerateAi('minutes');
+                              } else {
+                                setActiveTab('ai-minutes');
+                              }
+                            }}
+                            className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px] transition-colors ${
+                              isSel
+                                ? 'text-[#2563EB] bg-[#EEF4FF]/70 font-medium'
+                                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className="truncate">{tpl.name}</span>
+                            {isSel && <Check className="w-3 h-3 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Unified 4-Mode Language & Translation Popover (Progressive Disclosure) */}
-            <div className="relative">
+            {/* Unified 4-Mode Language & Translation Drawer Trigger (In-Meeting Only) */}
+            <div className="relative min-w-0">
               <button
                 type="button"
                 onClick={() => {
                   setShowLangMenu((v) => !v);
                   setShowMicMenu(false);
                 }}
-                className="h-8 px-3 rounded-full bg-white border border-slate-200/90 hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shadow-2xs transition-colors"
-                title="语言与实时翻译设置"
+                className="h-8 max-w-[180px] px-2.5 rounded-full bg-white border border-slate-200/90 hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                title={
+                  translationMode === 'multilingual'
+                    ? `${multiInputs.map((c) => getRecordLangLabel(c)).join('/')} → ${multiTargetSummary.map((c) => getRecordLangLabel(c)).join('/')}（多语言翻译设置）`
+                    : '语言与实时翻译设置'
+                }
               >
-                <Languages className="w-3.5 h-3.5 text-slate-500" />
-                <span>
+                <Languages className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="truncate whitespace-nowrap">
                   {translationMode === 'transcribe-only'
                     ? `${getRecordLangShort(note.sourceLang)} · 仅转写`
                     : translationMode === 'bilingual'
                     ? `${getRecordLangShort(note.bilingualPair?.[0] || 'zh')} ↔ ${getRecordLangShort(note.bilingualPair?.[1] || 'en')}`
                     : translationMode === 'multilingual'
-                    ? `多语言 → ${(note.targetLangs || [note.targetLang]).map((c) => getRecordLangShort(c)).join('/')}`
+                    ? multiInputs.length <= 2
+                      ? `多语 · ${multiInputs.map((c) => getRecordLangShort(c)).join('/')}`
+                      : `多语 (${multiInputs.length}语)`
                     : `${getRecordLangShort(note.sourceLang)} → ${getRecordLangShort(note.targetLang)}`}
                 </span>
-                <ChevronDown className="w-3 h-3 text-slate-400" />
+                <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
               </button>
 
               {showLangMenu && (
-                <div className="absolute left-0 top-10 w-72 rounded-2xl bg-white border border-slate-200 shadow-2xl p-3.5 space-y-3 z-40 text-xs">
+                <>
+                  <div
+                    className="fixed inset-0 bg-slate-900/15 z-[65]"
+                    onClick={() => setShowLangMenu(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    role="dialog"
+                    aria-label="翻译设置"
+                    className="fixed inset-y-0 right-0 w-full max-w-[380px] bg-white border-l border-slate-200 shadow-2xl z-[70] flex flex-col text-xs"
+                  >
+                    <div className="px-5 h-14 border-b border-slate-100 flex items-center justify-between shrink-0">
+                      <div className="flex items-center gap-2">
+                        <Languages className="w-4 h-4 text-[#2563EB]" />
+                        <span className="text-sm font-semibold text-slate-900">翻译设置</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowLangMenu(false)}
+                        aria-label="关闭翻译设置"
+                        className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
                   <div className="space-y-1.5">
                     <div className="text-[10.5px] font-semibold text-slate-500">语言处理模式</div>
                     <div className="grid grid-cols-2 gap-1">
@@ -1422,49 +1959,361 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   )}
 
                   {translationMode === 'multilingual' && (
-                    <div className="space-y-1.5">
-                      <div className="text-[10.5px] font-medium text-slate-500">
-                        自动识别多语发言，选择输出译文语言
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {TARGET_LANGUAGE_OPTIONS.slice(0, 6).map((opt) => {
-                          const current = note.targetLangs || [note.targetLang];
-                          const checked = current.includes(opt.code);
-                          return (
-                            <button
-                              key={opt.code}
-                              type="button"
-                              onClick={() => {
-                                const next = checked
-                                  ? current.filter((c) => c !== opt.code)
-                                  : [...current, opt.code];
-                                const finalLangs = next.length > 0 ? next : [opt.code];
-                                saveLanguagePrefs({ targetLangs: finalLangs, targetLang: finalLangs[0] });
+                    <div className="space-y-3.5">
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        识别一次，分别生成各语种译文。输入语言和目标语言均可选择一种或多种。
+                      </p>
+
+                      {/* Multi Input Languages */}
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-slate-600">输入语言</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {multiInputs.map((code) => (
+                            <span
+                              key={code}
+                              className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#EEF4FF] border border-blue-200/80 text-[#2563EB] font-medium text-[11.5px]"
+                            >
+                              {getRecordLangLabel(code)}
+                              {multiInputs.length > 1 && (
+                                <button
+                                  type="button"
+                                  aria-label={`移除${getRecordLangLabel(code)}`}
+                                  onClick={() => {
+                                    const nextInputs = multiInputs.filter((c) => c !== code);
+                                    const nextMap = buildDefaultPerSourceTargets(
+                                      nextInputs,
+                                      note.perSourceTargets,
+                                      multiTargets
+                                    );
+                                    saveLanguagePrefs({
+                                      multiInputLangs: nextInputs,
+                                      perSourceTargets: nextMap,
+                                    });
+                                    onUpdateNote(note.id, (prev) => ({
+                                      ...prev,
+                                      sourceLang: 'auto',
+                                      multiInputLangs: nextInputs,
+                                      perSourceTargets: nextMap,
+                                      updatedAt: Date.now(),
+                                    }));
+                                  }}
+                                  className="text-blue-400 hover:text-blue-700"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                          {TARGET_LANGUAGE_OPTIONS.some((o) => !multiInputs.includes(o.code)) && (
+                            <select
+                              value=""
+                              aria-label="添加输入语言"
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                const nextInputs = [...multiInputs, val];
+                                const nextMap = buildDefaultPerSourceTargets(
+                                  nextInputs,
+                                  note.perSourceTargets,
+                                  multiTargets
+                                );
+                                saveLanguagePrefs({
+                                  multiInputLangs: nextInputs,
+                                  perSourceTargets: nextMap,
+                                });
                                 onUpdateNote(note.id, (prev) => ({
                                   ...prev,
                                   sourceLang: 'auto',
-                                  targetLangs: finalLangs,
-                                  targetLang: finalLangs[0],
+                                  multiInputLangs: nextInputs,
+                                  perSourceTargets: nextMap,
                                   updatedAt: Date.now(),
                                 }));
                               }}
-                              className={`px-2 py-0.5 rounded-md text-[11px] border ${
-                                checked
-                                  ? 'bg-[#EEF4FF] border-[#2563EB] text-[#2563EB] font-medium'
-                                  : 'bg-slate-50 border-slate-200 text-slate-600'
-                              }`}
+                              className="h-7 px-2 rounded-lg border border-slate-200 bg-white text-slate-600 text-[11px] focus:outline-none focus:border-[#2563EB]"
                             >
-                              {opt.short}
-                            </button>
-                          );
-                        })}
+                              <option value="">添加语言</option>
+                              {TARGET_LANGUAGE_OPTIONS.filter((o) => !multiInputs.includes(o.code)).map(
+                                (opt) => (
+                                  <option key={opt.code} value={opt.code}>
+                                    {opt.label}
+                                  </option>
+                                )
+                              )}
+                            </select>
+                          )}
+                        </div>
                       </div>
+
+                      {/* Output Layout Mode */}
+                      <div className="flex items-center gap-2.5">
+                        <label className="text-[11px] font-medium text-slate-600 shrink-0">输出方式</label>
+                        <select
+                          value={multiOutputLayout}
+                          onChange={(e) => {
+                            const nextLayout = e.target.value as 'unified' | 'per-source';
+                            const nextMap = buildDefaultPerSourceTargets(
+                              multiInputs,
+                              note.perSourceTargets,
+                              multiTargets
+                            );
+                            saveLanguagePrefs({
+                              multiOutputLayout: nextLayout,
+                              perSourceTargets: nextMap,
+                            });
+                            onUpdateNote(note.id, (prev) => ({
+                              ...prev,
+                              multiOutputLayout: nextLayout,
+                              perSourceTargets: nextMap,
+                              updatedAt: Date.now(),
+                            }));
+                          }}
+                          className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-800 text-[11.5px] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB]"
+                        >
+                          <option value="unified">统一输出目标语言</option>
+                          <option value="per-source">按源语言配置目标</option>
+                        </select>
+                      </div>
+
+                      {multiOutputLayout === 'per-source' ? (
+                        <div className="space-y-2.5">
+                          <p className="text-[10.5px] text-slate-500 leading-relaxed">
+                            选择多种输入语言时，每种语言默认翻译为其余输入语言，仍可手动调整。
+                          </p>
+                          {multiInputs.map((src) => {
+                            const targetsForSrc = multiPerSourceTargets[src] || [];
+                            const availableForSrc = TARGET_LANGUAGE_OPTIONS.filter(
+                              (o) => o.code !== src && !targetsForSrc.includes(o.code)
+                            );
+                            return (
+                              <div
+                                key={src}
+                                className="rounded-xl bg-slate-50/80 border border-slate-200/75 p-2.5 space-y-1.5"
+                              >
+                                <div className="text-[11px] font-medium text-slate-700">
+                                  {getRecordLangLabel(src)} → 目标语言
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {targetsForSrc.map((tgt) => (
+                                    <span
+                                      key={tgt}
+                                      className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-white border border-blue-200/80 text-[#2563EB] font-medium text-[11px]"
+                                    >
+                                      {getRecordLangLabel(tgt)}
+                                      {targetsForSrc.length > 1 && (
+                                        <button
+                                          type="button"
+                                          aria-label={`移除${getRecordLangLabel(src)}目标${getRecordLangLabel(tgt)}`}
+                                          onClick={() => {
+                                            const nextList = targetsForSrc.filter((c) => c !== tgt);
+                                            const nextMap = { ...multiPerSourceTargets, [src]: nextList };
+                                            saveLanguagePrefs({ perSourceTargets: nextMap });
+                                            onUpdateNote(note.id, (prev) => ({
+                                              ...prev,
+                                              perSourceTargets: nextMap,
+                                              updatedAt: Date.now(),
+                                            }));
+                                          }}
+                                          className="text-blue-400 hover:text-blue-700"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </span>
+                                  ))}
+                                  {availableForSrc.length > 0 && (
+                                    <select
+                                      value=""
+                                      aria-label={`为${getRecordLangLabel(src)}添加目标语言`}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        if (!val) return;
+                                        const nextMap = {
+                                          ...multiPerSourceTargets,
+                                          [src]: [...targetsForSrc, val],
+                                        };
+                                        saveLanguagePrefs({ perSourceTargets: nextMap });
+                                        onUpdateNote(note.id, (prev) => ({
+                                          ...prev,
+                                          perSourceTargets: nextMap,
+                                          updatedAt: Date.now(),
+                                        }));
+                                      }}
+                                      className="h-7 px-2 rounded-lg border border-slate-200 bg-white text-slate-600 text-[11px] focus:outline-none focus:border-[#2563EB]"
+                                    >
+                                      <option value="">添加语言</option>
+                                      {availableForSrc.map((opt) => (
+                                        <option key={opt.code} value={opt.code}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {!note.onlySelectedInputLangs && (
+                            <div className="rounded-xl bg-slate-50/50 border border-dashed border-slate-200 p-2.5 space-y-1.5">
+                              <div className="text-[11px] font-medium text-slate-600">
+                                未匹配语言的默认目标
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {multiFallbackTargets.map((code) => (
+                                  <span
+                                    key={code}
+                                    className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-white border border-slate-200 text-slate-700 font-medium text-[11px]"
+                                  >
+                                    {getRecordLangLabel(code)}
+                                    {multiFallbackTargets.length > 1 && (
+                                      <button
+                                        type="button"
+                                        aria-label={`移除默认目标${getRecordLangLabel(code)}`}
+                                        onClick={() => {
+                                          const nextFallback = multiFallbackTargets.filter((c) => c !== code);
+                                          saveLanguagePrefs({ fallbackTargetLangs: nextFallback });
+                                          onUpdateNote(note.id, (prev) => ({
+                                            ...prev,
+                                            fallbackTargetLangs: nextFallback,
+                                            updatedAt: Date.now(),
+                                          }));
+                                        }}
+                                        className="text-slate-400 hover:text-slate-700"
+                                      >
+                                        <X className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </span>
+                                ))}
+                                {TARGET_LANGUAGE_OPTIONS.some((o) => !multiFallbackTargets.includes(o.code)) && (
+                                  <select
+                                    value=""
+                                    aria-label="添加默认目标语言"
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      if (!val) return;
+                                      const nextFallback = [...multiFallbackTargets, val];
+                                      saveLanguagePrefs({ fallbackTargetLangs: nextFallback });
+                                      onUpdateNote(note.id, (prev) => ({
+                                        ...prev,
+                                        fallbackTargetLangs: nextFallback,
+                                        updatedAt: Date.now(),
+                                      }));
+                                    }}
+                                    className="h-7 px-2 rounded-lg border border-slate-200 bg-white text-slate-600 text-[11px] focus:outline-none focus:border-[#2563EB]"
+                                  >
+                                    <option value="">添加语言</option>
+                                    {TARGET_LANGUAGE_OPTIONS.filter(
+                                      (o) => !multiFallbackTargets.includes(o.code)
+                                    ).map((opt) => (
+                                      <option key={opt.code} value={opt.code}>
+                                        {opt.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-medium text-slate-600">目标语言</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {multiTargets.map((code) => (
+                              <span
+                                key={code}
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-[#EEF4FF] border border-blue-200/80 text-[#2563EB] font-medium text-[11.5px]"
+                              >
+                                {getRecordLangLabel(code)}
+                                {multiTargets.length > 1 && (
+                                  <button
+                                    type="button"
+                                    aria-label={`移除目标${getRecordLangLabel(code)}`}
+                                    onClick={() => {
+                                      const nextTargets = multiTargets.filter((c) => c !== code);
+                                      saveLanguagePrefs({
+                                        targetLangs: nextTargets,
+                                        targetLang: nextTargets[0],
+                                      });
+                                      onUpdateNote(note.id, (prev) => ({
+                                        ...prev,
+                                        targetLangs: nextTargets,
+                                        targetLang: nextTargets[0],
+                                        updatedAt: Date.now(),
+                                      }));
+                                    }}
+                                    className="text-blue-400 hover:text-blue-700"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </span>
+                            ))}
+                            {TARGET_LANGUAGE_OPTIONS.some((o) => !multiTargets.includes(o.code)) && (
+                              <select
+                                value=""
+                                aria-label="添加目标语言"
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (!val) return;
+                                  const nextTargets = [...multiTargets, val];
+                                  saveLanguagePrefs({
+                                    targetLangs: nextTargets,
+                                    targetLang: nextTargets[0],
+                                  });
+                                  onUpdateNote(note.id, (prev) => ({
+                                    ...prev,
+                                    targetLangs: nextTargets,
+                                    targetLang: nextTargets[0],
+                                    updatedAt: Date.now(),
+                                  }));
+                                }}
+                                className="h-7 px-2 rounded-lg border border-slate-200 bg-white text-slate-600 text-[11px] focus:outline-none focus:border-[#2563EB]"
+                              >
+                                <option value="">添加语言</option>
+                                {TARGET_LANGUAGE_OPTIONS.filter((o) => !multiTargets.includes(o.code)).map(
+                                  (opt) => (
+                                    <option key={opt.code} value={opt.code}>
+                                      {opt.label}
+                                    </option>
+                                  )
+                                )}
+                              </select>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer select-none text-[11.5px]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(note.onlySelectedInputLangs)}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            saveLanguagePrefs({ onlySelectedInputLangs: checked });
+                            onUpdateNote(note.id, (prev) => ({
+                              ...prev,
+                              onlySelectedInputLangs: checked,
+                              updatedAt: Date.now(),
+                            }));
+                          }}
+                          className="w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                        />
+                        <span>仅翻译所选输入语言</span>
+                        <span
+                          title="开启后，识别到输入语言列表之外的语种时仅保留原文，不触发翻译。"
+                          className="inline-flex items-center text-slate-400 hover:text-slate-600"
+                        >
+                          <HelpCircle className="w-3.5 h-3.5" />
+                        </span>
+                      </label>
                     </div>
                   )}
 
                   {/* Translation-only settings hidden in transcribe-only mode */}
                   {!isTranscribeOnly && (
-                    <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <div className="pt-2.5 border-t border-slate-100 space-y-2">
                       <label className="flex items-center justify-between gap-2 cursor-pointer">
                         <span className="text-slate-700">转写区显示双语对照</span>
                         <input
@@ -1493,51 +2342,35 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     </div>
                   )}
 
-                  {/* Hotwords / Glossary */}
-                  <div className="pt-2 border-t border-slate-100 space-y-1">
-                    <div className="text-[10.5px] font-medium text-slate-500">热词与专业术语（逗号分隔）</div>
-                    <input
-                      type="text"
-                      value={glossaryDraft}
-                      onChange={(e) => setGlossaryDraft(e.target.value)}
-                      onBlur={() => {
-                        const hints = glossaryDraft
-                          .split(/[,，、]/)
-                          .map((s) => s.trim())
-                          .filter(Boolean);
-                        saveLanguagePrefs({ glossaryHints: hints });
-                        onUpdateNote(note.id, (prev) => ({
-                          ...prev,
-                          glossaryHints: hints,
-                          updatedAt: Date.now(),
-                        }));
-                      }}
-                      placeholder="如：VAMX，半导体，BOM"
-                      className="w-full h-7 px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] focus:outline-none focus:border-[#2563EB]"
-                    />
-                    <p className="text-[10px] text-slate-400">
-                      会中切换语言不会影响此前已生成的原文与译文。
-                    </p>
+                    </div>
+                    <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/60 shrink-0">
+                      <p className="text-[11px] text-slate-400">
+                        会中切换语言不会影响此前已生成的原文与译文。
+                      </p>
+                    </div>
                   </div>
-                </div>
+                </>
               )}
             </div>
           </div>
+          )}
 
-          {/* Right: Audio Player Toggle, Copy, Search, Live Green Waveform Pill [ ||||| v | ■ ] */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowAudioPlayer((v) => !v)}
-              title={showAudioPlayer ? '收起原始音视频播放器' : '展开原始音视频播放器'}
-              className={`h-8 w-8 rounded-full border flex items-center justify-center shadow-2xs transition-colors ${
-                showAudioPlayer || audioIsPlaying
-                  ? 'bg-[#EEF4FF] border-[#2563EB]/40 text-[#2563EB]'
-                  : 'bg-white border-slate-200/90 hover:bg-slate-50 text-slate-500'
-              }`}
-            >
-              <Headphones className="w-3.5 h-3.5" />
-            </button>
+          {/* Right: Copy, Search (+ Audio Player Toggle ONLY Post-Meeting, + Live Mic Controls ONLY In-Meeting) */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isPostMeeting && (
+              <button
+                type="button"
+                onClick={() => setShowAudioPlayer((v) => !v)}
+                title={showAudioPlayer ? '收起原始音视频播放器' : '展开原始音视频播放器'}
+                className={`h-8 w-8 rounded-full border flex items-center justify-center shadow-2xs transition-colors ${
+                  showAudioPlayer || audioIsPlaying
+                    ? 'bg-[#EEF4FF] border-[#2563EB]/40 text-[#2563EB]'
+                    : 'bg-white border-slate-200/90 hover:bg-slate-50 text-slate-500'
+                }`}
+              >
+                <Headphones className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={handleCopyActiveTab}
@@ -1566,7 +2399,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               <Search className="w-3.5 h-3.5" />
             </button>
 
-            {/* Granola Signature Green Live Waveform Pill + Transcription Settings Dropdown */}
+            {/* Live Recording & Mic Settings ONLY when In-Meeting (Forbidden Post-Meeting) */}
+            {!isPostMeeting && (
             <div className="relative flex items-center h-8 rounded-full bg-white border border-slate-200/90 shadow-2xs pl-2.5 pr-1 gap-1.5">
               <button
                 type="button"
@@ -1623,7 +2457,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 
               {/* Granola Screenshot 5: Transcription Settings Dropdown */}
               {showMicMenu && (
-                <div className="absolute right-0 top-10 w-[268px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_12px_40px_rgba(0,0,0,0.12)] py-2 z-50 text-xs">
+                <div className="absolute right-0 top-10 w-[268px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_12px_40px_rgba(0,0,0,0.12)] py-2 z-[60] text-xs">
                   <div className="px-3 pb-1.5 text-[10px] font-medium text-slate-400">转写与音频设置</div>
                   <button
                     type="button"
@@ -1767,17 +2601,6 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      audioFileRef.current?.click();
-                      setShowMicMenu(false);
-                    }}
-                    className="w-full px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-slate-400" />
-                    上传音视频文件转写
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
                       setShowTroubleshoot((v) => !v);
                       setShowMicMenu(false);
                     }}
@@ -1789,20 +2612,10 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     </span>
                     <ExternalLink className="w-3 h-3 text-slate-400" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleAddHighlight();
-                      setShowMicMenu(false);
-                    }}
-                    className="w-full px-3 py-1.5 hover:bg-slate-50 flex items-center gap-2 text-amber-700"
-                  >
-                    <Bookmark className="w-3.5 h-3.5" />
-                    标记当前时刻重点
-                  </button>
                 </div>
               )}
             </div>
+            )}
           </div>
         </div>
 
@@ -1863,8 +2676,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           </div>
         )}
 
-        {/* Collapsible Inline Original Audio Player Card */}
-        {(showAudioPlayer || audioIsPlaying) && (
+        {/* Collapsible Inline Original Audio Player Card (Post-Meeting Only) */}
+        {isPostMeeting && (showAudioPlayer || audioIsPlaying) && (
           <div className="rounded-xl border border-slate-200/80 bg-white px-4 py-3 space-y-2 shadow-2xs">
             {note.localAudioUrl && (
               <audio
@@ -1945,104 +2758,89 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           </div>
         )}
 
-        {/* TAB 1: My Notes — Distraction-Free Granola Writing Canvas */}
+        {/* TAB 1: My Notes — Minimal Open Canvas */}
         {activeTab === 'notes' && (
-          <div className="space-y-8 pt-1">
-            <textarea
-              ref={manualEditorRef}
-              value={note.manualNotes}
-              onChange={(e) =>
-                onUpdateNote(note.id, (prev) => ({
-                  ...prev,
-                  manualNotes: e.target.value,
-                  recoverySavedAt: formatNowHHMM(),
-                  updatedAt: Date.now(),
-                }))
-              }
-              placeholder="在这里随手记下你的想法、重点或问题..."
-              className="w-full min-h-[340px] text-[15px] leading-[1.85] text-slate-800 bg-transparent border-none resize-none focus:outline-none placeholder:text-slate-300"
-            />
+          <div className="pt-2 space-y-6">
+            <div className="group">
+              <textarea
+                ref={manualEditorRef}
+                value={note.manualNotes}
+                onChange={(e) =>
+                  onUpdateNote(note.id, (prev) => ({
+                    ...prev,
+                    manualNotes: e.target.value,
+                    recoverySavedAt: formatNowHHMM(),
+                    updatedAt: Date.now(),
+                  }))
+                }
+                placeholder="在这里记录你的笔记..."
+                className="w-full min-h-[420px] px-1 py-1 text-[15px] leading-[1.85] text-slate-800 bg-transparent border-none resize-none focus:outline-none placeholder:text-slate-400/80"
+              />
 
-            {/* Subtle Formatting Micro-Row */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200/70 text-[11px] text-slate-400">
-              <div className="flex items-center gap-1 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => appendManualMarkdown('## 标题\n')}
-                  className="px-2 py-1 rounded-md hover:bg-slate-200/60 hover:text-slate-800 font-semibold transition-colors"
-                >
-                  H2
-                </button>
-                <button
-                  type="button"
-                  onClick={() => appendManualMarkdown('- ')}
-                  className="px-2 py-1 rounded-md hover:bg-slate-200/60 hover:text-slate-800 inline-flex items-center gap-1 transition-colors"
-                >
-                  <ListIcon className="w-3 h-3" />
-                  列表
-                </button>
-                <button
-                  type="button"
-                  onClick={() => appendManualMarkdown('1. ')}
-                  className="px-2 py-1 rounded-md hover:bg-slate-200/60 hover:text-slate-800 inline-flex items-center gap-1 transition-colors"
-                >
-                  <ListOrdered className="w-3 h-3" />
-                  编号
-                </button>
-                <button
-                  type="button"
-                  onClick={() => appendManualMarkdown(`\n> [标记 ${formatClockMMSS(note.durationSec)}] `)}
-                  className="px-2 py-1 rounded-md hover:bg-amber-100/70 text-amber-700 inline-flex items-center gap-1 transition-colors"
-                >
-                  <Bookmark className="w-3 h-3" />
-                  插入时间戳
-                </button>
-              </div>
-              <span>独立保存 · AI 不会覆盖人工笔记</span>
-            </div>
-
-            {/* Highlights Section */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
-                  <Bookmark className="w-3.5 h-3.5 text-amber-500" />
-                  会中重点标记 ({note.highlights.length})
-                </h4>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={highlightNoteDraft}
-                    onChange={(e) => setHighlightNoteDraft(e.target.value)}
-                    placeholder="备注..."
-                    className="h-7 px-2.5 text-xs bg-white border border-slate-200 rounded-full w-36 focus:outline-none focus:border-slate-400"
-                  />
+              {/* Subtle Formatting Strip — Revealed Only on Focus/Hover */}
+              <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                <div className="flex items-center gap-0.5">
                   <button
                     type="button"
-                    onClick={() => handleAddHighlight()}
-                    className="h-7 px-3 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 text-[11px] font-medium"
+                    onClick={() => appendManualMarkdown('## 标题\n')}
+                    className="h-6 px-2 rounded-md hover:bg-slate-100 hover:text-slate-700 font-semibold transition-colors"
                   >
-                    添加标记
+                    H2
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => appendManualMarkdown('- ')}
+                    className="h-6 px-2 rounded-md hover:bg-slate-100 hover:text-slate-700 inline-flex items-center gap-1 transition-colors"
+                  >
+                    <ListIcon className="w-3 h-3" />
+                    列表
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => appendManualMarkdown('1. ')}
+                    className="h-6 px-2 rounded-md hover:bg-slate-100 hover:text-slate-700 inline-flex items-center gap-1 transition-colors"
+                  >
+                    <ListOrdered className="w-3 h-3" />
+                    编号
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => appendManualMarkdown(`\n> [标记 ${formatClockMMSS(note.durationSec)}] `)}
+                    className="h-6 px-2 rounded-md hover:bg-[#EEF4FF] hover:text-[#2563EB] inline-flex items-center gap-1 transition-colors"
+                  >
+                    <Bookmark className="w-3 h-3" />
+                    时间戳
                   </button>
                 </div>
+                <span className="text-[11px] text-slate-400/80">自动保存 · 不覆盖人工笔记</span>
               </div>
+            </div>
 
-              {note.highlights.length === 0 ? (
-                <div className="p-4 rounded-2xl border border-dashed border-slate-200 bg-white/70 text-xs text-slate-400 flex items-center justify-between gap-3">
-                  <span>暂无重点标记。在上方输入备注并点击「添加标记」，可在当前时间点打标并关联录音位置。</span>
+            {/* Highlights — Only Shown When Markers Exist */}
+            {note.highlights.length > 0 && (
+              <div className="pt-5 border-t border-slate-200/70 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
+                    <Bookmark className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>重点标记</span>
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      ({note.highlights.length})
+                    </span>
+                  </h4>
                 </div>
-              ) : (
+
                 <div className="space-y-2">
                   {note.highlights.map((h) => (
                     <div
                       key={h.id}
-                      className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200/60 text-xs space-y-1"
+                      className="px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70 text-xs space-y-1"
                     >
                       <div className="flex items-center justify-between">
                         <button
                           type="button"
                           onClick={() => seekToTimestamp(h.timestampSec)}
                           title="定位到对应录音时间"
-                          className="font-mono font-semibold text-amber-800 hover:text-[#2563EB] inline-flex items-center gap-1"
+                          className="font-mono font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1 tabular-nums"
                         >
                           <Play className="w-3 h-3" />
                           {h.timeLabel}
@@ -2064,59 +2862,177 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         )}
 
-        {/* TAB 2: Transcript & Original Media Assistant 5-View Parity */}
+        {/* TAB 2: Transcript — Live-only while recording/idle; full 5-view post-meeting */}
         {activeTab === 'transcript' && (
           <div className="space-y-4 pt-1">
-            {/* Restored Original 5 Sub-Tabs: 原文内容 | 区分发言人 | 发言人总结 | 重点 | 书面化整理 */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80">
-              <div className="flex items-center gap-5 overflow-x-auto">
-                {(
-                  [
-                    { id: 'content', label: '原文内容' },
-                    { id: 'diarization', label: '区分发言人' },
-                    { id: 'speaker-summary', label: '发言人总结' },
-                    { id: 'highlights', label: `重点${note.highlights.length > 0 ? ` (${note.highlights.length})` : ''}` },
-                    { id: 'polished', label: '书面化整理' },
-                  ] as const
-                ).map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => setTranscriptSubTab(st.id)}
-                    className={`relative pb-2.5 text-xs whitespace-nowrap transition-colors ${
-                      transcriptSubTab === st.id
-                        ? 'text-[#2563EB] font-semibold'
-                        : 'text-slate-500 hover:text-slate-900 font-medium'
-                    }`}
-                  >
-                    {st.label}
-                    {transcriptSubTab === st.id && (
-                      <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2563EB] rounded-full" />
-                    )}
-                  </button>
-                ))}
-              </div>
-              {!isTranscribeOnly && (transcriptSubTab === 'content' || transcriptSubTab === 'diarization') && (
-                <button
-                  type="button"
-                  onClick={() => setShowBilingual((v) => !v)}
-                  className={`mb-2 h-6 px-2 rounded-md text-[11px] font-medium border transition-colors ${
-                    showBilingual
-                      ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
-                      : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {showBilingual ? '隐藏译文' : '显示译文'}
-                </button>
-              )}
-            </div>
+            {isPostMeeting ? (
+              <div className="flex flex-col gap-2.5 border-b border-slate-200/80 pb-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-5 overflow-x-auto">
+                    {(
+                      [
+                        { id: 'content', label: '原文内容' },
+                        { id: 'diarization', label: '区分发言人' },
+                        { id: 'speaker-summary', label: '发言人总结' },
+                        { id: 'polished', label: '书面化整理' },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setTranscriptSubTab(st.id)}
+                        className={`relative pb-1.5 text-xs whitespace-nowrap transition-colors ${
+                          effectiveTranscriptSubTab === st.id
+                            ? 'text-[#2563EB] font-semibold'
+                            : 'text-slate-500 hover:text-slate-900 font-medium'
+                        }`}
+                      >
+                        {st.label}
+                        {effectiveTranscriptSubTab === st.id && (
+                          <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2563EB] rounded-full" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
 
-            {showSearchBar && (transcriptSubTab === 'content' || transcriptSubTab === 'diarization') && (
+                  {/* Post-Meeting Transcript Actions: Retranscribe & Retranslate */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (note.localAudioUrl) {
+                          showSelectionToast('请重新上传或选择原始音视频文件以重新转写');
+                        }
+                        audioFileRef.current?.click();
+                      }}
+                      title="上传音视频并重新转写"
+                      className="h-7 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      重新转写
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRetranslateAll()}
+                      disabled={retranslatingAll || note.rawTranscript.length === 0}
+                      title="将全部转写重新翻译为当前目标语言"
+                      className="h-7 px-2.5 rounded-lg bg-[#EEF4FF] border border-blue-200/80 hover:bg-blue-100 text-[#2563EB] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                    >
+                      <Languages className="w-3 h-3" />
+                      {retranslatingAll ? '翻译中...' : '重新翻译'}
+                    </button>
+                  </div>
+                </div>
+
+                {(effectiveTranscriptSubTab === 'content' || effectiveTranscriptSubTab === 'diarization') && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    {/* View Switcher: 双语对照 / 仅原文 / 仅译文 */}
+                    <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200/60">
+                      {(
+                        [
+                          { id: 'bilingual', label: '双语对照' },
+                          { id: 'source', label: '仅原文' },
+                          { id: 'target', label: '仅译文' },
+                        ] as const
+                      ).map((dm) => (
+                        <button
+                          key={dm.id}
+                          type="button"
+                          onClick={() => {
+                            setTranscriptDisplayMode(dm.id);
+                            setShowBilingual(dm.id !== 'source');
+                          }}
+                          className={`h-6 px-2.5 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                            transcriptDisplayMode === dm.id
+                              ? 'bg-white text-[#2563EB] shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {dm.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <select
+                        value={transcriptTargetLangFilter}
+                        onChange={(e) => setTranscriptTargetLangFilter(e.target.value)}
+                        aria-label="切换目标语言"
+                        className="h-7 px-2 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-700 focus:outline-none focus:border-[#2563EB]"
+                      >
+                        <option value="all">目标语言：全部已译</option>
+                        <option value="zh">中文</option>
+                        <option value="en">English</option>
+                        <option value="ja">日本語</option>
+                        <option value="ko">한국어</option>
+                        <option value="vi">Tiếng Việt</option>
+                        <option value="fr">Français</option>
+                        <option value="de">Deutsch</option>
+                        <option value="es">Español</option>
+                      </select>
+
+                      {filteredSegments.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={toggleSelectAllFiltered}
+                          className={`h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                            allFilteredSelected
+                              ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
+                              : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {allFilteredSelected ? '取消全选' : '全选'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <span
+                  className="text-xs font-medium text-slate-500"
+                  title="结束录音后将自动生成发言人总结、重点与书面化整理"
+                >
+                  {isTranscribeOnly ? '实时转写记录' : '实时转写与翻译记录'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {filteredSegments.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={toggleSelectAllFiltered}
+                      className={`h-6 px-2 rounded-md text-[11px] font-medium border transition-colors ${
+                        allFilteredSelected
+                          ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
+                          : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {allFilteredSelected ? '取消全选' : '全选'}
+                    </button>
+                  )}
+                  {!isTranscribeOnly && (
+                    <button
+                      type="button"
+                      onClick={() => setShowBilingual((v) => !v)}
+                      className={`h-6 px-2 rounded-md text-[11px] font-medium border transition-colors ${
+                        showBilingual
+                          ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
+                          : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {showBilingual ? '隐藏译文' : '显示译文'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showSearchBar && (effectiveTranscriptSubTab === 'content' || effectiveTranscriptSubTab === 'diarization') && (
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -2140,7 +3056,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             )}
 
             {/* SUB-VIEW: 发言人总结 */}
-            {transcriptSubTab === 'speaker-summary' && (
+            {effectiveTranscriptSubTab === 'speaker-summary' && (
               speakerSummaryList.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-400">
                   暂无发言人数据，开始录音或补充发言后将自动按发言人聚合要点。
@@ -2178,7 +3094,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             )}
 
             {/* SUB-VIEW: 重点（空状态也不隐藏添加入口） */}
-            {transcriptSubTab === 'highlights' && (
+            {effectiveTranscriptSubTab === 'highlights' && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -2234,7 +3150,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             )}
 
             {/* SUB-VIEW: 书面化整理 */}
-            {transcriptSubTab === 'polished' && (
+            {effectiveTranscriptSubTab === 'polished' && (
               polishedParagraphs.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-400">
                   暂无可整理的转写文本。
@@ -2262,36 +3178,68 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             )}
 
             {/* SUB-VIEW: 原文内容 & 区分发言人 */}
-            {(transcriptSubTab === 'content' || transcriptSubTab === 'diarization') && (
+            {(effectiveTranscriptSubTab === 'content' || effectiveTranscriptSubTab === 'diarization') && (
               filteredSegments.length === 0 && !interimText ? (
                 <div className="py-14 text-center text-xs text-slate-500 space-y-2">
                   <p>暂无语音转写内容</p>
-                  <p>点击右上方「开始」启动录音与实时转写，或在下方补充文字发言。</p>
+                  <p>
+                    {isPostMeeting
+                      ? '本条记录已结束且不允许继续录音；可点击上方「重新转写」上传音视频，或新建记录。'
+                      : '点击右上方「开始」启动录音与实时转写。'}
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-4">
-                {filteredSegments.map((seg) => (
-                  <div key={seg.id} className="group flex items-start gap-4">
-                    {/* Left Margin Timestamp — Click to seek audio player */}
-                    <button
-                      type="button"
-                      onClick={() => seekToTimestamp(seg.timestampSec)}
-                      title="点击定位到此时间点播放"
-                      className="w-11 shrink-0 pt-3 text-right text-[11px] font-mono text-slate-400 hover:text-[#2563EB] tabular-nums select-none transition-colors"
-                    >
-                      {seg.timeLabel}
-                    </button>
+                {filteredSegments.map((seg) => {
+                  const isSelected = selectedSegIds.includes(seg.id);
+                  const isSelfMic = isMyMicSegment(seg);
+                  const isRenamingThis = renamingSegId === seg.id;
+                  return (
+                  <div key={seg.id} className="group flex items-start gap-2.5 sm:gap-3">
+                    {/* Left Margin: Timestamp + Selection Checkbox */}
+                    <div className="w-[62px] shrink-0 pt-2.5 flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => seekToTimestamp(seg.timestampSec)}
+                        title="点击定位到此时间点播放"
+                        className="text-[11px] font-mono text-slate-400 hover:text-[#2563EB] tabular-nums select-none transition-colors"
+                      >
+                        {seg.timeLabel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectSeg(seg.id)}
+                        aria-label={isSelected ? '取消选中此段' : '选中此段'}
+                        aria-pressed={isSelected}
+                        className={`w-4 h-4 rounded-[5px] border flex items-center justify-center shrink-0 transition-all ${
+                          isSelected
+                            ? 'bg-[#2563EB] border-[#2563EB] text-white opacity-100'
+                            : selectedSegIds.length > 0
+                            ? 'bg-white border-slate-300 text-transparent hover:border-[#2563EB] opacity-100'
+                            : 'bg-white border-slate-300 text-transparent hover:border-[#2563EB] opacity-35 group-hover:opacity-100'
+                        }`}
+                      >
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      </button>
+                    </div>
 
-                    {/* Soft Warm-Stone Bubble */}
+                    {/* Soft Transcript Card with Selected Highlight & Mic Identity */}
                     <div
-                      className={`flex-1 min-w-0 rounded-2xl px-4 py-3 transition-colors ${
-                        seg.isHighlight
-                          ? 'bg-amber-50/70 border border-amber-200/80'
-                          : 'bg-[#F8FAFC] hover:bg-slate-100/80'
+                      onClick={(e) => {
+                        if (selectedSegIds.length > 0 && (e.target as HTMLElement).closest('button,input,textarea,form') === null) {
+                          toggleSelectSeg(seg.id);
+                        }
+                      }}
+                      className={`flex-1 min-w-0 rounded-2xl px-4 py-3 border transition-colors ${
+                        isSelected
+                          ? 'bg-[#EEF4FF]/65 border-[#2563EB]/45 shadow-2xs'
+                          : seg.isHighlight
+                          ? 'bg-amber-50/70 border-amber-200/80'
+                          : 'bg-[#F8FAFC] border-transparent hover:bg-slate-100/80'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        {renamingSpeaker === seg.speaker ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        {isRenamingThis ? (
                           <form
                             onSubmit={(e) => {
                               e.preventDefault();
@@ -2301,47 +3249,138 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                                 onUpdateNote(note.id, (prev) => ({
                                   ...prev,
                                   rawTranscript: prev.rawTranscript.map((s) =>
-                                    s.speaker === oldName ? { ...s, speaker: nextName } : s
+                                    s.speaker === oldName
+                                      ? {
+                                          ...s,
+                                          speaker: nextName,
+                                          speakerConfirmed: true,
+                                        }
+                                      : s
                                   ),
                                   updatedAt: Date.now(),
                                 }));
                               }
                               setRenamingSpeaker(null);
+                              setRenamingSegId(null);
                             }}
-                            className="flex items-center gap-1"
+                            className="flex flex-wrap items-center gap-1"
                           >
                             <input
                               type="text"
                               autoFocus
                               value={renamingSpeakerValue}
                               onChange={(e) => setRenamingSpeakerValue(e.target.value)}
-                              onBlur={() => setRenamingSpeaker(null)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Escape') setRenamingSpeaker(null);
+                                if (e.key === 'Escape') {
+                                  setRenamingSpeaker(null);
+                                  setRenamingSegId(null);
+                                }
                               }}
-                              className="h-5 px-1.5 text-[11px] bg-white border border-blue-400 rounded text-slate-800 focus:outline-none w-28"
+                              placeholder="输入发言人姓名"
+                              className="h-6 px-2 text-[11px] bg-white border border-blue-400 rounded-md text-slate-800 focus:outline-none w-32"
                             />
                             <button
-                              type="submit"
-                              onMouseDown={(e) => e.preventDefault()}
-                              className="h-5 px-1.5 rounded bg-[#2563EB] text-white text-[10px] font-medium"
+                              type="button"
+                              onClick={() => {
+                                const nextName = renamingSpeakerValue.trim();
+                                if (nextName) {
+                                  onUpdateNote(note.id, (prev) => ({
+                                    ...prev,
+                                    rawTranscript: prev.rawTranscript.map((s) =>
+                                      s.id === seg.id
+                                        ? {
+                                            ...s,
+                                            speaker: nextName,
+                                            speakerSource:
+                                              nextName === currentUserName ? 'my-mic' : 'manual',
+                                            speakerId:
+                                              nextName === currentUserName
+                                                ? 'self-mic'
+                                                : `named-${Date.now()}`,
+                                            speakerConfirmed: true,
+                                          }
+                                        : s
+                                    ),
+                                    updatedAt: Date.now(),
+                                  }));
+                                }
+                                setRenamingSpeaker(null);
+                                setRenamingSegId(null);
+                              }}
+                              className="h-6 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-medium"
                             >
-                              全改
+                              仅改此段
+                            </button>
+                            <button
+                              type="submit"
+                              className="h-6 px-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[10px] font-medium"
+                            >
+                              全部同名
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onUpdateNote(note.id, (prev) => ({
+                                  ...prev,
+                                  rawTranscript: prev.rawTranscript.map((s) =>
+                                    s.id === seg.id
+                                      ? {
+                                          ...s,
+                                          speaker: currentUserName,
+                                          speakerId: 'self-mic',
+                                          speakerSource: 'my-mic',
+                                          speakerConfirmed: true,
+                                        }
+                                      : s
+                                  ),
+                                  updatedAt: Date.now(),
+                                }));
+                                setRenamingSpeaker(null);
+                                setRenamingSegId(null);
+                              }}
+                              className="h-6 px-2 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-medium"
+                            >
+                              设为我
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingSpeaker(null);
+                                setRenamingSegId(null);
+                              }}
+                              className="h-6 px-1.5 rounded-md text-slate-400 hover:text-slate-700 text-[10px]"
+                            >
+                              取消
                             </button>
                           </form>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRenamingSpeaker(seg.speaker);
-                              setRenamingSpeakerValue(seg.speaker);
-                            }}
-                            title="点击全局重命名该发言人"
-                            className="text-[11px] font-medium text-slate-500 hover:text-[#2563EB] transition-colors text-left"
-                          >
-                            {seg.speaker}
-                            {seg.isEdited ? ' · 已修订' : ''}
-                          </button>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenamingSpeaker(seg.speaker);
+                                setRenamingSegId(seg.id);
+                                setRenamingSpeakerValue(seg.speaker);
+                              }}
+                              title="点击修改发言人名称（支持仅改此段或全局重命名）"
+                              className={`text-[11.5px] font-semibold transition-colors text-left inline-flex items-center gap-1 ${
+                                isSelfMic
+                                  ? 'text-emerald-700 hover:text-emerald-800'
+                                  : seg.speaker.startsWith('未知发言人')
+                                  ? 'text-slate-500 hover:text-[#2563EB]'
+                                  : 'text-slate-700 hover:text-[#2563EB]'
+                              }`}
+                            >
+                              <span>{seg.speaker}</span>
+                              {seg.isEdited ? <span className="font-normal text-slate-400">· 已修订</span> : null}
+                            </button>
+                            {isSelfMic && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/70 text-[10px] font-medium text-emerald-700">
+                                <Mic className="w-2.5 h-2.5" />
+                                我的麦克风
+                              </span>
+                            )}
+                          </div>
                         )}
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
@@ -2354,11 +3393,11 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedQuote(seg.sourceText);
+                              setSelectedSegIds([seg.id]);
                               setAskScope('selected');
                               setAskFocused(true);
                               setAskCardOpen(true);
-                              askInputRef.current?.focus();
+                              window.setTimeout(() => askInputRef.current?.focus(), 20);
                             }}
                             className="px-2 py-0.5 rounded-full text-[10px] text-[#2563EB] hover:bg-blue-50"
                           >
@@ -2366,7 +3405,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => insertIntoManualNotes(`> [${seg.timeLabel}] ${seg.speaker}: ${seg.sourceText}`)}
+                            onClick={() => insertIntoManualNotes(`> [${seg.timeLabel}] ${seg.speaker}${isSelfMic ? '（我的麦克风）' : ''}: ${seg.sourceText}`)}
                             className="px-2 py-0.5 rounded-full text-[10px] text-slate-600 hover:bg-white/80"
                           >
                             加入笔记
@@ -2418,19 +3457,113 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                             </button>
                           </div>
                         </div>
-                      ) : (
-                        <>
-                          <p className="text-[14px] leading-relaxed text-slate-800">{seg.sourceText}</p>
-                          {showBilingual && seg.translatedText && (
-                            <p className="text-xs leading-relaxed text-[#2563EB]/90 mt-1.5">
-                              {seg.translatedText}
-                            </p>
-                          )}
-                        </>
-                      )}
+                      ) : (() => {
+                        const effectiveMode = isPostMeeting
+                          ? transcriptDisplayMode
+                          : showBilingual && !isTranscribeOnly
+                          ? 'bilingual'
+                          : 'source';
+                        const allTransEntries =
+                          seg.translations && Object.keys(seg.translations).length > 0
+                            ? Object.entries(seg.translations).filter(
+                                ([code, text]) => Boolean(text) && code !== seg.lang
+                              )
+                            : [];
+                        const filteredTransEntries =
+                          transcriptTargetLangFilter === 'all'
+                            ? allTransEntries
+                            : allTransEntries.filter(([code]) => code === transcriptTargetLangFilter);
+                        const fallbackTranslated =
+                          transcriptTargetLangFilter === 'all'
+                            ? seg.translatedText
+                            : seg.translations?.[transcriptTargetLangFilter] || '';
+                        const hasTranslation = filteredTransEntries.length > 0 || Boolean(fallbackTranslated);
+
+                        if (effectiveMode === 'source') {
+                          return <p className="text-[14px] leading-relaxed text-slate-800">{seg.sourceText}</p>;
+                        }
+
+                        if (effectiveMode === 'target') {
+                          if (!hasTranslation) {
+                            return (
+                              <div className="space-y-1">
+                                <p className="text-[12px] text-slate-400">
+                                  {transcriptTargetLangFilter !== 'all'
+                                    ? `暂无${getRecordLangLabel(transcriptTargetLangFilter)}译文，可点击上方「重新翻译」`
+                                    : '暂无译文'}
+                                </p>
+                                <p className="text-[13px] text-slate-600">{seg.sourceText}</p>
+                              </div>
+                            );
+                          }
+                          return filteredTransEntries.length > 0 ? (
+                            <div className="space-y-2">
+                              {filteredTransEntries.map(([code, text]) => (
+                                <div key={code} className="space-y-0.5">
+                                  <div className="text-[10.5px] font-medium text-slate-400">
+                                    {getRecordLangLabel(code)}
+                                  </div>
+                                  <p className="text-[14px] leading-relaxed text-[#2563EB]">{text}</p>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[14px] leading-relaxed text-[#2563EB]">{fallbackTranslated}</p>
+                          );
+                        }
+
+                        if (translationMode === 'multilingual' && hasTranslation) {
+                          return (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5 items-start pt-0.5">
+                              <p className="text-[14px] leading-relaxed text-slate-800">{seg.sourceText}</p>
+                              <div className="space-y-2.5 md:pl-4 md:border-l md:border-slate-200/80">
+                                {filteredTransEntries.length > 0 ? (
+                                  filteredTransEntries.map(([code, text]) => (
+                                    <div key={code} className="space-y-0.5">
+                                      <div className="text-[10.5px] font-medium text-slate-400">
+                                        {getRecordLangLabel(code)}
+                                      </div>
+                                      <p className="text-[13px] leading-relaxed text-[#2563EB]">{text}</p>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <p className="text-[13px] leading-relaxed text-[#2563EB]">
+                                    {fallbackTranslated}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <>
+                            <p className="text-[14px] leading-relaxed text-slate-800">{seg.sourceText}</p>
+                            {hasTranslation && (
+                              filteredTransEntries.length > 0 ? (
+                                <div className="mt-1.5 space-y-1">
+                                  {filteredTransEntries.map(([code, text]) => (
+                                    <p key={code} className="text-xs leading-relaxed text-[#2563EB]/90">
+                                      <span className="text-[10px] text-slate-400 mr-1.5">
+                                        {getRecordLangLabel(code)}
+                                      </span>
+                                      {text}
+                                    </p>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-xs leading-relaxed text-[#2563EB]/90 mt-1.5">
+                                  {fallbackTranslated}
+                                </p>
+                              )
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
 
                 {/* Live Interim Speech & Animated Dots */}
                 {(interimText || isRecording) && (
@@ -2452,75 +3585,63 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               )
             )}
 
-            {/* Quiet Inline Supplemental Transcript Input */}
-            <div className="flex items-center gap-4 pt-2">
-              <div className="w-11 shrink-0" />
-              <div className="flex-1 flex items-center gap-2 border-b border-slate-200 focus-within:border-[#2563EB] transition-colors py-1.5">
-                <Plus className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <input
-                  type="text"
-                  value={manualUtterance}
-                  onChange={(e) => setManualUtterance(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleAddManualUtterance();
-                    }
-                  }}
-                  placeholder={
-                    note.enableLiveTranslation
-                      ? '补充一条发言记录，回车写入并自动翻译...'
-                      : '补充一条发言记录，回车写入转写流...'
-                  }
-                  className="flex-1 bg-transparent text-[13px] text-slate-700 placeholder:text-slate-400 focus:outline-none"
-                />
-                {manualUtterance.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => void handleAddManualUtterance()}
-                    className="h-6 px-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium shrink-0 transition-colors"
-                  >
-                    添加
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
         )}
 
         {/* TAB 3: AI Minutes & VAMX Full Post-Meeting Capabilities */}
         {activeTab === 'ai-minutes' && (
           <div className="space-y-4 pt-1">
-            {/* Template Toolbar */}
+            {!isPostMeeting ? (
+              <div className="rounded-2xl bg-white border border-slate-200/80 px-6 py-12 text-center space-y-2.5">
+                <div className="w-10 h-10 rounded-xl bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center mx-auto">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-semibold text-slate-900">
+                  会议结束后自动生成 AI 纪要
+                </div>
+                <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+                  当前处于「{recordStateInfo.label}」状态，你可以先专注记录笔记与查看实时转写。点击右上角「结束」后，系统会自动提炼标准纪要、行动事项与思维导图。
+                </p>
+              </div>
+            ) : (
+              <>
+            {note.aiStatus === 'generating-minutes' && (
+              <div className="rounded-xl bg-[#EEF4FF] border border-blue-200/70 px-4 py-2.5 text-xs text-[#2563EB] font-medium flex items-center gap-2">
+                <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
+                <span>会议已结束，正在自动生成 AI 纪要、行动事项与思维导图…</span>
+              </div>
+            )}
+            {/* Summary Template Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={() => setShowTemplateModal(true)}
-                  className="h-8 px-3 rounded-full bg-white border border-slate-200 hover:border-blue-300 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5"
+                  title="切换或管理总结模板"
+                  className="h-8 px-3 rounded-full bg-white border border-slate-200 hover:border-blue-300 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 transition-colors"
                 >
                   <Layers className="w-3.5 h-3.5 text-[#2563EB]" />
-                  {selectedTemplate?.name}
+                  <span>{selectedTemplate?.name || '通用纪要'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleGenerateAi('enhanced')}
-                  disabled={Boolean(aiGenLoading)}
-                  className="h-8 px-3 rounded-full bg-[#EEF4FF] text-[#2563EB] hover:bg-blue-100 text-xs font-semibold disabled:opacity-50"
+                  onClick={() =>
+                    handleGenerateAi(
+                      selectedTemplate?.id === 'tpl-enhanced-granola' ? 'enhanced' : 'minutes'
+                    )
+                  }
+                  disabled={Boolean(aiGenLoading) || note.aiStatus === 'generating-minutes'}
+                  className="h-8 px-3.5 rounded-full bg-[#2563EB] text-white hover:bg-[#1D4ED8] text-xs font-semibold disabled:opacity-50 transition-colors"
                 >
-                  {aiGenLoading === 'enhanced' ? '生成中...' : 'AI 增强笔记'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleGenerateAi('minutes')}
-                  disabled={Boolean(aiGenLoading)}
-                  className="h-8 px-3 rounded-full bg-[#2563EB] text-white hover:bg-[#1D4ED8] text-xs font-semibold disabled:opacity-50"
-                >
-                  {aiGenLoading === 'minutes' ? '生成中...' : '生成标准纪要'}
+                  {aiGenLoading === 'minutes' ||
+                  aiGenLoading === 'enhanced' ||
+                  note.aiStatus === 'generating-minutes'
+                    ? '生成中...'
+                    : '重新生成纪要'}
                 </button>
               </div>
 
-              {note.generatedVersions.length > 0 && (
+              {note.generatedVersions.length > 1 && (
                 <select
                   value={activeVersion?.id || ''}
                   onChange={(e) =>
@@ -2538,15 +3659,13 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               )}
             </div>
 
-            {/* Clean inline AI Sub-Tabs (no 更多视图 dropdown, no AICRM) */}
+            {/* Clean inline AI Sub-Tabs (no duplicate Enhanced Notes or Mind Map) */}
             <div className="flex items-center justify-between gap-2 overflow-x-auto">
               <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100/90 shrink-0">
                 {(
                   [
                     { id: 'minutes', label: '智能纪要' },
-                    { id: 'enhanced', label: '增强笔记' },
                     { id: 'actions', label: `行动事项 (${note.actionItems.length})` },
-                    { id: 'mindmap', label: '思维导图' },
                     { id: 'export', label: '导出' },
                   ] as const
                 ).map((sub) => (
@@ -2666,34 +3785,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 </div>
               ) : (
                 <div className="py-16 text-center text-xs text-slate-400">
-                  尚未生成智能会议纪要，点击上方「生成标准纪要」基于转写、人工笔记与重点标记生成。
-                </div>
-              )
-            )}
-
-            {aiSubTab === 'enhanced' && (
-              activeVersion ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-500">
-                      版本：{activeVersion.templateName} · 不覆盖原始人工笔记
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => copyText('enhanced', activeVersion.contentMarkdown)}
-                      className="h-7 px-3 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1"
-                    >
-                      {copiedId === 'enhanced' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                      复制 Markdown
-                    </button>
-                  </div>
-                  <div className="p-6 rounded-2xl bg-white border border-slate-200/80 text-sm text-slate-800 whitespace-pre-wrap leading-7">
-                    {activeVersion.contentMarkdown}
-                  </div>
-                </div>
-              ) : (
-                <div className="py-16 text-center text-xs text-slate-400">
-                  点击上方「AI 增强笔记」，系统将以你的人工笔记和重点标记为主骨架补全细节。
+                  尚未生成 AI 纪要，点击上方「重新生成纪要」即可基于当前模板、转写、人工笔记与重点标记生成。
                 </div>
               )
             )}
@@ -2850,27 +3942,6 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               </div>
             )}
 
-            {aiSubTab === 'mindmap' && (
-              note.mindMap ? (
-                <div className="bg-white rounded-2xl border border-slate-200/80 p-4">
-                  <MindMapRenderer root={note.mindMap} title={note.title} />
-                </div>
-              ) : (
-                <div className="py-12 text-center space-y-3 text-xs text-slate-400">
-                  <GitBranch className="w-8 h-8 mx-auto text-slate-300" />
-                  <p>尚未生成思维导图，点击下方按钮一键拆解会议结构。</p>
-                  <button
-                    type="button"
-                    onClick={() => handleGenerateAi('mindmap')}
-                    disabled={Boolean(aiGenLoading)}
-                    className="h-8 px-4 rounded-full bg-[#2563EB] text-white font-semibold"
-                  >
-                    生成会议思维导图
-                  </button>
-                </div>
-              )
-            )}
-
             {aiSubTab === 'export' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 {(
@@ -2897,12 +3968,195 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 ))}
               </div>
             )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: Top-Level Mind Map Tab (Post-Meeting) */}
+        {activeTab === 'mindmap' && (
+          <div className="space-y-4 pt-1">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+              <div className="text-xs font-medium text-slate-600 inline-flex items-center gap-1.5">
+                <GitBranch className="w-3.5 h-3.5 text-[#2563EB]" />
+                会议思维导图
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleGenerateAi('mindmap')}
+                disabled={Boolean(aiGenLoading)}
+                className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${aiGenLoading === 'mindmap' ? 'animate-spin' : ''}`} />
+                {aiGenLoading === 'mindmap'
+                  ? '生成中...'
+                  : note.mindMap
+                  ? '重新生成导图'
+                  : '生成思维导图'}
+              </button>
+            </div>
+
+            {note.mindMap ? (
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-4">
+                <MindMapRenderer root={note.mindMap} title={note.title} />
+              </div>
+            ) : (
+              <div className="py-14 text-center space-y-3 text-xs text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200">
+                <GitBranch className="w-8 h-8 mx-auto text-slate-300" />
+                <p>尚未生成思维导图，点击右上方「生成思维导图」一键拆解会议结构。</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 5: Top-Level Highlights Tab (Post-Meeting) */}
+        {activeTab === 'highlights' && (
+          <div className="space-y-4 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={highlightNoteDraft}
+                onChange={(e) => setHighlightNoteDraft(e.target.value)}
+                placeholder="输入重点备注..."
+                className="flex-1 min-w-[200px] h-9 px-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#2563EB]"
+              />
+              <button
+                type="button"
+                onClick={() => handleAddHighlight()}
+                className="h-9 px-4 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 text-xs font-medium shrink-0"
+              >
+                + 添加重点标记
+              </button>
+            </div>
+
+            {note.highlights.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-2xl bg-white/70">
+                暂无重点标记，可在上方添加或在「转写与翻译」中勾选重点段落标记。
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {note.highlights.map((h) => (
+                  <div
+                    key={h.id}
+                    className="p-4 rounded-2xl bg-white border border-slate-200/80 text-xs space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => seekToTimestamp(h.timestampSec)}
+                        className="font-mono font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1 tabular-nums"
+                      >
+                        <Play className="w-3 h-3" />
+                        {h.timeLabel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('transcript');
+                          setTranscriptSubTab('content');
+                          seekToTimestamp(h.timestampSec);
+                        }}
+                        className="text-[11px] text-[#2563EB] hover:underline"
+                      >
+                        跳转原文
+                      </button>
+                    </div>
+                    <div className="font-medium text-slate-900">{h.note}</div>
+                    {h.quote && <p className="text-slate-600 italic">「{h.quote}」</p>}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </main>
 
-      {/* Mathematically Centered Sticky Bottom Ask VAMX Command Bar */}
-      <div className="sticky bottom-5 px-6 pb-5 pt-2 pointer-events-none z-40">
+      {/* Mathematically Centered Sticky Bottom Selection Action Bar + Ask VAMX Command Bar */}
+      <div className="sticky bottom-5 px-6 pb-5 pt-2 pointer-events-none z-40 space-y-2.5">
+        {selectedSegments.length > 0 && (
+          <div className="pointer-events-auto mx-auto max-w-2xl flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-[#2563EB]/30 shadow-[0_12px_32px_rgba(37,99,235,0.14)] text-xs">
+            <span className="inline-flex items-center gap-1.5 pl-1 pr-2 font-semibold text-slate-900 whitespace-nowrap">
+              <span className="w-5 h-5 rounded-full bg-[#2563EB] text-white text-[11px] font-bold inline-flex items-center justify-center tabular-nums">
+                {selectedSegments.length}
+              </span>
+              <span>已选段</span>
+              {selectedSpeakerCount > 1 && (
+                <span className="text-[11px] font-normal text-slate-500">
+                  · {selectedSpeakerCount} 位发言人
+                </span>
+              )}
+            </span>
+
+            <span className="w-px h-4 bg-slate-200" />
+
+            <button
+              type="button"
+              onClick={toggleSelectAllFiltered}
+              className="h-7 px-2 rounded-full hover:bg-slate-100 text-slate-600 font-medium text-[11.5px] whitespace-nowrap"
+            >
+              {allFilteredSelected ? '取消全选' : '全选'}
+            </button>
+            <button
+              type="button"
+              onClick={handleBatchCopySelected}
+              className="h-7 px-2 rounded-full hover:bg-slate-100 text-slate-700 font-medium text-[11.5px] inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Copy className="w-3 h-3" />
+              复制
+            </button>
+            <button
+              type="button"
+              onClick={handleBatchHighlightSelected}
+              className="h-7 px-2 rounded-full hover:bg-amber-50 text-amber-700 font-medium text-[11.5px] inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Bookmark className="w-3 h-3" />
+              重点
+            </button>
+            <button
+              type="button"
+              onClick={handleBatchAddSelectedToNotes}
+              className="h-7 px-2 rounded-full hover:bg-slate-100 text-slate-700 font-medium text-[11.5px] inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <FileText className="w-3 h-3" />
+              加到笔记
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBatchTranslateSelected()}
+              disabled={batchTranslating}
+              className="h-7 px-2 rounded-full hover:bg-[#EEF4FF] text-[#2563EB] font-medium text-[11.5px] inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+            >
+              <Languages className="w-3 h-3" />
+              {batchTranslating ? '翻译中...' : '翻译'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAskSelectedSegments()}
+              className="h-7 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-[11.5px] inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <Sparkles className="w-3 h-3" />
+              问 Ask VAMX
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSegIds([]);
+                if (askScope === 'selected' && !selectedQuote) setAskScope('current');
+              }}
+              aria-label="取消选择"
+              className="h-7 w-7 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700 inline-flex items-center justify-center shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {selectionNotice && (
+          <div className="pointer-events-none mx-auto w-fit px-3 py-1 rounded-full bg-slate-900 text-white text-[11px] font-medium shadow-lg">
+            {selectionNotice}
+          </div>
+        )}
+
         <div
           className={`pointer-events-auto mx-auto bg-white transition-shadow duration-150 ${
             askExpanded ? 'max-w-4xl' : 'max-w-2xl'
@@ -3110,43 +4364,85 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           {/* Inline Recipe Chips (shown when focused or card open — Granola Screenshot 6 & 7) */}
           {(askFocused || askCardOpen) && (
             <div className={`${askCardOpen ? 'px-3.5 pt-2.5' : 'px-1'} space-y-1.5`}>
-              {askScope === 'selected' && selectedQuote && (
-                <div className="px-3 py-1.5 rounded-xl bg-blue-50/70 text-[11px] text-blue-800 flex items-center justify-between gap-2">
-                  <span className="truncate">选中引用：「{selectedQuote}」</span>
+              {((askScope === 'selected' && selectedSegments.length > 0) ||
+                (askScope === 'selected' && selectedQuote)) && (
+                <div className="px-2.5 py-1.5 rounded-xl bg-[#EEF4FF]/90 border border-blue-200/70 text-[11px] text-[#1D4ED8] flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    {selectedSegments.length > 0
+                      ? `问答范围：已选 ${selectedSegments.length} 段转写${selectedSpeakerCount > 1 ? `（${selectedSpeakerCount} 位发言人）` : ''}`
+                      : `选中引用：「${selectedQuote}」`}
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
                       setSelectedQuote('');
+                      setSelectedSegIds([]);
                       setAskScope('current');
                     }}
-                    className="text-blue-500 hover:underline shrink-0"
+                    className="text-blue-600 hover:underline shrink-0"
                   >
-                    清除
+                    清除范围
                   </button>
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {(showAllRecipes ? IN_MEETING_QUICK_COMMANDS : featuredRecipes).map((cmd) => (
+              {selectedSegments.length > 0 && askScope === 'selected' ? (
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <button
-                    key={cmd.id}
                     type="button"
                     disabled={askLoading}
-                    onClick={() => void handleAsk(cmd.prompt, cmd.label)}
+                    onClick={() =>
+                      void handleAsk('请总结当前选中的转写内容，提炼核心信息与结论。', '总结选中内容')
+                    }
+                    className="h-7 px-2.5 rounded-full bg-[#EEF4FF] hover:bg-blue-100 border border-blue-200/80 text-[11px] font-medium text-[#2563EB] transition-colors disabled:opacity-50"
+                  >
+                    总结选中内容
+                  </button>
+                  <button
+                    type="button"
+                    disabled={askLoading}
+                    onClick={() =>
+                      void handleAsk('请分析当前选中内容中各位发言人的核心观点、共识与分歧。', '观点分析')
+                    }
                     className="h-7 px-2.5 rounded-full bg-slate-50 hover:bg-[#EEF4FF] border border-slate-200/70 hover:border-blue-300 text-[11px] font-medium text-slate-600 hover:text-[#2563EB] transition-colors disabled:opacity-50"
                   >
-                    {cmd.label}
+                    观点分析
                   </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setShowAllRecipes((v) => !v)}
-                  className="h-7 px-2.5 rounded-full text-[11px] font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1"
-                >
-                  <LayoutGrid className="w-3 h-3" />
-                  {showAllRecipes ? '收起指令' : '全部指令'}
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    disabled={askLoading}
+                    onClick={() =>
+                      void handleAsk('请从当前选中内容中提取明确的待办事项、负责人与时间节点。', '提取待办')
+                    }
+                    className="h-7 px-2.5 rounded-full bg-slate-50 hover:bg-[#EEF4FF] border border-slate-200/70 hover:border-blue-300 text-[11px] font-medium text-slate-600 hover:text-[#2563EB] transition-colors disabled:opacity-50"
+                  >
+                    提取待办
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(showAllRecipes ? IN_MEETING_QUICK_COMMANDS : featuredRecipes).map((cmd) => (
+                    <button
+                      key={cmd.id}
+                      type="button"
+                      disabled={askLoading}
+                      onClick={() => void handleAsk(cmd.prompt, cmd.label)}
+                      className="h-7 px-2.5 rounded-full bg-slate-50 hover:bg-[#EEF4FF] border border-slate-200/70 hover:border-blue-300 text-[11px] font-medium text-slate-600 hover:text-[#2563EB] transition-colors disabled:opacity-50"
+                    >
+                      {cmd.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setShowAllRecipes((v) => !v)}
+                    className="h-7 px-2.5 rounded-full text-[11px] font-medium text-slate-500 hover:text-slate-900 inline-flex items-center gap-1"
+                  >
+                    <LayoutGrid className="w-3 h-3" />
+                    {showAllRecipes ? '收起指令' : '全部指令'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -3177,7 +4473,11 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     askInputRef.current?.blur();
                   }
                 }}
-                placeholder="向 Ask VAMX 提问任何内容..."
+                placeholder={
+                  selectedSegments.length > 0 && askScope === 'selected'
+                    ? `基于已选 ${selectedSegments.length} 段转写向 Ask VAMX 提问...`
+                    : '向 Ask VAMX 提问任何内容...'
+                }
                 className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none min-w-0"
               />
 
@@ -3201,13 +4501,23 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     <Mail className="w-3 h-3 text-slate-500" />
                     撰写跟进邮件
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleAsk('我刚刚错过了什么？请总结最近几分钟的核心讨论。', '我错过了什么')}
-                    className="hidden sm:inline-flex h-8 px-3 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-medium text-slate-600 whitespace-nowrap items-center"
-                  >
-                    我错过了什么
-                  </button>
+                  {isPostMeeting ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleAsk('请提炼本次记录的核心结论、待办事项及负责人。', '提取核心结论')}
+                      className="hidden sm:inline-flex h-8 px-3 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-medium text-slate-600 whitespace-nowrap items-center"
+                    >
+                      提取核心结论
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleAsk('我刚刚错过了什么？请总结最近几分钟的核心讨论。', '我错过了什么')}
+                      className="hidden sm:inline-flex h-8 px-3 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-medium text-slate-600 whitespace-nowrap items-center"
+                    >
+                      我错过了什么
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="flex items-center gap-1 shrink-0">
@@ -3259,7 +4569,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     >
                       <Send className="w-3 h-3" />
                     </button>
-                  ) : (
+                  ) : !isPostMeeting ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -3276,7 +4586,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     >
                       <Mic className="w-3.5 h-3.5" />
                     </button>
-                  )}
+                  ) : null}
                 </div>
               )}
             </div>
@@ -3284,7 +4594,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         </div>
       </div>
 
-      {/* Template Catalog Modal (10,000+ Industry + Custom Templates) */}
+      {/* Summary Templates Modal */}
       {showTemplateModal && (
         <TemplateCatalogModal
           isOpen={showTemplateModal}
@@ -3295,6 +4605,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             setShowTemplateModal(false);
           }}
           onCreateCustomTemplate={onCreateCustomTemplate}
+          onUpdateCustomTemplate={onUpdateCustomTemplate}
+          onDeleteCustomTemplate={onDeleteCustomTemplate}
           onClose={() => setShowTemplateModal(false)}
         />
       )}
@@ -3390,13 +4702,14 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         </div>
       )}
 
-      {/* Opt-in Meeting Collaboration Drawer (no second record created) */}
+      {/* Opt-in Meeting Collaboration Drawer / Read-Only Historical Members Drawer */}
       <RecordCollaborationDrawer
         isOpen={showCollabDrawer}
         note={note}
         linkedRoom={linkedRoom}
+        readOnly={isPostMeeting}
         onClose={() => setShowCollabDrawer(false)}
-        onEnableCollaboration={(mode) => onEnableCollaboration?.(note.id, mode)}
+        onEnableCollaboration={(mode, options) => onEnableCollaboration?.(note.id, mode, options)}
         onUpdateRoom={(roomId, updater) => onUpdateRoom?.(roomId, updater)}
         onEndCollaboration={() => {
           onEndCollaboration?.(note.id);
@@ -3405,7 +4718,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         onOpenFullBooth={onOpenFullBooth}
       />
 
-      {/* Unified Subtitle Overlay (source / target / bilingual / focus / projection) */}
+      {/* Unified Subtitle Overlay (In-Meeting Only) */}
+      {!isPostMeeting && (
       <SubtitleOverlayModal
         isOpen={Boolean(subtitleOverlayMode)}
         note={note}
@@ -3421,6 +4735,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         onChangeMode={(m) => setSubtitleOverlayMode(m)}
         onClose={() => setSubtitleOverlayMode(null)}
       />
+      )}
     </div>
   );
 };

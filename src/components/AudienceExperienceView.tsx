@@ -1481,11 +1481,50 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                   </div>
                 )}
               </>
+            ) : room.aiVoiceBroadcastEnabled ? (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100/80 rounded-lg">
+                  {[
+                    { id: 'interpreted', label: `AI 译音广播 (${activeAudienceSubLabel})` },
+                    { id: 'original', label: `会议原声 (${room.sourceLang})` },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleModeSwitch(m.id as ListenMode)}
+                      className={`h-8 text-xs font-medium rounded-md transition-colors truncate px-1.5 ${
+                        listenMode === m.id
+                          ? 'bg-white text-[#2563EB] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-slate-500 mb-1">
+                    <span className="inline-flex items-center gap-1">
+                      <Volume2 className="w-3.5 h-3.5 text-slate-400" />
+                      收听音量（{listenMode === 'interpreted' ? 'AI 译音广播' : '会议原声'}）
+                    </span>
+                    <span className="font-mono">{masterVolume}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={masterVolume}
+                    onChange={(e) => setMasterVolume(Number(e.target.value))}
+                    className="w-full accent-[#2563EB]"
+                  />
+                </div>
+              </div>
             ) : (
               <div className="space-y-2">
                 <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between text-[11px] text-slate-600">
-                  <span>声道模式 · 会议原声直出</span>
-                  <span className="text-slate-400">可切换下方字幕语言</span>
+                  <span>AI 字幕翻译 · 会议原声直出</span>
+                  <span className="text-slate-400">未开启译音广播</span>
                 </div>
                 <div>
                   <div className="flex justify-between text-[11px] text-slate-500 mb-1">

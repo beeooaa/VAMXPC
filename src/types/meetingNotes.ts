@@ -29,6 +29,9 @@ export type MeetingAiStatus =
 export interface MeetingTranscriptSegment {
   id: string;
   speaker: string;
+  speakerId?: string;
+  speakerSource?: 'my-mic' | 'system-audio' | 'manual' | 'file';
+  speakerConfirmed?: boolean;
   timeLabel: string;
   timestampSec: number;
   lang: string;
@@ -176,6 +179,11 @@ export interface MeetingNoteRecord {
   /** Unified language mode inside the single record workspace */
   translationMode?: TranslationMode;
   bilingualPair?: [string, string];
+  multiInputLangs?: string[];
+  multiOutputLayout?: 'unified' | 'per-source';
+  perSourceTargets?: Record<string, string[]>;
+  fallbackTargetLangs?: string[];
+  onlySelectedInputLangs?: boolean;
   targetLangs?: string[];
   autoReadTts?: boolean;
   ttsRate?: number;
@@ -234,7 +242,8 @@ export interface MeetingTemplateItem {
     | '自定义';
   description: string;
   promptInstruction: string;
-  usageCount: string;
+  usageCount?: string;
+  isRecommended?: boolean;
   isCustom?: boolean;
 }
 

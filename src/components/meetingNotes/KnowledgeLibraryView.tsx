@@ -102,7 +102,7 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({
         starred: false,
         tags: [r.status, `${r.sourceLang}→${r.targetLang}`],
         kind: 'room',
-        folderId: 'folder-meeting',
+        folderId: 'folder-interp',
         lang: r.sourceLang,
       }));
 

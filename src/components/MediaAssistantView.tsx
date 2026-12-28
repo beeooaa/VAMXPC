@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   AlignCenter,
   AlignLeft,
   Bold,
@@ -12,19 +13,23 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   FileAudio,
   FileText,
   Folder,
+  Globe,
   Italic,
   LayoutGrid,
   Link2,
   List,
   ListOrdered,
+  MessageSquare,
   Mic,
   MoreHorizontal,
   Pause,
   Play,
   Redo2,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Search,
@@ -57,8 +62,11 @@ interface MediaAssistantViewProps {
   folders: MediaFolder[];
   items: MediaTranscriptItem[];
   meetingNotes?: MeetingNoteRecord[];
+  activeRecordingNoteId?: string | null;
   templates?: MeetingTemplateItem[];
   onCreateCustomTemplate?: (tpl: MeetingTemplateItem) => void;
+  onUpdateCustomTemplate?: (tpl: MeetingTemplateItem) => void;
+  onDeleteCustomTemplate?: (templateId: string) => void;
   availableMinutes: number;
   linkedNoteIds?: Record<string, string>;
   initialSelectedItemId?: string | null;
@@ -82,18 +90,30 @@ interface MediaAssistantViewProps {
     folderId: string;
     fileName: string;
     durationSec: number;
-    sourceType: 'local' | 'link' | 'recording';
+    sourceType: 'local' | 'link' | 'recording' | 'comment';
     sourceUrl?: string;
     sampleText?: string;
+    comments?: MediaTranscriptItem['comments'];
     linkOptions?: MediaTranscriptItem['linkOptions'];
   }) => { ok: boolean; error?: string };
   onGoToPricing: () => void;
 }
 
+function isAbnormalDuration(sec: number): boolean {
+  return !Number.isFinite(sec) || sec <= 0 || sec > 12 * 3600;
+}
+
 function formatDurationLabel(sec: number): string {
-  const safe = Math.max(1, Math.floor(sec));
-  const m = Math.floor(safe / 60);
+  if (!Number.isFinite(sec) || sec <= 0) return '时长异常';
+  const safe = Math.floor(sec);
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
   const s = safe % 60;
+  if (h > 0) {
+    if (m === 0 && s === 0) return `${h}时`;
+    if (s === 0) return `${h}时${m}分`;
+    return `${h}时${m}分${s}秒`;
+  }
   if (m === 0) return `${s}秒`;
   if (s === 0) return `${m}分`;
   return `${m}分${s}秒`;
@@ -120,21 +140,116 @@ function getDateGroupLabel(dateStr?: string): '今天' | '昨天' | '更早' {
   return '更早';
 }
 
+type DetectedPlatform = 'youtube' | 'bilibili' | 'douyin' | 'facebook' | 'twitter' | 'generic';
+
+function detectMediaPlatform(item: MediaTranscriptItem): DetectedPlatform {
+  const hint = `${item.sourceUrl || ''} ${item.fileName || ''} ${item.title || ''}`.toLowerCase();
+  if (/(youtube\.com|youtu\.be|youtube_|油管)/i.test(hint)) return 'youtube';
+  if (/(bilibili\.com|b23\.tv|b站)/i.test(hint)) return 'bilibili';
+  if (/(douyin\.com|tiktok\.com|v\.douyin|抖音)/i.test(hint)) return 'douyin';
+  if (/(facebook\.com|fb\.watch|fb\.com)/i.test(hint)) return 'facebook';
+  if (/(twitter\.com|x\.com)/i.test(hint)) return 'twitter';
+  return 'generic';
+}
+
+const PlatformGlyph: React.FC<{ platform: DetectedPlatform }> = ({ platform }) => {
+  switch (platform) {
+    case 'youtube':
+      return (
+        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+          <rect x="1" y="3" width="14" height="10" rx="2.6" fill="#EF4444" />
+          <path d="M6.6 5.6L10.8 8L6.6 10.4V5.6Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'bilibili':
+      return (
+        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+          <rect x="1.5" y="4" width="13" height="9.2" rx="2.4" fill="#FB7299" />
+          <path d="M5.2 2.3L7 4M10.8 2.3L9 4" stroke="#FB7299" strokeWidth="1.2" strokeLinecap="round" />
+          <rect x="4.7" y="7.4" width="1.8" height="2.4" rx="0.8" fill="#FFFFFF" />
+          <rect x="9.5" y="7.4" width="1.8" height="2.4" rx="0.8" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'douyin':
+      return (
+        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#18181B" />
+          <path
+            d="M9.6 4.1V9.3a2.2 2.2 0 1 1-1.5-2.1"
+            stroke="#FFFFFF"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+          <path d="M9.6 4.6c.4 1.1 1.2 1.7 2.2 1.8" stroke="#22D3EE" strokeWidth="1.2" strokeLinecap="round" fill="none" />
+        </svg>
+      );
+    case 'facebook':
+      return (
+        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#1877F2" />
+          <path
+            d="M9.3 13V8.6h1.5l.25-1.75H9.3V5.75c0-.5.16-.85.88-.85h.92V3.33a11 11 0 0 0-1.36-.08c-1.35 0-2.27.82-2.27 2.33v1.27H5.95V8.6h1.52V13H9.3Z"
+            fill="#FFFFFF"
+          />
+        </svg>
+      );
+    case 'twitter':
+      return (
+        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#0F172A" />
+          <path
+            d="M4.2 4.1h2l2.1 2.9 2.4-2.9h1.1L8.9 7.6 12 11.9H10L7.7 8.8 5.1 11.9H4l3.1-3.7L4.2 4.1Z"
+            fill="#FFFFFF"
+          />
+        </svg>
+      );
+    default:
+      return <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
+  }
+};
+
+function formatDisplayTitle(item: MediaTranscriptItem): { title: string; rawFileHint?: string } {
+  if (item.title && item.title.trim()) {
+    return { title: item.title.trim() };
+  }
+  const name = item.fileName.trim();
+  const compactMatch = name.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\.[a-z0-9]+$/i);
+  if (compactMatch) {
+    const [, , mo, d, h, mi] = compactMatch;
+    return { title: `录音 · ${Number(mo)}月${Number(d)}日 ${h}:${mi}`, rawFileHint: name };
+  }
+  const sepMatch = name.match(/^(\d{4})[-_](\d{2})[-_](\d{2})[ T_](\d{2})[-_:](\d{2})(?:[-_:](\d{2}))?\.[a-z0-9]+$/i);
+  if (sepMatch) {
+    const [, , mo, d, h, mi] = sepMatch;
+    return { title: `录音 · ${Number(mo)}月${Number(d)}日 ${h}:${mi}`, rawFileHint: name };
+  }
+  return { title: name };
+}
+
 function getMediaSourceLabel(item: MediaTranscriptItem, isLinked: boolean): string {
+  if (item.sourceType === 'comment') return '下载评论';
   if (item.sourceType === 'link') return '链接导入';
-  if (item.sourceType === 'recording') return isLinked ? 'PC记录' : '本地导入';
+  if (item.sourceType === 'recording') return isLinked ? 'PC记录' : '录音导入';
   return '本地导入';
 }
 
-function getMediaAiStatus(item: MediaTranscriptItem): { label: string; colorClass: string } {
-  if (item.status === '转录中') return { label: '转写中', colorClass: 'text-amber-600' };
+function getMediaAiStatus(item: MediaTranscriptItem): {
+  label: string;
+  colorClass: string;
+  dotClass: string;
+} {
+  if (item.status === '转录中') {
+    return { label: '转写中', colorClass: 'text-amber-600', dotClass: 'bg-amber-500 animate-pulse' };
+  }
   if (item.enhancedMarkdown || item.polishedArticle) {
-    return { label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium' };
+    return { label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
   }
   if (item.fullTranscript && item.fullTranscript.trim().length > 0) {
-    return { label: '已转写', colorClass: 'text-emerald-700' };
+    return { label: '已转写', colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
   }
-  return { label: '待转写', colorClass: 'text-slate-400' };
+  return { label: '待转写', colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
 }
 
 function getNoteSourceLabel(note: MeetingNoteRecord): string {
@@ -156,23 +271,27 @@ function getNoteSourceLabel(note: MeetingNoteRecord): string {
   }
 }
 
-function getNoteAiStatus(note: MeetingNoteRecord): { label: string; colorClass: string } {
+function getNoteAiStatus(note: MeetingNoteRecord): {
+  label: string;
+  colorClass: string;
+  dotClass: string;
+} {
   if (note.recordingState === 'recording') {
-    return { label: '转写中', colorClass: 'text-emerald-700 font-medium' };
+    return { label: '转写中', colorClass: 'text-emerald-700 font-medium', dotClass: 'bg-emerald-500 animate-pulse' };
   }
   if (note.recordingState === 'paused') {
-    return { label: '已暂停', colorClass: 'text-amber-700 font-medium' };
+    return { label: '已暂停', colorClass: 'text-amber-700 font-medium', dotClass: 'bg-amber-500' };
   }
   if (note.isPureTextNote || note.source === 'text-note') {
-    return { label: '已保存', colorClass: 'text-slate-500' };
+    return { label: '已保存', colorClass: 'text-slate-500', dotClass: 'bg-slate-400' };
   }
   if (note.generatedVersions.length > 0) {
-    return { label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium' };
+    return { label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
   }
   if (note.rawTranscript.length > 0) {
-    return { label: '已转写', colorClass: 'text-emerald-700' };
+    return { label: '已转写', colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
   }
-  return { label: '待转写', colorClass: 'text-slate-400' };
+  return { label: '待转写', colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
 }
 
 const DETAIL_TABS: Array<{ key: DetailSectionKey; label: string }> = [
@@ -188,8 +307,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   folders,
   items,
   meetingNotes = [],
+  activeRecordingNoteId,
   templates = INITIAL_MEETING_TEMPLATES,
   onCreateCustomTemplate,
+  onUpdateCustomTemplate,
+  onDeleteCustomTemplate,
   availableMinutes,
   linkedNoteIds,
   initialSelectedItemId,
@@ -220,6 +342,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     onSelectFolderId?.(fid);
   };
   const [searchQuery, setSearchQuery] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'meeting' | 'link' | 'comment' | 'local'>('all');
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(10);
@@ -230,11 +354,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renamingValue, setRenamingValue] = useState('');
 
-  const [importModalType, setImportModalType] = useState<'local' | 'link' | 'recording' | null>(null);
+  const [importModalType, setImportModalType] = useState<'local' | 'link' | 'comment' | 'recording' | null>(null);
   const [importFileName, setImportFileName] = useState('跨国项目周例会录音.mp3');
-  const [importUrl, setImportUrl] = useState('https://meeting.vamx.ai/rec/20261123');
+  const [importUrl, setImportUrl] = useState('');
   const [importDurationSec, setImportDurationSec] = useState<number>(325);
-  const [importFolderId, setImportFolderId] = useState<string>('folder-meeting');
+  const [importFolderId, setImportFolderId] = useState<string>('folder-product');
   const [importLinkLang, setImportLinkLang] = useState<string>('auto');
   const [importDiarize, setImportDiarize] = useState<boolean>(true);
   const [importDownloadComments, setImportDownloadComments] = useState<boolean>(false);
@@ -415,6 +539,10 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       if (selectedFolderId !== 'folder-all' && it.folderId !== selectedFolderId) {
         return false;
       }
+      if (sourceFilter === 'meeting') return false;
+      if (sourceFilter === 'link' && it.sourceType !== 'link') return false;
+      if (sourceFilter === 'comment' && it.sourceType !== 'comment') return false;
+      if (sourceFilter === 'local' && it.sourceType !== 'local' && it.sourceType !== 'recording') return false;
       if (!q) return true;
       return (
         it.fileName.toLowerCase().includes(q) ||
@@ -423,12 +551,13 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
         it.fullTranscript.toLowerCase().includes(q)
       );
     });
-  }, [visibleItems, selectedFolderId, searchQuery]);
+  }, [visibleItems, selectedFolderId, searchQuery, sourceFilter]);
 
   const filteredMeetingOnlyNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return unifiedMeetingOnlyNotes.filter((n) => {
       if (selectedFolderId !== 'folder-all' && n.folderId !== selectedFolderId) return false;
+      if (sourceFilter !== 'all' && sourceFilter !== 'meeting') return false;
       if (!q) return true;
       return (
         n.title.toLowerCase().includes(q) ||
@@ -440,7 +569,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
         )
       );
     });
-  }, [unifiedMeetingOnlyNotes, selectedFolderId, searchQuery]);
+  }, [unifiedMeetingOnlyNotes, selectedFolderId, searchQuery, sourceFilter]);
 
   // Unify both media files and (when opted in) meeting-only notes into one consistent list
   type UnifiedEntry =
@@ -486,7 +615,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedFolderId, searchQuery, pageSize]);
+  }, [selectedFolderId, searchQuery, sourceFilter, pageSize]);
 
   useEffect(() => {
     if (currentPage > totalPages) {
@@ -705,17 +834,33 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     }
   };
 
-  const handleOpenImport = (type: 'local' | 'link' | 'recording') => {
+  const handleOpenImport = (type: 'local' | 'link' | 'comment' | 'recording') => {
     resetModalRecording();
     setImportError(null);
     setImportModalType(type);
-    setImportFolderId(selectedFolderId === 'folder-all' ? 'folder-meeting' : selectedFolderId);
+    setImportFolderId(selectedFolderId === 'folder-all' ? 'folder-product' : selectedFolderId);
     if (type === 'local') {
-      setImportFileName('2026_11_23_供应链同步录音.mp3');
+      setImportFileName('');
+      setImportUrl('');
+      setImportDiarize(false);
+      setImportLinkLang('auto');
       setImportDurationSec(325);
     } else if (type === 'link') {
-      setImportFileName('海防仓在线会议回放链接.mp4');
-      setImportDurationSec(740);
+      setImportFileName('');
+      setImportUrl('');
+      setImportDiarize(false);
+      setImportDownloadComments(false);
+      setImportDownloadAudio(true);
+      setImportLinkLang('auto');
+      setImportDurationSec(600);
+    } else if (type === 'comment') {
+      setImportFileName('');
+      setImportUrl('');
+      setImportDiarize(false);
+      setImportDownloadComments(true);
+      setImportDownloadAudio(false);
+      setImportLinkLang('auto');
+      setImportDurationSec(600);
     } else {
       const now = new Date();
       const pad = (n: number) => String(n).padStart(2, '0');
@@ -748,9 +893,30 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const handleConfirmImport = (e: React.FormEvent) => {
     e.preventDefault();
     setImportError(null);
+    const cleanUrl = importUrl.trim();
+    if ((importModalType === 'link' || importModalType === 'comment') && !cleanUrl) {
+      setImportError(
+        importModalType === 'comment'
+          ? '请输入 YouTube 平台音视频链接地址'
+          : '请输入音视频链接地址'
+      );
+      return;
+    }
+    const deriveUrlTitle = (urlStr: string) => {
+      try {
+        const u = new URL(urlStr);
+        if (/(?:youtube\.com|youtu\.be)/i.test(u.hostname)) {
+          const vid = u.searchParams.get('v') || u.pathname.replace('/', '');
+          return vid ? `YouTube_${vid}.mp4` : 'YouTube音视频导入.mp4';
+        }
+        return `${u.hostname.replace(/^www\./, '')}_${Date.now().toString().slice(-4)}.mp4`;
+      } catch {
+        return importModalType === 'comment' ? 'YouTube音视频导入.mp4' : '在线音视频链接.mp4';
+      }
+    };
     const finalName =
-      importModalType === 'link'
-        ? importFileName.trim() || importUrl.trim() || '在线音视频链接.mp4'
+      importModalType === 'link' || importModalType === 'comment'
+        ? importFileName.trim() || deriveUrlTitle(cleanUrl)
         : importFileName.trim() || '新导入音频.mp3';
 
     const res = onTranscribeImport({
@@ -758,13 +924,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       fileName: finalName,
       durationSec: Math.max(1, importDurationSec),
       sourceType: importModalType || 'local',
-      sourceUrl: importModalType === 'link' ? importUrl.trim() : undefined,
+      sourceUrl:
+        importModalType === 'link' || importModalType === 'comment' ? cleanUrl : undefined,
       linkOptions:
-        importModalType === 'link'
+        importModalType === 'link' || importModalType === 'comment'
           ? {
               targetLang: importLinkLang,
               diarize: importDiarize,
-              downloadComments: importDownloadComments,
+              downloadComments: importModalType === 'comment' ? importDownloadComments : false,
               downloadAudio: importDownloadAudio,
             }
           : undefined,
@@ -942,6 +1109,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
           onSelectItem={(id) => setActiveDetailId(id)}
           onUpdateItem={onUpdateMediaItem}
           onCreateCustomTemplate={(tpl) => onCreateCustomTemplate?.(tpl)}
+          onUpdateCustomTemplate={onUpdateCustomTemplate}
+          onDeleteCustomTemplate={onDeleteCustomTemplate}
           onOpenInAiNotes={onOpenInAiNotes}
           onStartAiRecordingInFolder={onStartAiRecordingInFolder}
           isLinked={Boolean(linkedNoteIds?.[activeItem.id] || activeItem.linkedNoteId)}
@@ -990,40 +1159,59 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   <ChevronDown className="w-3 h-3 text-slate-400" />
                 </button>
                 {showImportMenu && (
-                  <div className="absolute right-0 top-10 w-44 rounded-xl bg-white border border-slate-200 shadow-lg py-1 z-30 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowImportMenu(false);
-                        handleOpenImport('local');
-                      }}
-                      className="w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                    >
-                      <Upload className="w-3.5 h-3.5 text-slate-400" />
-                      导入本地文件
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowImportMenu(false);
-                        handleOpenImport('link');
-                      }}
-                      className="w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                    >
-                      <Link2 className="w-3.5 h-3.5 text-slate-400" />
-                      链接导入
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowImportMenu(false);
-                        handleOpenImport('recording');
-                      }}
-                      className="w-full px-3 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                    >
-                      <Mic className="w-3.5 h-3.5 text-slate-400" />
-                      {t.platform.recordImport}
-                    </button>
+                  <div className="absolute right-0 top-11 w-[264px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_14px_40px_-12px_rgba(15,23,42,0.18)] p-1.5 z-30">
+                    {[
+                      {
+                        type: 'local' as const,
+                        title: '本地导入',
+                        desc: '上传音视频文件，自动转写总结',
+                        icon: <Upload className="w-4 h-4 text-[#2563EB]" />,
+                        bg: 'bg-[#EEF4FF]',
+                      },
+                      {
+                        type: 'link' as const,
+                        title: '链接导入',
+                        desc: '抖音、B站、YouTube、X 等公开链接',
+                        icon: <Link2 className="w-4 h-4 text-emerald-600" />,
+                        bg: 'bg-emerald-50',
+                      },
+                      {
+                        type: 'comment' as const,
+                        title: '下载评论',
+                        desc: '提取 YouTube 公开视频评论并分析',
+                        icon: <MessageSquare className="w-4 h-4 text-rose-500" />,
+                        bg: 'bg-rose-50',
+                      },
+                      {
+                        type: 'recording' as const,
+                        title: t.platform.recordImport,
+                        desc: '实时录制麦克风音频并保存转写',
+                        icon: <Mic className="w-4 h-4 text-violet-600" />,
+                        bg: 'bg-violet-50',
+                      },
+                    ].map((opt) => (
+                      <button
+                        key={opt.type}
+                        type="button"
+                        onClick={() => {
+                          setShowImportMenu(false);
+                          handleOpenImport(opt.type);
+                        }}
+                        className="w-full px-2.5 py-2.5 rounded-xl text-left hover:bg-slate-50 flex items-start gap-3 transition-colors group"
+                      >
+                        <span className={`w-8 h-8 rounded-lg ${opt.bg} flex items-center justify-center shrink-0 mt-0.5`}>
+                          {opt.icon}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-medium text-slate-900 group-hover:text-[#2563EB] leading-tight transition-colors">
+                            {opt.title}
+                          </span>
+                          <span className="block text-[11px] text-slate-400 mt-0.5 leading-snug truncate">
+                            {opt.desc}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -1051,7 +1239,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         {selectedFolder.name}
                       </h1>
                       <span className="text-xs text-slate-400 tabular-nums shrink-0">
-                        {filteredItems.length + filteredMeetingOnlyNotes.length} 条记录
+                        {(() => {
+                          const shown = filteredItems.length + filteredMeetingOnlyNotes.length;
+                          const total = folderCounts[selectedFolder.id] ?? shown;
+                          const isFilteredNow = Boolean(searchQuery.trim() || sourceFilter !== 'all');
+                          return isFilteredNow && total !== shown
+                            ? `${shown} / ${total} 条记录`
+                            : `${shown} 条记录`;
+                        })()}
                       </span>
                     </div>
                     {editingFolderDesc ? (
@@ -1173,41 +1368,155 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
             </div>
           )}
 
-          {/* Search + View Toggle (hidden in empty subfolder for a calm canvas) */}
-          {(unifiedEntries.length > 0 || searchQuery.trim().length > 0 || selectedFolder?.id === 'folder-all') && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-[220px] max-w-sm">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索文件名称、转写内容、会议纪要..."
-                  className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-[#2563EB]"
-                />
+          {/* Pinned Active / Paused Recording Quick-Return Banner */}
+          {(() => {
+            const activeRec = activeRecordingNoteId
+              ? meetingNotes.find((n) => n.id === activeRecordingNoteId && !n.inTrash && n.recordingState !== 'ended')
+              : null;
+            if (!activeRec) return null;
+            const isPausedRec = activeRec.recordingState === 'paused';
+            return (
+              <div
+                onClick={() => onOpenMeetingNote?.(activeRec.id)}
+                className="cursor-pointer px-4 py-3 rounded-xl bg-white border border-blue-200/90 hover:border-[#2563EB] shadow-2xs flex items-center justify-between gap-3 transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                      isPausedRec ? 'bg-amber-50 text-amber-600' : 'bg-[#EEF4FF] text-[#2563EB]'
+                    }`}
+                  >
+                    <Mic className={`w-4 h-4 ${isPausedRec ? '' : 'animate-pulse'}`} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                      <span className="truncate">{activeRec.title || '未命名会议记录'}</span>
+                      <span className={`text-[11px] font-medium shrink-0 ${isPausedRec ? 'text-amber-600' : 'text-[#2563EB]'}`}>
+                        {isPausedRec ? '已暂停' : '正在记录'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 tabular-nums font-mono">
+                      已置顶 · 时长 {formatDurationLabel(activeRec.durationSec || 1)}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenMeetingNote?.(activeRec.id);
+                  }}
+                  className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  返回记录
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Search + Source Filter + Refresh + View Toggle */}
+          {(unifiedEntries.length > 0 || searchQuery.trim().length > 0 || sourceFilter !== 'all' || selectedFolder?.id === 'folder-all') && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <div className="relative flex-1 min-w-[200px] max-w-md">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="搜索文件名称、转写内容、会议纪要..."
+                    className="w-full h-9 pl-8 pr-8 text-xs bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-[#2563EB] transition-colors"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="清空搜索"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="relative shrink-0">
+                  <select
+                    value={sourceFilter}
+                    onChange={(e) => setSourceFilter(e.target.value as typeof sourceFilter)}
+                    aria-label="筛选来源"
+                    className="appearance-none h-9 pl-3 pr-8 text-xs font-medium bg-white border border-slate-200/90 rounded-lg text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
+                  >
+                    <option value="all">全部来源</option>
+                    <option value="meeting">会议记录</option>
+                    <option value="link">链接导入</option>
+                    <option value="comment">下载评论</option>
+                    <option value="local">本地 / 录音</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+                {(searchQuery.trim() || sourceFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSourceFilter('all');
+                    }}
+                    className="h-9 px-2.5 rounded-lg text-xs text-slate-500 hover:text-[#2563EB] hover:bg-blue-50/60 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    重置
+                  </button>
+                )}
               </div>
 
-              <div className="inline-flex items-center p-0.5 bg-slate-100/80 rounded-lg shrink-0 self-end lg:self-auto">
+              <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                {onAskFolderInVamx && selectedFolder?.id === 'folder-all' && unifiedEntries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskFolderInVamx(
+                        selectedFolder,
+                        '请跨全部文件汇总近期会议中所有未完成的待跟进事项、负责人和截止时间。'
+                      )
+                    }
+                    className="h-9 px-3 rounded-lg bg-white hover:bg-[#EEF4FF] border border-slate-200/90 hover:border-blue-200 text-xs font-medium text-slate-600 hover:text-[#2563EB] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span className="hidden md:inline">汇总待跟进事项</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setViewMode('grid')}
-                  className={`p-1.5 rounded-md transition-all ${
-                    viewMode === 'grid' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-slate-400 hover:text-slate-700'
-                  }`}
-                  aria-label="Grid view"
+                  onClick={() => {
+                    setIsRefreshing(true);
+                    window.setTimeout(() => setIsRefreshing(false), 550);
+                  }}
+                  title="刷新列表"
+                  aria-label="刷新列表"
+                  className="w-9 h-9 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/90 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors"
                 >
-                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#2563EB]' : ''}`} />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('list')}
-                  className={`p-1.5 rounded-md transition-all ${
-                    viewMode === 'list' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-slate-400 hover:text-slate-700'
-                  }`}
-                  aria-label="List view"
-                >
-                  <List className="w-3.5 h-3.5" />
-                </button>
+                <div className="h-9 inline-flex items-center p-0.5 bg-slate-100/90 border border-slate-200/60 rounded-lg shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('grid')}
+                    className={`w-8 h-full inline-flex items-center justify-center rounded-md transition-all ${
+                      viewMode === 'grid' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-slate-400 hover:text-slate-700'
+                    }`}
+                    aria-label="Grid view"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('list')}
+                    className={`w-8 h-full inline-flex items-center justify-center rounded-md transition-all ${
+                      viewMode === 'list' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-slate-400 hover:text-slate-700'
+                    }`}
+                    aria-label="List view"
+                  >
+                    <List className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1256,39 +1565,105 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
           )}
 
           {/* Single Unified Grid or List View with Granola-Style ··· Menu */}
-          {unifiedEntries.length === 0 ? (
-            <div className="bg-white/90 rounded-2xl border border-dashed border-slate-200 py-14 px-6 text-center space-y-3">
-              <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200/80 mx-auto flex items-center justify-center text-slate-400">
-                <FolderIcon icon={selectedFolder?.icon} className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <div className="text-sm font-medium text-slate-700">当前文件夹暂无记录</div>
-                <div className="text-xs text-slate-400">
-                  导入音视频、新建会议记录，或从其他记录的「···」移动到这里后即可直接提问总结
+          {unifiedEntries.length === 0 ? (() => {
+            const isFiltered = Boolean(searchQuery.trim() || sourceFilter !== 'all');
+            const filterLabelMap: Record<typeof sourceFilter, string> = {
+              all: '全部来源',
+              meeting: '会议记录',
+              link: '链接导入',
+              comment: '下载评论',
+              local: '本地 / 录音',
+            };
+            const activeFolderTotal =
+              selectedFolder?.id === 'folder-all'
+                ? visibleItems.length + unifiedMeetingOnlyNotes.length
+                : folderCounts[selectedFolder?.id || ''] || 0;
+
+            return (
+              <div className="bg-white rounded-xl border border-slate-200/80 py-14 px-6 text-center space-y-3">
+                <div className="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200/70 mx-auto flex items-center justify-center text-slate-400">
+                  {isFiltered ? (
+                    <Search className="w-5 h-5" />
+                  ) : (
+                    <FolderIcon icon={selectedFolder?.icon} className="w-5 h-5" />
+                  )}
                 </div>
-              </div>
-              <div className="pt-1 flex items-center justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleOpenImport('local')}
-                  className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  导入文件
-                </button>
-                {selectedFolder?.id !== 'folder-all' && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFolderId('folder-all')}
-                    className="h-8 px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium transition-colors"
-                  >
-                    浏览全部文件
-                  </button>
+                {isFiltered ? (
+                  <>
+                    <div className="space-y-1">
+                      <div className="text-sm font-semibold text-slate-800">
+                        未找到匹配的记录
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {searchQuery.trim() && sourceFilter !== 'all'
+                          ? `在「${filterLabelMap[sourceFilter]}」下没有符合「${searchQuery.trim()}」的记录`
+                          : searchQuery.trim()
+                          ? `没有符合「${searchQuery.trim()}」的记录`
+                          : `当前「${filterLabelMap[sourceFilter]}」筛选下暂无记录`}
+                        {activeFolderTotal > 0 ? `（该文件夹内共有 ${activeFolderTotal} 条其他记录）` : ''}
+                      </div>
+                    </div>
+                    <div className="pt-1.5 flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setSourceFilter('all');
+                        }}
+                        className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        重置筛选条件
+                      </button>
+                      {selectedFolder?.id !== 'folder-all' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedFolderId('folder-all');
+                          }}
+                          className="h-8 px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium transition-colors"
+                        >
+                          在全部文件中查看
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <div className="text-sm font-semibold text-slate-800">当前文件夹暂无记录</div>
+                      <div className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
+                        导入音视频、新建会议记录，或从其他记录的「···」移动到这里后即可直接整理与提问。
+                      </div>
+                    </div>
+                    <div className="pt-1.5 flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenImport('local')}
+                        className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        导入文件
+                      </button>
+                      {selectedFolder?.id !== 'folder-all' && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedFolderId('folder-all')}
+                          className="h-8 px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium transition-colors"
+                        >
+                          浏览全部文件
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
-            </div>
-          ) : viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            );
+          })() : viewMode === 'grid' ? (
+            <div
+              className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 ${
+                selectedFolder?.id === 'folder-all' ? 'xl:grid-cols-4' : ''
+              }`}
+            >
               {paginatedEntries.map((entry) => {
                 const entryKey = entry.kind === 'meeting' ? `note:${entry.note.id}` : `media:${entry.item.id}`;
                 const isSelected = selectedKeys.includes(entryKey);
@@ -1412,13 +1787,26 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       }`}
                     >
                       <div className="space-y-1.5 min-h-0 flex-1 overflow-hidden">
-                        <div className="flex items-center justify-between gap-1 text-[11px] text-slate-400">
-                          <div className="truncate min-w-0">
-                            <span>{srcLabel}</span>
-                            <span className="mx-1.5 text-slate-300">·</span>
-                            <span>{folderNameMap[note.folderId] || '会议记录'}</span>
-                            <span className="mx-1.5 text-slate-300">·</span>
-                            <span className="tabular-nums">{note.timeLabel}</span>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                          <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
+                            <span className="shrink-0 whitespace-nowrap font-medium text-slate-500">
+                              {srcLabel}
+                            </span>
+                            {selectedFolder?.id === 'folder-all' ? (
+                              <>
+                                <span className="text-slate-300 shrink-0">·</span>
+                                <span className="truncate min-w-0">
+                                  {folderNameMap[note.folderId] || '会议记录'}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-slate-300 shrink-0">·</span>
+                                <span className="tabular-nums shrink-0 whitespace-nowrap">
+                                  {note.timeLabel}
+                                </span>
+                              </>
+                            )}
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
                             <input
@@ -1443,8 +1831,25 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       </div>
 
                       <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0 gap-2">
-                        <span>{isPureText ? '—' : formatDurationLabel(note.durationSec || 60)}</span>
-                        <span className={aiStatus.colorClass}>{aiStatus.label}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 ${
+                            !isPureText && isAbnormalDuration(note.durationSec || 60) ? 'text-amber-600' : ''
+                          }`}
+                          title={
+                            !isPureText && isAbnormalDuration(note.durationSec || 60)
+                              ? '时长可能异常，请确认原音频'
+                              : undefined
+                          }
+                        >
+                          {!isPureText && isAbnormalDuration(note.durationSec || 60) && (
+                            <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
+                          )}
+                          {isPureText ? '—' : formatDurationLabel(note.durationSec || 60)}
+                        </span>
+                        <span className={`inline-flex items-center gap-1.5 ${aiStatus.colorClass}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${aiStatus.dotClass}`} />
+                          {aiStatus.label}
+                        </span>
                       </div>
                     </div>
                   );
@@ -1454,6 +1859,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 const isLinked = Boolean(linkedNoteIds?.[item.id] || item.linkedNoteId);
                 const srcLabel = getMediaSourceLabel(item, isLinked);
                 const aiStatus = getMediaAiStatus(item);
+                const platform = detectMediaPlatform(item);
+                const displayMeta = formatDisplayTitle(item);
+                const isCommentItem = item.sourceType === 'comment';
+                const abnormal = !isCommentItem && isAbnormalDuration(item.durationSec);
+                const commentCount = item.comments?.length || 0;
                 return (
                   <div
                     key={entryKey}
@@ -1468,13 +1878,33 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     }`}
                   >
                     <div className="space-y-1.5 min-h-0 flex-1 overflow-hidden">
-                      <div className="flex items-center justify-between gap-1 text-[11px] text-slate-400">
-                        <div className="truncate min-w-0">
-                          <span>{srcLabel}</span>
-                          <span className="mx-1.5 text-slate-300">·</span>
-                          <span>{folderNameMap[item.folderId] || '全部'}</span>
-                          <span className="mx-1.5 text-slate-300">·</span>
-                          <span className="tabular-nums">{item.createdAt.slice(5, 16)}</span>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
+                          {(item.sourceType === 'link' || item.sourceType === 'comment') ? (
+                            <PlatformGlyph platform={platform} />
+                          ) : item.sourceType === 'recording' ? (
+                            <Mic className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          ) : (
+                            <FileAudio className="w-3.5 h-3.5 text-amber-500/80 shrink-0" />
+                          )}
+                          <span className="shrink-0 whitespace-nowrap font-medium text-slate-500">
+                            {srcLabel}
+                          </span>
+                          {selectedFolder?.id === 'folder-all' ? (
+                            <>
+                              <span className="text-slate-300 shrink-0">·</span>
+                              <span className="truncate min-w-0">
+                                {folderNameMap[item.folderId] || '全部'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-slate-300 shrink-0">·</span>
+                              <span className="tabular-nums shrink-0 whitespace-nowrap">
+                                {item.createdAt.slice(5, 16)}
+                              </span>
+                            </>
+                          )}
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
                           <input
@@ -1482,7 +1912,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             checked={isSelected}
                             onChange={() => toggleSelectKey(entryKey)}
                             onClick={(e) => e.stopPropagation()}
-                            aria-label={`选择 ${item.title || item.fileName}`}
+                            aria-label={`选择 ${displayMeta.title}`}
                             className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
                               isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                             }`}
@@ -1491,7 +1921,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         </div>
                       </div>
                       <h3 className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors line-clamp-2 leading-snug">
-                        {item.title || item.fileName}
+                        {displayMeta.title}
                       </h3>
                       <p className="text-xs text-slate-500 leading-relaxed line-clamp-3 pt-0.5">
                         {item.transcriptExcerpt}
@@ -1499,8 +1929,24 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     </div>
 
                     <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0 gap-2">
-                      <span>{formatDurationLabel(item.durationSec)}</span>
-                      <span className={aiStatus.colorClass}>{aiStatus.label}</span>
+                      {isCommentItem ? (
+                        <span className="inline-flex items-center gap-1 text-slate-500">
+                          <MessageSquare className="w-3 h-3 text-slate-400 shrink-0" />
+                          {commentCount > 0 ? `${commentCount} 条精选评论` : '评论样本'}
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1 ${abnormal ? 'text-amber-600' : ''}`}
+                          title={abnormal ? '时长可能异常，请确认原音频' : undefined}
+                        >
+                          {abnormal && <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />}
+                          {formatDurationLabel(item.durationSec)}
+                        </span>
+                      )}
+                      <span className={`inline-flex items-center gap-1.5 shrink-0 ${aiStatus.colorClass}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${aiStatus.dotClass}`} />
+                        {aiStatus.label}
+                      </span>
                     </div>
                   </div>
                 );
@@ -1519,7 +1965,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     <th className="py-2.5 px-3 font-medium">{t.platform.durationLabel}</th>
                     <th className="py-2.5 px-3 font-medium">AI 状态</th>
                     <th className="py-2.5 px-3 font-medium">时间</th>
-                    <th className="py-2.5 px-4 font-medium text-right w-32">操作</th>
+                    <th className="py-2.5 px-4 font-medium text-right w-16">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1698,14 +2144,34 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               </div>
                             </div>
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap text-slate-500">
-                            {srcLabel}
+                          <td className="py-3 px-3 whitespace-nowrap text-slate-600">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Mic className="w-3.5 h-3.5 text-blue-500/80 shrink-0" />
+                              <span>{srcLabel}</span>
+                            </span>
                           </td>
                           <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[11px]">
-                            {isPureText ? '—' : formatDurationLabel(note.durationSec || 60)}
+                            <span
+                              className={`inline-flex items-center gap-1 ${
+                                !isPureText && isAbnormalDuration(note.durationSec || 60) ? 'text-amber-600' : ''
+                              }`}
+                              title={
+                                !isPureText && isAbnormalDuration(note.durationSec || 60)
+                                  ? '时长可能异常，请确认原音频'
+                                  : undefined
+                              }
+                            >
+                              {!isPureText && isAbnormalDuration(note.durationSec || 60) && (
+                                <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
+                              )}
+                              {isPureText ? '—' : formatDurationLabel(note.durationSec || 60)}
+                            </span>
                           </td>
                           <td className={`py-3 px-3 whitespace-nowrap text-[11px] ${aiStatus.colorClass}`}>
-                            {aiStatus.label}
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${aiStatus.dotClass}`} />
+                              {aiStatus.label}
+                            </span>
                           </td>
                           <td className="py-3 px-3 text-slate-400 tabular-nums whitespace-nowrap font-mono text-[11px]">
                             {note.createdAt}
@@ -1714,16 +2180,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             className="py-3 px-4 text-right whitespace-nowrap"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => onOpenMeetingNote?.(note.id)}
-                                className="text-[11px] font-medium text-[#2563EB] hover:underline"
-                              >
-                                查看详情
-                              </button>
-                              {renderRowMoreMenu}
-                            </div>
+                            {renderRowMoreMenu}
                           </td>
                         </tr>
                         </React.Fragment>
@@ -1734,6 +2191,10 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     const isLinked = Boolean(linkedNoteIds?.[item.id] || item.linkedNoteId);
                     const sourceLabel = getMediaSourceLabel(item, isLinked);
                     const aiStatus = getMediaAiStatus(item);
+                    const platform = detectMediaPlatform(item);
+                    const displayMeta = formatDisplayTitle(item);
+                    const isCommentItem = item.sourceType === 'comment';
+                    const abnormal = !isCommentItem && isAbnormalDuration(item.durationSec);
                     return (
                       <React.Fragment key={entryKey}>
                       {groupHeaderRow}
@@ -1755,7 +2216,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleSelectKey(entryKey)}
-                            aria-label={`选择 ${item.title || item.fileName}`}
+                            aria-label={`选择 ${displayMeta.title}`}
                             className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
                               isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                             }`}
@@ -1794,22 +2255,69 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           ) : (
                             <div className="space-y-0.5">
                               <div className="font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[360px]">
-                                {item.title || item.fileName}
+                                {displayMeta.title}
                               </div>
-                              <div className="text-[11px] text-slate-400">
-                                {folderNameMap[item.folderId] || '全部'}
+                              <div className="text-[11px] text-slate-400 flex items-center gap-1.5 truncate max-w-[360px]">
+                                <span>{folderNameMap[item.folderId] || '全部'}</span>
+                                {displayMeta.rawFileHint && (
+                                  <>
+                                    <span className="text-slate-300">·</span>
+                                    <span className="font-mono text-[10px] truncate">{displayMeta.rawFileHint}</span>
+                                  </>
+                                )}
                               </div>
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap text-slate-500">
-                          {sourceLabel}
+                        <td className="py-3 px-3 whitespace-nowrap text-slate-600">
+                          <span className="inline-flex items-center gap-1.5">
+                            {item.sourceType === 'link' || item.sourceType === 'comment' ? (
+                              <PlatformGlyph platform={platform} />
+                            ) : item.sourceType === 'recording' ? (
+                              <Mic className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            ) : (
+                              <FileAudio className="w-3.5 h-3.5 text-amber-500/80 shrink-0" />
+                            )}
+                            <span>{sourceLabel}</span>
+                            {item.sourceType === 'comment' && item.comments && item.comments.length > 0 && (
+                              <span className="text-[10px] text-slate-400 tabular-nums">
+                                ({item.comments.length})
+                              </span>
+                            )}
+                            {item.sourceUrl && (item.sourceType === 'link' || item.sourceType === 'comment') && (
+                              <a
+                                href={item.sourceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                title="打开原始链接"
+                                className="text-slate-400 hover:text-[#2563EB] transition-colors"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </span>
                         </td>
                         <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[11px]">
-                          {formatDurationLabel(item.durationSec)}
+                          {isCommentItem ? (
+                            <span className="font-sans text-slate-500">
+                              {item.comments?.length ? `${item.comments.length} 条评论` : '评论样本'}
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center gap-1 ${abnormal ? 'text-amber-600 font-medium' : ''}`}
+                              title={abnormal ? '时长可能异常，请确认原音频' : undefined}
+                            >
+                              {abnormal && <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />}
+                              {formatDurationLabel(item.durationSec)}
+                            </span>
+                          )}
                         </td>
                         <td className={`py-3 px-3 whitespace-nowrap text-[11px] ${aiStatus.colorClass}`}>
-                          {aiStatus.label}
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${aiStatus.dotClass}`} />
+                            {aiStatus.label}
+                          </span>
                         </td>
                         <td className="py-3 px-3 text-slate-400 tabular-nums whitespace-nowrap font-mono text-[11px]">
                           {item.createdAt}
@@ -1818,19 +2326,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           className="py-3 px-4 text-right whitespace-nowrap"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveDetailId(item.id);
-                                setDetailTab('transcript');
-                              }}
-                              className="text-[11px] font-medium text-[#2563EB] hover:underline"
-                            >
-                              查看详情
-                            </button>
-                            {renderRowMoreMenu}
-                          </div>
+                          {renderRowMoreMenu}
                         </td>
                       </tr>
                       </React.Fragment>
@@ -1848,16 +2344,19 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   共 {totalEntries} 条，当前第 {pageStartIndex + 1}–
                   {Math.min(pageStartIndex + pageSize, totalEntries)} 条
                 </span>
-                <select
-                  value={pageSize}
-                  onChange={(e) => setPageSize(Number(e.target.value))}
-                  aria-label="每页显示条数"
-                  className="h-7 px-2 text-xs bg-white border border-slate-200 rounded-md text-slate-600 focus:outline-none focus:border-[#2563EB]"
-                >
-                  <option value={10}>10 条/页</option>
-                  <option value={20}>20 条/页</option>
-                  <option value={50}>50 条/页</option>
-                </select>
+                <div className="relative">
+                  <select
+                    value={pageSize}
+                    onChange={(e) => setPageSize(Number(e.target.value))}
+                    aria-label="每页显示条数"
+                    className="appearance-none h-7 pl-2.5 pr-7 text-xs bg-white border border-slate-200 rounded-lg text-slate-600 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
+                  >
+                    <option value={10}>10 条/页</option>
+                    <option value={20}>20 条/页</option>
+                    <option value={50}>50 条/页</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
               </div>
 
               <div className="flex items-center gap-1 self-end sm:self-auto">
@@ -1911,114 +2410,304 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       {/* Import & Transcribe Modal (Deducts Exact Minutes) */}
       {importModalType && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
+          onClick={handleCloseImportModal}
         >
-          <div className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">
-                {importModalType === 'recording'
-                  ? '录音导入（实时麦克风录音并转录）'
-                  : t.platform.modalImportTitle}
-              </h2>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[520px] bg-white rounded-2xl border border-slate-200/90 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.28)] overflow-hidden"
+          >
+            {/* Unified Header with Tinted Icon Badge */}
+            <div className="px-6 pt-5 pb-4 border-b border-slate-100 flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    importModalType === 'recording'
+                      ? 'bg-violet-50 text-violet-600'
+                      : importModalType === 'comment'
+                      ? 'bg-rose-50 text-rose-500'
+                      : importModalType === 'link'
+                      ? 'bg-emerald-50 text-emerald-600'
+                      : 'bg-[#EEF4FF] text-[#2563EB]'
+                  }`}
+                >
+                  {importModalType === 'recording' ? (
+                    <Mic className="w-4 h-4" />
+                  ) : importModalType === 'comment' ? (
+                    <MessageSquare className="w-4 h-4" />
+                  ) : importModalType === 'link' ? (
+                    <Link2 className="w-4 h-4" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-[15px] font-semibold text-slate-900 leading-tight">
+                    {importModalType === 'recording'
+                      ? '录音导入'
+                      : importModalType === 'comment'
+                      ? '下载评论'
+                      : importModalType === 'link'
+                      ? '链接导入'
+                      : '本地导入'}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                    {importModalType === 'recording'
+                      ? '实时录制麦克风音频，停止后可直接试听并转写'
+                      : importModalType === 'comment'
+                      ? '抓取公开访问的 YouTube 视频评论并汇总观点'
+                      : importModalType === 'link'
+                      ? '粘贴公开音视频链接，自动提取文本与重点内容'
+                      : '上传本地音频或视频文件，自动完成转写与整理'}
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={handleCloseImportModal}
-                className="text-slate-400 hover:text-slate-700"
+                aria-label="关闭弹窗"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleConfirmImport} className="p-5 space-y-4">
+            <form onSubmit={handleConfirmImport} className="px-6 py-5 space-y-4">
               {importModalType === 'local' && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    {t.platform.modalFileLabel}
-                  </label>
+                <div className="space-y-4">
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="audio/*,video/*"
+                    accept="audio/*,video/*,.mp4,.mov,.mp3,.aac,.m4a,.amr,.wav,.ogg"
                     onChange={handleFilePicked}
                     className="hidden"
                   />
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="w-full h-10 px-3 text-xs font-medium text-[#2563EB] bg-[#EEF4FF]/60 hover:bg-[#EEF4FF] border border-dashed border-blue-300 rounded-lg inline-flex items-center justify-center gap-2"
+                    className={`w-full px-5 py-8 rounded-xl border transition-all flex flex-col items-center justify-center gap-2.5 text-center group ${
+                      importFileName
+                        ? 'bg-[#F4F8FF] border-[#2563EB]/40 hover:border-[#2563EB]'
+                        : 'bg-slate-50/70 hover:bg-[#F4F8FF]/70 border-slate-200 hover:border-[#2563EB]/50'
+                    }`}
                   >
-                    <FileAudio className="w-4 h-4" />
-                    {t.platform.modalPickFile}
+                    <div
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center transition-colors ${
+                        importFileName
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-white border border-slate-200/90 text-slate-500 group-hover:text-[#2563EB] group-hover:border-blue-200 shadow-2xs'
+                      }`}
+                    >
+                      {importFileName ? (
+                        <Check className="w-5 h-5" />
+                      ) : (
+                        <Upload className="w-5 h-5" />
+                      )}
+                    </div>
+                    {importFileName ? (
+                      <div className="space-y-1 max-w-full">
+                        <div className="text-[13px] font-semibold text-slate-900 truncate px-2">
+                          {importFileName}
+                        </div>
+                        <div className="text-[11px] text-[#2563EB] font-medium">
+                          点击重新选择文件
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <div className="text-[13px] font-medium text-slate-800">
+                          点击选择本地音视频文件
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          支持 MP4、MOV、MP3、AAC、M4A、AMR、WAV、OGG
+                        </div>
+                      </div>
+                    )}
                   </button>
+
+                  {/* Unified Settings Card */}
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 divide-y divide-slate-200/60">
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div>
+                        <div className="text-xs font-medium text-slate-800">目标语言</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">混合语种建议保持自动识别</div>
+                      </div>
+                      <div className="relative shrink-0">
+                        <select
+                          value={importLinkLang}
+                          onChange={(e) => setImportLinkLang(e.target.value)}
+                          className="appearance-none h-8 pl-3 pr-8 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
+                        >
+                          <option value="auto">自动 / 混合</option>
+                          <option value="zh">中文</option>
+                          <option value="en">English</option>
+                          <option value="vi">Tiếng Việt</option>
+                          <option value="ja">日本語</option>
+                          <option value="ko">한국어</option>
+                          <option value="fr">Français</option>
+                          <option value="de">Deutsch</option>
+                          <option value="es">Español</option>
+                        </select>
+                        <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                    </div>
+                    <label className="px-3.5 py-3 flex items-start gap-2.5 cursor-pointer hover:bg-slate-50 transition-colors">
+                      <input
+                        type="checkbox"
+                        checked={importDiarize}
+                        onChange={(e) => setImportDiarize(e.target.checked)}
+                        className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 accent-[#2563EB] shrink-0"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-medium text-slate-800">发言人区分与总结</span>
+                        <span className="block text-[11px] text-slate-400 mt-0.5">
+                          按不同说话人拆分成段，适合多人会议与访谈
+                        </span>
+                      </span>
+                    </label>
+                  </div>
                 </div>
               )}
 
               {importModalType === 'recording' && (
-                <div className="space-y-3">
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <div className="space-y-4">
+                  {/* Sleek Cassette-Tape Deck Visual */}
+                  <div className="rounded-2xl bg-slate-50/90 border border-slate-200/70 px-6 py-7 flex items-center justify-center">
+                    <div className="relative w-full max-w-[332px] h-[186px] rounded-xl bg-gradient-to-b from-[#457885] to-[#366470] shadow-[0_14px_28px_-10px_rgba(30,58,72,0.45)] border border-[#2F5964] px-6 py-5 flex flex-col justify-between select-none">
+                      {/* Top corner screws */}
+                      <span className="w-2 h-2 rounded-full bg-[#2C535D]/70 border border-white/15 absolute top-2.5 left-2.5" />
+                      <span className="w-2 h-2 rounded-full bg-[#2C535D]/70 border border-white/15 absolute top-2.5 right-2.5" />
+                      <span className="w-2 h-2 rounded-full bg-[#2C535D]/70 border border-white/15 absolute bottom-2.5 left-2.5" />
+                      <span className="w-2 h-2 rounded-full bg-[#2C535D]/70 border border-white/15 absolute bottom-2.5 right-2.5" />
+
+                      {/* Cassette Window + Rotating Reels */}
+                      <div className="mt-4 h-[78px] rounded-lg bg-[#2D5560] border border-[#244650] shadow-inner px-5 flex items-center justify-between gap-3">
+                        {/* Left Reel */}
+                        <div
+                          className={`relative w-12 h-12 rounded-full bg-gradient-to-br from-slate-100 to-slate-300 border-2 border-slate-400/70 flex items-center justify-center shadow-inner ${
+                            recState === 'recording' ? 'animate-spin [animation-duration:2.6s]' : ''
+                          }`}
+                        >
+                          <span className="w-5 h-5 rounded-full bg-[#2D5560] border border-slate-400/60" />
+                          <span className="absolute top-1.5 w-1 h-2 bg-[#457885]/70 rounded-full" />
+                          <span className="absolute bottom-1.5 w-1 h-2 bg-[#457885]/70 rounded-full" />
+                          <span className="absolute left-1.5 h-1 w-2 bg-[#457885]/70 rounded-full" />
+                          <span className="absolute right-1.5 h-1 w-2 bg-[#457885]/70 rounded-full" />
+                        </div>
+
+                        {/* Center Tape / Live Waveform Strip */}
+                        <div className="flex-1 h-7 rounded bg-[#1E3B43]/80 border border-white/10 px-2 flex items-center justify-center gap-[3px] overflow-hidden">
+                          {recState === 'recording' ? (
+                            recBars.slice(0, 10).map((h, idx) => (
+                              <span
+                                key={idx}
+                                className="w-[3px] rounded-full bg-white/90 transition-all duration-100"
+                                style={{ height: `${Math.max(22, Math.min(92, h))}%` }}
+                              />
+                            ))
+                          ) : (
+                            <span className="w-full h-1.5 rounded-full bg-white/85" />
+                          )}
+                        </div>
+
+                        {/* Right Reel */}
+                        <div
+                          className={`relative w-12 h-12 rounded-full bg-gradient-to-br from-slate-100 to-slate-300 border-2 border-slate-400/70 flex items-center justify-center shadow-inner ${
+                            recState === 'recording' ? 'animate-spin [animation-duration:2.6s]' : ''
+                          }`}
+                        >
+                          <span className="w-5 h-5 rounded-full bg-[#2D5560] border border-slate-400/60" />
+                          <span className="absolute top-1.5 w-1 h-2 bg-[#457885]/70 rounded-full" />
+                          <span className="absolute bottom-1.5 w-1 h-2 bg-[#457885]/70 rounded-full" />
+                          <span className="absolute left-1.5 h-1 w-2 bg-[#457885]/70 rounded-full" />
+                          <span className="absolute right-1.5 h-1 w-2 bg-[#457885]/70 rounded-full" />
+                        </div>
+                      </div>
+
+                      {/* 3 Hardware LED Dots */}
+                      <div className="flex items-center justify-center gap-10 pb-1">
                         <span
-                          className={`w-2 h-2 rounded-full ${
-                            recState === 'recording'
-                              ? 'bg-rose-500 animate-pulse'
-                              : recState === 'paused'
-                              ? 'bg-amber-500'
-                              : recState === 'stopped'
-                              ? 'bg-emerald-500'
-                              : 'bg-slate-300'
+                          className={`w-2 h-2 rounded-full transition-all ${
+                            recState === 'paused'
+                              ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)] animate-pulse'
+                              : 'bg-amber-400/80'
                           }`}
                         />
-                        <span>
+                        <span
+                          className={`w-2 h-2 rounded-full transition-all ${
+                            recState === 'recording'
+                              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)] animate-pulse'
+                              : 'bg-emerald-500/80'
+                          }`}
+                        />
+                        <span
+                          className={`w-2 h-2 rounded-full transition-all ${
+                            recError || recState === 'stopped'
+                              ? 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.9)]'
+                              : 'bg-rose-500/80'
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Audio Preview After Recording Stops */}
+                  {recState === 'stopped' && recAudioUrl && (
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                      <audio controls src={recAudioUrl} className="w-full h-9" />
+                    </div>
+                  )}
+
+                  {recError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{recError}</span>
+                    </div>
+                  )}
+
+                  {/* Bottom Deck Control Row */}
+                  <div className="rounded-xl bg-slate-50/70 border border-slate-200/70 px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          recState === 'recording'
+                            ? 'bg-emerald-50 text-emerald-600 ring-4 ring-emerald-500/10'
+                            : recState === 'paused'
+                            ? 'bg-amber-50 text-amber-600 ring-4 ring-amber-500/10'
+                            : 'bg-[#EEF4FF] text-[#2563EB] ring-4 ring-blue-500/10'
+                        }`}
+                      >
+                        <Mic className={`w-4 h-4 ${recState === 'recording' ? 'animate-pulse' : ''}`} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900">
                           {recState === 'recording'
                             ? '正在录音...'
                             : recState === 'paused'
                             ? '录音已暂停'
                             : recState === 'stopped'
-                            ? '录音已完成，可试听后导入'
-                            : '点击开始麦克风录音'}
-                        </span>
+                            ? '录音已完成'
+                            : '准备就绪'}
+                        </div>
+                        <div className="text-[11px] font-mono tabular-nums mt-0.5">
+                          <span className="font-semibold text-slate-900">
+                            {formatClockTime(recElapsedSec).slice(3)}
+                          </span>
+                          <span className="text-slate-400"> · 44.1kHz · 16bit</span>
+                        </div>
                       </div>
-                      <span className="text-xs font-mono font-semibold text-slate-900 tabular-nums">
-                        {formatDurationLabel(recElapsedSec)}
-                      </span>
                     </div>
 
-                    {(recState === 'recording' || recState === 'paused') && (
-                      <div className="h-8 flex items-center justify-center gap-1">
-                        {recBars.map((h, idx) => (
-                          <span
-                            key={idx}
-                            className={`w-1 rounded-full transition-all duration-100 ${
-                              recState === 'recording' ? 'bg-[#2563EB]' : 'bg-slate-300'
-                            }`}
-                            style={{ height: `${Math.max(16, h)}%` }}
-                          />
-                        ))}
-                      </div>
-                    )}
-
-                    {recState === 'stopped' && recAudioUrl && (
-                      <audio controls src={recAudioUrl} className="w-full h-9" />
-                    )}
-
-                    {recError && (
-                      <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700 leading-relaxed flex items-start gap-1.5">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                        <span>{recError}</span>
-                      </div>
-                    )}
-
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       {recState === 'idle' && (
                         <button
                           type="button"
                           onClick={() => void handleStartModalRecording()}
-                          className="h-9 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                          className="h-9 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                         >
-                          <Mic className="w-3.5 h-3.5" />
+                          <Play className="w-3 h-3 fill-current" />
                           开始录音
                         </button>
                       )}
@@ -2028,27 +2717,25 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           <button
                             type="button"
                             onClick={handleTogglePauseModalRecording}
-                            className="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                            aria-label={recState === 'recording' ? '暂停录音' : '继续录音'}
+                            title={recState === 'recording' ? '暂停录音' : '继续录音'}
+                            className="w-9 h-9 rounded-full bg-white border border-slate-200 hover:border-slate-400 text-slate-700 flex items-center justify-center transition-colors shadow-2xs"
                           >
                             {recState === 'recording' ? (
-                              <>
-                                <Pause className="w-3.5 h-3.5" />
-                                暂停
-                              </>
+                              <Pause className="w-3.5 h-3.5" />
                             ) : (
-                              <>
-                                <Play className="w-3.5 h-3.5" />
-                                继续
-                              </>
+                              <Play className="w-3.5 h-3.5 ml-0.5 fill-current" />
                             )}
                           </button>
                           <button
                             type="button"
                             onClick={handleStopModalRecording}
-                            className="h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            aria-label="停止录音"
+                            title="停止录音"
+                            className="h-9 px-3.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                           >
-                            <Square className="w-3 h-3 fill-current" />
-                            停止录音
+                            <Square className="w-2.5 h-2.5 fill-current" />
+                            完成
                           </button>
                         </>
                       )}
@@ -2060,215 +2747,196 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             resetModalRecording();
                             void handleStartModalRecording();
                           }}
-                          className="h-8 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                          title="重新录音"
+                          className="h-8 px-3 rounded-full bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          重新录音
+                          <RotateCcw className="w-3 h-3" />
+                          重录
                         </button>
                       )}
                     </div>
                   </div>
-
-                  {onStartAiRecordingInFolder && (
-                    <div className="p-3 rounded-xl bg-[#EEF4FF] border border-blue-200/80 flex items-center justify-between gap-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#1E3A8A] flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                          <span className="truncate">需要边录边转写与 AI 问答？</span>
-                        </div>
-                        <p className="text-[11px] text-slate-600 mt-0.5 truncate">
-                          归档至「{folderNameMap[importFolderId] || '会议记录'}」
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const fid = importFolderId;
-                          handleCloseImportModal();
-                          onStartAiRecordingInFolder(fid);
-                        }}
-                        className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium shrink-0 inline-flex items-center gap-1 transition-colors"
-                      >
-                        <Mic className="w-3 h-3 text-white" />
-                        会议记录
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
 
-              {importModalType === 'link' && (
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      {t.platform.modalUrlLabel}
-                    </label>
-                    <input
-                      type="url"
+              {(importModalType === 'link' || importModalType === 'comment') && (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-medium text-slate-800">
+                        {importModalType === 'comment' ? 'YouTube 视频链接' : '音视频链接地址'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (navigator.clipboard?.readText) {
+                            navigator.clipboard
+                              .readText()
+                              .then((txt) => {
+                                if (txt.trim()) setImportUrl(txt.trim());
+                              })
+                              .catch(() => {});
+                          }
+                        }}
+                        className="h-6 px-2 rounded-md text-[11px] font-medium text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
+                      >
+                        粘贴剪贴板
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
                       value={importUrl}
                       onChange={(e) => setImportUrl(e.target.value)}
-                      placeholder="支持抖音、B站、快手、YouTube、Facebook、Twitter 公开链接"
-                      className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      placeholder={
+                        importModalType === 'comment'
+                          ? 'https://www.youtube.com/watch?v=...'
+                          : 'https://www.bilibili.com/video/... 或 YouTube / 抖音 / X 链接'
+                      }
+                      className="w-full p-3 text-xs leading-relaxed bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/10 resize-none transition-all placeholder:text-slate-400"
                     />
+                    <div className="flex items-center gap-2 pt-0.5 text-[11px] text-slate-400 flex-wrap">
+                      {importModalType === 'comment' ? (
+                        <>
+                          <PlatformGlyph platform="youtube" />
+                          <span>仅支持公开可访问的 YouTube 视频链接</span>
+                        </>
+                      ) : (
+                        <>
+                          <div className="inline-flex items-center gap-1.5">
+                            <PlatformGlyph platform="douyin" />
+                            <PlatformGlyph platform="bilibili" />
+                            <PlatformGlyph platform="youtube" />
+                            <PlatformGlyph platform="facebook" />
+                            <PlatformGlyph platform="twitter" />
+                          </div>
+                          <span>支持公开访问的视频与音频页面链接</span>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-slate-600">目标语言</span>
-                    <select
-                      value={importLinkLang}
-                      onChange={(e) => setImportLinkLang(e.target.value)}
-                      className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
-                    >
-                      <option value="auto">不确定 / 混合</option>
-                      <option value="zh">中文</option>
-                      <option value="en">English</option>
-                      <option value="vi">Tiếng Việt</option>
-                    </select>
-                  </div>
-                  <div className="space-y-1.5 text-xs text-slate-600">
-                    <label className="flex items-center gap-2 cursor-pointer">
+
+                  {/* Unified Options Card */}
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 divide-y divide-slate-200/60">
+                    {importModalType === 'link' && (
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <span className="text-xs font-medium text-slate-800">目标语言</span>
+                        <div className="relative shrink-0">
+                          <select
+                            value={importLinkLang}
+                            onChange={(e) => setImportLinkLang(e.target.value)}
+                            className="appearance-none h-8 pl-3 pr-8 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
+                          >
+                            <option value="auto">自动 / 混合</option>
+                            <option value="zh">中文</option>
+                            <option value="en">English</option>
+                            <option value="vi">Tiếng Việt</option>
+                            <option value="ja">日本語</option>
+                            <option value="ko">한국어</option>
+                            <option value="fr">Français</option>
+                            <option value="de">Deutsch</option>
+                            <option value="es">Español</option>
+                          </select>
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+                      </div>
+                    )}
+                    <label className="px-3.5 py-2.5 flex items-start gap-2.5 cursor-pointer hover:bg-slate-50 transition-colors">
                       <input
                         type="checkbox"
                         checked={importDiarize}
                         onChange={(e) => setImportDiarize(e.target.checked)}
-                        className="rounded border-slate-300 text-[#2563EB]"
+                        className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 accent-[#2563EB] shrink-0"
                       />
-                      发言人区分及发言总结（适用于会议分析与总结）
+                      <span className="min-w-0">
+                        <span className="block text-xs font-medium text-slate-800">发言人区分与总结</span>
+                        <span className="block text-[11px] text-slate-400 mt-0.5">
+                          适用于多人对话、播客与会议分析
+                        </span>
+                      </span>
                     </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={importDownloadComments}
-                        onChange={(e) => setImportDownloadComments(e.target.checked)}
-                        className="rounded border-slate-300 text-[#2563EB]"
-                      />
-                      下载评论（仅适用于 YouTube）
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
+                    {importModalType === 'comment' && (
+                      <label className="px-3.5 py-2.5 flex items-start gap-2.5 cursor-pointer hover:bg-slate-50 transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={importDownloadComments}
+                          onChange={(e) => setImportDownloadComments(e.target.checked)}
+                          className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 accent-[#2563EB] shrink-0"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-xs font-medium text-slate-800">提取公开评论列表</span>
+                          <span className="block text-[11px] text-slate-400 mt-0.5">
+                            自动归类高频问题、赞同点与改进建议
+                          </span>
+                        </span>
+                      </label>
+                    )}
+                    <label className="px-3.5 py-2.5 flex items-center gap-2.5 cursor-pointer hover:bg-slate-50 transition-colors">
                       <input
                         type="checkbox"
                         checked={importDownloadAudio}
                         onChange={(e) => setImportDownloadAudio(e.target.checked)}
-                        className="rounded border-slate-300 text-[#2563EB]"
+                        className="w-3.5 h-3.5 rounded border-slate-300 accent-[#2563EB] shrink-0"
                       />
-                      同时下载音频文件
+                      <span className="text-xs font-medium text-slate-800">同时下载音频文件</span>
                     </label>
                   </div>
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  文件名
-                </label>
-                <input
-                  type="text"
-                  value={importFileName}
-                  onChange={(e) => setImportFileName(e.target.value)}
-                  className="w-full h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    {t.platform.modalDurationLabel}
-                  </label>
-                  <input
-                    type="number"
-                    min={10}
-                    max={36000}
-                    value={importDurationSec}
-                    onChange={(e) => setImportDurationSec(Math.max(1, Number(e.target.value)))}
-                    className="w-full h-9 px-3 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    {t.platform.modalFolderLabel}
-                  </label>
-                  <select
-                    value={importFolderId}
-                    onChange={(e) => setImportFolderId(e.target.value)}
-                    className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                  >
-                    {folders
-                      .filter((f) => f.id !== 'folder-all')
-                      .map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Transparent Minute Calculation Preview */}
-              <div
-                className={`p-3 rounded-lg border text-xs flex items-center justify-between ${
-                  isInsufficient
-                    ? 'bg-rose-50 border-rose-200 text-rose-800'
-                    : 'bg-[#F8FAFC] border-slate-200 text-slate-700'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>
-                    {formatDurationLabel(importDurationSec)} →{' '}
-                    <strong className="font-mono text-slate-900">
-                      -{billedMinutesPreview} {t.header.minutesUnit}
-                    </strong>
-                  </span>
-                </span>
-                <span className="tabular-nums text-[11px]">
-                  {t.header.minutesRemainingPrefix}: {availableMinutes} {t.header.minutesUnit}
-                </span>
-              </div>
-
               {(isInsufficient || importError) && (
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
-                  <div className="flex items-center gap-1.5 font-semibold">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200/80 text-xs text-rose-800 space-y-2">
+                  <div className="flex items-start gap-2 font-medium">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
                     <span>{importError || t.platform.insufficientTitle}</span>
                   </div>
-                  <p className="text-[11px] leading-relaxed">
-                    {t.platform.insufficientDesc
-                      .replace('{need}', String(billedMinutesPreview))
-                      .replace('{avail}', String(availableMinutes))}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleCloseImportModal();
-                      onGoToPricing();
-                    }}
-                    className="h-7 px-3 rounded-md bg-rose-600 text-white text-[11px] font-semibold"
-                  >
-                    {t.platform.goPricing}
-                  </button>
+                  {isInsufficient && (
+                    <>
+                      <p className="text-[11px] leading-relaxed pl-6 text-rose-700">
+                        {t.platform.insufficientDesc
+                          .replace('{need}', String(billedMinutesPreview))
+                          .replace('{avail}', String(availableMinutes))}
+                      </p>
+                      <div className="pl-6">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleCloseImportModal();
+                            onGoToPricing();
+                          }}
+                          className="h-7 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-medium transition-colors"
+                        >
+                          {t.platform.goPricing}
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
-              <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={handleCloseImportModal}
-                  className="h-9 px-4 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg"
-                >
-                  {t.platform.modalCancel}
-                </button>
-                <button
-                  type="submit"
-                  disabled={
-                    isInsufficient ||
-                    (importModalType === 'recording' &&
-                      (recState === 'recording' || recState === 'paused'))
-                  }
-                  className="h-9 px-4 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-300 rounded-lg transition-colors"
-                >
-                  {t.platform.modalStartTranscribe}
-                </button>
-              </div>
+              {(importModalType !== 'recording' || recState === 'stopped') && (
+                <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={handleCloseImportModal}
+                    className="h-9 px-4 text-xs font-medium text-slate-600 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isInsufficient}
+                    className="h-9 px-5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-300 rounded-lg transition-colors shadow-2xs"
+                  >
+                    {importModalType === 'recording'
+                      ? '保存并转写'
+                      : importModalType === 'comment'
+                      ? '开始提取'
+                      : importModalType === 'link'
+                      ? '开始解析'
+                      : '开始导入'}
+                  </button>
+                </div>
+              )}
             </form>
           </div>
         </div>

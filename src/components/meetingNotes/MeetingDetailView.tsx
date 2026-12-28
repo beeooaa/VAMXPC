@@ -197,8 +197,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   onDeductMinutes,
   onPopoutToGlobalAsk,
 }) => {
+  const isPureTextNote = Boolean(note.isPureTextNote || note.source === 'text-note');
   const [activeTab, setActiveTab] = useState<DetailTab>(() =>
-    note.recordingState === 'ended' ? 'ai-minutes' : 'notes'
+    !isPureTextNote && note.recordingState === 'ended' ? 'ai-minutes' : 'notes'
   );
   const [aiSubTab, setAiSubTab] = useState<AiSubTab>('minutes');
 
@@ -207,12 +208,14 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const [showLangMenu, setShowLangMenu] = useState(false);
   const [showMicMenu, setShowMicMenu] = useState(false);
   const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const [subtitleOverlayMode, setSubtitleOverlayMode] = useState<SubtitleViewMode | null>(null);
   const [showCollabDrawer, setShowCollabDrawer] = useState(false);
   const [showSearchBar, setShowSearchBar] = useState(false);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const subtitleMenuRef = useRef<HTMLDivElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Real microphone device list
   const [audioDevices, setAudioDevices] = useState<AudioDeviceOption[]>([]);
@@ -251,18 +254,25 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     setRenamingSegId(null);
     setTranscriptTargetLangFilter('all');
     setTranscriptDisplayMode('bilingual');
-    setActiveTab(note.recordingState === 'ended' ? 'ai-minutes' : 'notes');
+    setShowExportMenu(false);
+    setAiSubTab('minutes');
+    setActiveTab(!isPureTextNote && note.recordingState === 'ended' ? 'ai-minutes' : 'notes');
     if (audioElRef.current) {
       audioElRef.current.pause();
     }
     setAudioIsPlaying(false);
     setAudioCurrentSec(0);
-    setShowAudioPlayer(note.recordingState === 'ended' && Boolean(note.localAudioUrl || note.durationSec > 0));
-  }, [note.id]);
+    setShowAudioPlayer(
+      !isPureTextNote && note.recordingState === 'ended' && Boolean(note.localAudioUrl || note.durationSec > 0)
+    );
+  }, [note.id, isPureTextNote]);
 
   // Collapsible inline audio player with timestamp seeking
-  const [showAudioPlayer, setShowAudioPlayer] = useState(() =>
-    note.recordingState === 'ended' && Boolean(note.localAudioUrl || note.durationSec > 0)
+  const [showAudioPlayer, setShowAudioPlayer] = useState(
+    () =>
+      !isPureTextNote &&
+      note.recordingState === 'ended' &&
+      Boolean(note.localAudioUrl || note.durationSec > 0)
   );
   const [audioIsPlaying, setAudioIsPlaying] = useState(false);
   const [audioCurrentSec, setAudioCurrentSec] = useState(0);
@@ -273,7 +283,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const isPostMeeting = note.recordingState === 'ended';
   const prevIsPostRef = useRef(isPostMeeting);
   useEffect(() => {
-    if (!prevIsPostRef.current && isPostMeeting) {
+    if (!isPureTextNote && !prevIsPostRef.current && isPostMeeting) {
       setActiveTab('ai-minutes');
       setAiSubTab('minutes');
       setShowSubtitleMenu(false);
@@ -283,7 +293,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       setShowAudioPlayer(Boolean(note.localAudioUrl || note.durationSec > 0));
     }
     prevIsPostRef.current = isPostMeeting;
-  }, [isPostMeeting, note.localAudioUrl, note.durationSec]);
+  }, [isPureTextNote, isPostMeeting, note.localAudioUrl, note.durationSec]);
   const effectiveTranscriptSubTab = isPostMeeting ? transcriptSubTab : 'content';
   const multiInputs =
     note.multiInputLangs && note.multiInputLangs.length > 0 ? note.multiInputLangs : ['zh', 'en'];
@@ -383,8 +393,12 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       if (subtitleMenuRef.current && !subtitleMenuRef.current.contains(e.target as Node)) {
         setShowSubtitleMenu(false);
       }
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setShowExportMenu(false);
+      }
     };
     const onShortcut = (e: KeyboardEvent) => {
+      if (isPureTextNote) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         setAskFocused(true);
@@ -401,7 +415,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       window.removeEventListener('mousedown', onClick);
       window.removeEventListener('keydown', onShortcut);
     };
-  }, []);
+  }, [isPureTextNote]);
 
   // Scroll Ask card to newest message
   useEffect(() => {
@@ -1007,7 +1021,11 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       note.manualNotes.trim().length > 0 ||
       note.highlights.length > 0;
     if (!hasContent) {
-      setAiGenError('当前还没有转写内容、笔记或重点标记，请先记录内容后再生成。');
+      setAiGenError(
+        isPureTextNote
+          ? '当前笔记内容为空，请先输入文字后再生成总结。'
+          : '当前还没有转写内容、笔记或重点标记，请先记录内容后再生成。'
+      );
       setActiveTab('ai-minutes');
       return;
     }
@@ -1153,18 +1171,20 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 
   return (
     <div className="relative flex flex-col min-h-[calc(100vh-3.5rem)] bg-[#F6F8FC] text-slate-900">
-      {/* Hidden audio upload input (shared by toolbar & Ask paperclip) */}
-      <input
-        ref={audioFileRef}
-        type="file"
-        accept="audio/*,video/*"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void handleAudioFileUpload(file);
-          e.target.value = '';
-        }}
-      />
+      {/* Hidden audio upload input (shared by toolbar & Ask paperclip; disabled in pure text mode) */}
+      {!isPureTextNote && (
+        <input
+          ref={audioFileRef}
+          type="file"
+          accept="audio/*,video/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void handleAudioFileUpload(file);
+            e.target.value = '';
+          }}
+        />
+      )}
 
       {/* Calm Distraction-Free Action Header */}
       <header className="sticky top-0 z-20 px-5 sm:px-8 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200/70 flex items-center justify-between gap-3">
@@ -1211,11 +1231,6 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {!isPostMeeting && note.billedMinutes > 0 && (
-            <span className="hidden sm:inline px-2 py-0.5 rounded-md bg-[#EEF4FF] text-[#2563EB] text-[11px] font-mono font-semibold tabular-nums">
-              -{note.billedMinutes} 分钟
-            </span>
-          )}
           <button
             type="button"
             onClick={() =>
@@ -1232,7 +1247,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           </button>
 
           {/* In-Meeting ONLY: Live Subtitle & Floating Assistant Menu */}
-          {!isPostMeeting && (
+          {!isPureTextNote && !isPostMeeting && (
           <div className="relative" ref={subtitleMenuRef}>
             <button
               type="button"
@@ -1349,7 +1364,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           )}
 
           {/* Post-meeting: Read-only Historical Members / In-meeting: Live Collaboration */}
-          {isPostMeeting ? (
+          {!isPureTextNote && (isPostMeeting ? (
             <button
               type="button"
               onClick={() => setShowCollabDrawer(true)}
@@ -1390,38 +1405,106 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 )}
               </button>
             )
-          )}
+          ))}
 
           <button
             type="button"
             onClick={() => setShowShareModal(true)}
             className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1 transition-colors"
-            title="分享记录"
+            title={isPureTextNote ? '分享笔记' : '分享记录'}
           >
             <Share2 className="w-3.5 h-3.5" />
             <span className="hidden md:inline">分享</span>
           </button>
 
-          {isPostMeeting && (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('ai-minutes');
-                setAiSubTab('export');
-              }}
-              className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>导出</span>
-            </button>
+          {isPureTextNote ? (
+            <div className="relative" ref={exportMenuRef}>
+              <button
+                type="button"
+                onClick={() => setShowExportMenu((v) => !v)}
+                className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>导出</span>
+                <ChevronDown className="w-3 h-3 opacity-70" />
+              </button>
+              {showExportMenu && (
+                <div className="absolute right-0 top-10 w-48 rounded-xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleDownloadExport('manual');
+                      setShowExportMenu(false);
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center justify-between gap-2"
+                  >
+                    <span>笔记正文 (.md)</span>
+                    <Download className="w-3.5 h-3.5 text-slate-400" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleDownloadExport('ai');
+                      setShowExportMenu(false);
+                    }}
+                    disabled={!activeVersion}
+                    className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center justify-between gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <span>AI 总结 (.md)</span>
+                    <Download className="w-3.5 h-3.5 text-slate-400" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleDownloadExport('actions');
+                      setShowExportMenu(false);
+                    }}
+                    disabled={note.actionItems.length === 0}
+                    className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center justify-between gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <span>待办事项 (.md)</span>
+                    <Download className="w-3.5 h-3.5 text-slate-400" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleDownloadExport('json');
+                      setShowExportMenu(false);
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center justify-between gap-2"
+                  >
+                    <span>完整存档 (.json)</span>
+                    <Download className="w-3.5 h-3.5 text-slate-400" />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            isPostMeeting && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('ai-minutes');
+                  setAiSubTab('export');
+                }}
+                className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>导出</span>
+              </button>
+            )
           )}
         </div>
       </header>
 
       {/* Calm Distraction-Free Document Canvas */}
-      <main className="flex-1 w-full max-w-[920px] mx-auto px-6 sm:px-10 pt-8 pb-28 space-y-5">
+      <main
+        className={`flex-1 w-full max-w-[920px] mx-auto px-6 sm:px-10 pt-8 space-y-5 ${
+          isPureTextNote ? 'pb-14' : 'pb-28'
+        }`}
+      >
         {/* Live Listener Speaking Request / Active Remote Speaker Banner (in-meeting only) */}
-        {!isPostMeeting && linkedRoom && onUpdateRoom && (pendingSpeakerRequests.length > 0 || activeRemoteSpeaker) && (
+        {!isPureTextNote && !isPostMeeting && linkedRoom && onUpdateRoom && (pendingSpeakerRequests.length > 0 || activeRemoteSpeaker) && (
           <div className="space-y-2">
             {pendingSpeakerRequests.length > 0 && (
               <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1505,31 +1588,133 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   updatedAt: Date.now(),
                 }))
               }
-              placeholder="输入记录标题（留空将根据内容自动生成）..."
+              placeholder={
+                isPureTextNote
+                  ? '输入笔记标题...'
+                  : '输入记录标题（留空将根据内容自动生成）...'
+              }
               className="flex-1 min-w-0 text-2xl sm:text-[26px] font-bold text-slate-900 placeholder:text-slate-300 bg-transparent border-none focus:outline-none tracking-tight leading-snug"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
             <span>{note.dateLabel} · {note.timeLabel}</span>
-            {note.durationSec > 0 && (
+            {isPureTextNote ? (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums font-mono">{formatClockMMSS(note.durationSec)}</span>
+                <span className={activeVersion ? 'text-[#2563EB] font-medium' : 'text-slate-500'}>
+                  {note.aiStatus === 'generating-minutes' || aiGenLoading
+                    ? '总结生成中'
+                    : note.aiStatus === 'failed'
+                    ? '生成失败'
+                    : activeVersion
+                    ? '已生成总结'
+                    : '已保存'}
+                </span>
+              </>
+            ) : (
+              <>
+                {note.durationSec > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums font-mono">{formatClockMMSS(note.durationSec)}</span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span className={recordStateInfo.colorClass}>
+                  {recordStateInfo.label}
+                  {(isRecording || isPaused) ? ` ${formatClockMMSS(note.durationSec)}` : ''}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className={aiStatusInfo.colorClass}>{aiStatusInfo.label}</span>
               </>
             )}
-            <span aria-hidden="true">·</span>
-            <span className={recordStateInfo.colorClass}>
-              {recordStateInfo.label}
-              {(isRecording || isPaused) ? ` ${formatClockMMSS(note.durationSec)}` : ''}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className={aiStatusInfo.colorClass}>{aiStatusInfo.label}</span>
           </div>
         </div>
 
-        {/* Compact Toolbar — Strict Separation Between Post-Meeting & In-Meeting */}
+        {/* Compact Toolbar — Pure Text Mode vs Post-Meeting vs In-Meeting */}
         <div ref={toolbarRef} className="relative flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-          {isPostMeeting ? (
+          {isPureTextNote ? (
+            <>
+              <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 border border-slate-200/70 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('notes')}
+                  className={`h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                    activeTab === 'notes'
+                      ? 'bg-white text-[#2563EB] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span>文字编辑</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('ai-minutes');
+                    setAiSubTab('minutes');
+                  }}
+                  className={`h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                    activeTab === 'ai-minutes'
+                      ? 'bg-white text-[#2563EB] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>AI 总结</span>
+                  {note.generatedVersions.length > 0 && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
+                  )}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowTemplateModal(true)}
+                  title="切换或管理总结模板"
+                  className="h-8 px-3 rounded-full bg-white border border-slate-200 hover:border-blue-300 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 transition-colors max-w-[180px]"
+                >
+                  <Layers className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  <span className="truncate">{selectedTemplate?.name || '通用模板'}</span>
+                  <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleGenerateAi(
+                      selectedTemplate?.id === 'tpl-enhanced-granola' ? 'enhanced' : 'minutes'
+                    )
+                  }
+                  disabled={Boolean(aiGenLoading) || note.aiStatus === 'generating-minutes'}
+                  className="h-8 px-3.5 rounded-full bg-[#2563EB] text-white hover:bg-[#1D4ED8] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {aiGenLoading === 'minutes' ||
+                    aiGenLoading === 'enhanced' ||
+                    note.aiStatus === 'generating-minutes'
+                      ? '生成中...'
+                      : activeVersion
+                      ? '重新生成总结'
+                      : '生成总结'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyActiveTab}
+                  title="复制当前内容"
+                  className="h-8 w-8 rounded-full bg-white border border-slate-200/90 hover:bg-slate-50 flex items-center justify-center text-slate-500 shadow-2xs transition-colors"
+                >
+                  {copiedId === 'header-copy' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </>
+          ) : isPostMeeting ? (
             /* Post-Meeting Flat 5-Tab Bar: AI 纪要 | 转写与翻译 | 我的笔记 | 重点标记 | 思维导图 */
             <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 border border-slate-200/70 overflow-x-auto max-w-full">
               {(
@@ -2356,6 +2541,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           )}
 
           {/* Right: Copy, Search (+ Audio Player Toggle ONLY Post-Meeting, + Live Mic Controls ONLY In-Meeting) */}
+          {!isPureTextNote && (
           <div className="flex items-center gap-1.5 shrink-0">
             {isPostMeeting && (
               <button
@@ -2617,10 +2803,11 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             </div>
             )}
           </div>
+          )}
         </div>
 
-        {/* Status / Warning Banners (only shown when active) */}
-        {(audioWarning || uploadStatus || showTroubleshoot || systemAudioActive) && (
+        {/* Status / Warning Banners (only shown when active; hidden in pure text mode) */}
+        {!isPureTextNote && (audioWarning || uploadStatus || showTroubleshoot || systemAudioActive) && (
           <div className="space-y-2 text-xs">
             {systemAudioActive && !audioWarning && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF4FF] text-[#2563EB] text-[11px]">
@@ -2677,7 +2864,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         )}
 
         {/* Collapsible Inline Original Audio Player Card (Post-Meeting Only) */}
-        {isPostMeeting && (showAudioPlayer || audioIsPlaying) && (
+        {!isPureTextNote && isPostMeeting && (showAudioPlayer || audioIsPlaying) && (
           <div className="rounded-xl border border-slate-200/80 bg-white px-4 py-3 space-y-2 shadow-2xs">
             {note.localAudioUrl && (
               <audio
@@ -2773,8 +2960,10 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     updatedAt: Date.now(),
                   }))
                 }
-                placeholder="在这里记录你的笔记..."
-                className="w-full min-h-[420px] px-1 py-1 text-[15px] leading-[1.85] text-slate-800 bg-transparent border-none resize-none focus:outline-none placeholder:text-slate-400/80"
+                placeholder={isPureTextNote ? '在这里开始书写你的文字笔记...' : '在这里记录你的笔记...'}
+                className={`w-full px-1 py-1 text-[15px] leading-[1.85] text-slate-800 bg-transparent border-none resize-none focus:outline-none placeholder:text-slate-400/80 ${
+                  isPureTextNote ? 'min-h-[520px]' : 'min-h-[420px]'
+                }`}
               />
 
               {/* Subtle Formatting Strip — Revealed Only on Focus/Hover */}
@@ -2803,21 +2992,27 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     <ListOrdered className="w-3 h-3" />
                     编号
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => appendManualMarkdown(`\n> [标记 ${formatClockMMSS(note.durationSec)}] `)}
-                    className="h-6 px-2 rounded-md hover:bg-[#EEF4FF] hover:text-[#2563EB] inline-flex items-center gap-1 transition-colors"
-                  >
-                    <Bookmark className="w-3 h-3" />
-                    时间戳
-                  </button>
+                  {!isPureTextNote && (
+                    <button
+                      type="button"
+                      onClick={() => appendManualMarkdown(`\n> [标记 ${formatClockMMSS(note.durationSec)}] `)}
+                      className="h-6 px-2 rounded-md hover:bg-[#EEF4FF] hover:text-[#2563EB] inline-flex items-center gap-1 transition-colors"
+                    >
+                      <Bookmark className="w-3 h-3" />
+                      时间戳
+                    </button>
+                  )}
                 </div>
-                <span className="text-[11px] text-slate-400/80">自动保存 · 不覆盖人工笔记</span>
+                <span className="text-[11px] text-slate-400/80 tabular-nums">
+                  {isPureTextNote
+                    ? `${note.manualNotes.trim().length} 字 · 自动保存`
+                    : '自动保存 · 不覆盖人工笔记'}
+                </span>
               </div>
             </div>
 
-            {/* Highlights — Only Shown When Markers Exist */}
-            {note.highlights.length > 0 && (
+            {/* Highlights — Only Shown When Markers Exist (hidden in pure text mode) */}
+            {!isPureTextNote && note.highlights.length > 0 && (
               <div className="pt-5 border-t border-slate-200/70 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
@@ -3591,7 +3786,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         {/* TAB 3: AI Minutes & VAMX Full Post-Meeting Capabilities */}
         {activeTab === 'ai-minutes' && (
           <div className="space-y-4 pt-1">
-            {!isPostMeeting ? (
+            {!isPureTextNote && !isPostMeeting ? (
               <div className="rounded-2xl bg-white border border-slate-200/80 px-6 py-12 text-center space-y-2.5">
                 <div className="w-10 h-10 rounded-xl bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center mx-auto">
                   <Sparkles className="w-5 h-5" />
@@ -3608,40 +3803,65 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             {note.aiStatus === 'generating-minutes' && (
               <div className="rounded-xl bg-[#EEF4FF] border border-blue-200/70 px-4 py-2.5 text-xs text-[#2563EB] font-medium flex items-center gap-2">
                 <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" />
-                <span>会议已结束，正在自动生成 AI 纪要、行动事项与思维导图…</span>
+                <span>
+                  {isPureTextNote
+                    ? '正在基于笔记内容与所选模板生成 AI 总结…'
+                    : '会议已结束，正在自动生成 AI 纪要、行动事项与思维导图…'}
+                </span>
               </div>
             )}
-            {/* Summary Template Toolbar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setShowTemplateModal(true)}
-                  title="切换或管理总结模板"
-                  className="h-8 px-3 rounded-full bg-white border border-slate-200 hover:border-blue-300 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <Layers className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>{selectedTemplate?.name || '通用纪要'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleGenerateAi(
-                      selectedTemplate?.id === 'tpl-enhanced-granola' ? 'enhanced' : 'minutes'
-                    )
-                  }
-                  disabled={Boolean(aiGenLoading) || note.aiStatus === 'generating-minutes'}
-                  className="h-8 px-3.5 rounded-full bg-[#2563EB] text-white hover:bg-[#1D4ED8] text-xs font-semibold disabled:opacity-50 transition-colors"
-                >
-                  {aiGenLoading === 'minutes' ||
-                  aiGenLoading === 'enhanced' ||
-                  note.aiStatus === 'generating-minutes'
-                    ? '生成中...'
-                    : '重新生成纪要'}
-                </button>
-              </div>
+            {/* Summary Template Toolbar (shown in meeting mode; pure text mode keeps it in the main toolbar) */}
+            {!isPureTextNote && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplateModal(true)}
+                    title="切换或管理总结模板"
+                    className="h-8 px-3 rounded-full bg-white border border-slate-200 hover:border-blue-300 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>{selectedTemplate?.name || '通用纪要'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleGenerateAi(
+                        selectedTemplate?.id === 'tpl-enhanced-granola' ? 'enhanced' : 'minutes'
+                      )
+                    }
+                    disabled={Boolean(aiGenLoading) || note.aiStatus === 'generating-minutes'}
+                    className="h-8 px-3.5 rounded-full bg-[#2563EB] text-white hover:bg-[#1D4ED8] text-xs font-semibold disabled:opacity-50 transition-colors"
+                  >
+                    {aiGenLoading === 'minutes' ||
+                    aiGenLoading === 'enhanced' ||
+                    note.aiStatus === 'generating-minutes'
+                      ? '生成中...'
+                      : '重新生成纪要'}
+                  </button>
+                </div>
 
-              {note.generatedVersions.length > 1 && (
+                {note.generatedVersions.length > 1 && (
+                  <select
+                    value={activeVersion?.id || ''}
+                    onChange={(e) =>
+                      onUpdateNote(note.id, (prev) => ({ ...prev, activeVersionId: e.target.value }))
+                    }
+                    className="h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-full text-slate-700"
+                    aria-label="切换生成版本"
+                  >
+                    {note.generatedVersions.map((v, idx) => (
+                      <option key={v.id} value={v.id}>
+                        v{note.generatedVersions.length - idx} · {v.templateName}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {isPureTextNote && note.generatedVersions.length > 1 && (
+              <div className="flex items-center justify-end">
                 <select
                   value={activeVersion?.id || ''}
                   onChange={(e) =>
@@ -3656,18 +3876,22 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     </option>
                   ))}
                 </select>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Clean inline AI Sub-Tabs (no duplicate Enhanced Notes or Mind Map) */}
             <div className="flex items-center justify-between gap-2 overflow-x-auto">
               <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100/90 shrink-0">
-                {(
-                  [
-                    { id: 'minutes', label: '智能纪要' },
-                    { id: 'actions', label: `行动事项 (${note.actionItems.length})` },
-                    { id: 'export', label: '导出' },
-                  ] as const
+                {(isPureTextNote
+                  ? ([
+                      { id: 'minutes', label: '智能总结' },
+                      { id: 'actions', label: `待办事项 (${note.actionItems.length})` },
+                    ] as const)
+                  : ([
+                      { id: 'minutes', label: '智能纪要' },
+                      { id: 'actions', label: `行动事项 (${note.actionItems.length})` },
+                      { id: 'export', label: '导出' },
+                    ] as const)
                 ).map((sub) => (
                   <button
                     key={sub.id}
@@ -3784,8 +4008,27 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   )}
                 </div>
               ) : (
-                <div className="py-16 text-center text-xs text-slate-400">
-                  尚未生成 AI 纪要，点击上方「重新生成纪要」即可基于当前模板、转写、人工笔记与重点标记生成。
+                <div className="py-16 text-center text-xs text-slate-400 space-y-3">
+                  <p>
+                    {isPureTextNote
+                      ? '尚未生成 AI 总结，点击「生成总结」即可基于当前笔记内容与所选模板自动提炼。'
+                      : '尚未生成 AI 纪要，点击上方「重新生成纪要」即可基于当前模板、转写、人工笔记与重点标记生成。'}
+                  </p>
+                  {isPureTextNote && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleGenerateAi(
+                          selectedTemplate?.id === 'tpl-enhanced-granola' ? 'enhanced' : 'minutes'
+                        )
+                      }
+                      disabled={Boolean(aiGenLoading) || note.aiStatus === 'generating-minutes'}
+                      className="h-8 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>生成总结</span>
+                    </button>
+                  )}
                 </div>
               )
             )}
@@ -3942,16 +4185,30 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               </div>
             )}
 
-            {aiSubTab === 'export' && (
+            {!isPureTextNote && aiSubTab === 'export' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                {(
-                  [
-                    { id: 'transcript', label: '原始转写文本 (.txt)', desc: '保留时间戳与发言人标注' },
-                    { id: 'manual', label: '人工笔记 (.md)', desc: '独立保存的个人记录内容' },
-                    { id: 'ai', label: '当前 AI 纪要 (.md)', desc: activeVersion ? activeVersion.templateName : '请先生成 AI 纪要' },
-                    { id: 'actions', label: '行动事项清单 (.md)', desc: `共 ${note.actionItems.length} 条任务` },
-                    { id: 'json', label: '完整结构化存档 (.json)', desc: '包含元数据、标记、引用及历史版本' },
-                  ] as const
+                {(isPureTextNote
+                  ? ([
+                      { id: 'manual', label: '笔记正文 (.md)', desc: '纯文字编辑内容' },
+                      {
+                        id: 'ai',
+                        label: '当前 AI 总结 (.md)',
+                        desc: activeVersion ? activeVersion.templateName : '请先生成 AI 总结',
+                      },
+                      { id: 'actions', label: '待办事项清单 (.md)', desc: `共 ${note.actionItems.length} 条任务` },
+                      { id: 'json', label: '完整结构化存档 (.json)', desc: '包含正文、元数据及历史版本' },
+                    ] as const)
+                  : ([
+                      { id: 'transcript', label: '原始转写文本 (.txt)', desc: '保留时间戳与发言人标注' },
+                      { id: 'manual', label: '人工笔记 (.md)', desc: '独立保存的个人记录内容' },
+                      {
+                        id: 'ai',
+                        label: '当前 AI 纪要 (.md)',
+                        desc: activeVersion ? activeVersion.templateName : '请先生成 AI 纪要',
+                      },
+                      { id: 'actions', label: '行动事项清单 (.md)', desc: `共 ${note.actionItems.length} 条任务` },
+                      { id: 'json', label: '完整结构化存档 (.json)', desc: '包含元数据、标记、引用及历史版本' },
+                    ] as const)
                 ).map((exp) => (
                   <button
                     key={exp.id}
@@ -4071,7 +4328,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         )}
       </main>
 
-      {/* Mathematically Centered Sticky Bottom Selection Action Bar + Ask VAMX Command Bar */}
+      {/* Mathematically Centered Sticky Bottom Selection Action Bar + Ask VAMX Command Bar (Hidden in pure text mode) */}
+      {!isPureTextNote && (
       <div className="sticky bottom-5 px-6 pb-5 pt-2 pointer-events-none z-40 space-y-2.5">
         {selectedSegments.length > 0 && (
           <div className="pointer-events-auto mx-auto max-w-2xl flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-[#2563EB]/30 shadow-[0_12px_32px_rgba(37,99,235,0.14)] text-xs">
@@ -4593,6 +4851,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           </form>
         </div>
       </div>
+      )}
 
       {/* Summary Templates Modal */}
       {showTemplateModal && (
@@ -4616,7 +4875,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-5 space-y-4 text-xs">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">共享会议笔记</h3>
+              <h3 className="text-sm font-bold text-slate-900">
+                {isPureTextNote ? '共享文字笔记' : '共享会议笔记'}
+              </h3>
               <button type="button" onClick={() => setShowShareModal(false)} className="text-slate-400 hover:text-slate-700">
                 <X className="w-4 h-4" />
               </button>
@@ -4703,23 +4964,25 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       )}
 
       {/* Opt-in Meeting Collaboration Drawer / Read-Only Historical Members Drawer */}
-      <RecordCollaborationDrawer
-        isOpen={showCollabDrawer}
-        note={note}
-        linkedRoom={linkedRoom}
-        readOnly={isPostMeeting}
-        onClose={() => setShowCollabDrawer(false)}
-        onEnableCollaboration={(mode, options) => onEnableCollaboration?.(note.id, mode, options)}
-        onUpdateRoom={(roomId, updater) => onUpdateRoom?.(roomId, updater)}
-        onEndCollaboration={() => {
-          onEndCollaboration?.(note.id);
-          setShowCollabDrawer(false);
-        }}
-        onOpenFullBooth={onOpenFullBooth}
-      />
+      {!isPureTextNote && (
+        <RecordCollaborationDrawer
+          isOpen={showCollabDrawer}
+          note={note}
+          linkedRoom={linkedRoom}
+          readOnly={isPostMeeting}
+          onClose={() => setShowCollabDrawer(false)}
+          onEnableCollaboration={(mode, options) => onEnableCollaboration?.(note.id, mode, options)}
+          onUpdateRoom={(roomId, updater) => onUpdateRoom?.(roomId, updater)}
+          onEndCollaboration={() => {
+            onEndCollaboration?.(note.id);
+            setShowCollabDrawer(false);
+          }}
+          onOpenFullBooth={onOpenFullBooth}
+        />
+      )}
 
       {/* Unified Subtitle Overlay (In-Meeting Only) */}
-      {!isPostMeeting && (
+      {!isPureTextNote && !isPostMeeting && (
       <SubtitleOverlayModal
         isOpen={Boolean(subtitleOverlayMode)}
         note={note}

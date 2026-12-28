@@ -18,6 +18,7 @@ import {
   getBrowserNotificationPermission,
   sendBrowserMeetingNotification,
 } from './components/MeetingReminderToast';
+import { GlobalSelectEnhancer } from './components/GlobalSelectEnhancer';
 import { PricingView } from './components/PricingView';
 import { RealtimeTranslateView } from './components/RealtimeTranslateView';
 import { ReferralCenterView } from './components/ReferralCenterView';
@@ -2732,6 +2733,8 @@ function VamxAppContent() {
           handleCreateNewMeetingNote({ pureText: false, autoFocusStart: true });
         }}
       />
+
+      <GlobalSelectEnhancer />
 
       <MeetingReminderToast
         reminder={activeReminder}

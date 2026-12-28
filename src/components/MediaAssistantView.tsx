@@ -17,14 +17,15 @@ import {
   FileAudio,
   FileText,
   Folder,
-  Globe,
   Italic,
   LayoutGrid,
   Link2,
   List,
   ListOrdered,
+  Maximize2,
   MessageSquare,
   Mic,
+  Minimize2,
   MoreHorizontal,
   Pause,
   Play,
@@ -48,7 +49,11 @@ import { MeetingNoteRecord, MeetingTemplateItem } from '../types/meetingNotes';
 import { MediaFolder, MediaTranscriptItem } from '../types/vamx';
 import { isBlankMeetingRecord } from '../utils/meetingDraft';
 import { FolderIcon } from './FolderIcon';
-import { MediaDetailWorkspace } from './MediaDetailWorkspace';
+import {
+  MediaDetailWorkspace,
+  PlatformGlyph,
+  detectMediaPlatform,
+} from './MediaDetailWorkspace';
 
 type DetailSectionKey =
   | 'highlights'
@@ -126,89 +131,6 @@ function formatClockTime(sec: number): string {
   const s = safe % 60;
   return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
 }
-
-function getDateGroupLabel(dateStr?: string): '今天' | '昨天' | '更早' {
-  if (!dateStr) return '更早';
-  const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) return '更早';
-  const itemDate = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const diffDays = Math.round((today.getTime() - itemDate.getTime()) / (24 * 60 * 60 * 1000));
-  if (diffDays <= 0) return '今天';
-  if (diffDays === 1) return '昨天';
-  return '更早';
-}
-
-type DetectedPlatform = 'youtube' | 'bilibili' | 'douyin' | 'facebook' | 'twitter' | 'generic';
-
-function detectMediaPlatform(item: MediaTranscriptItem): DetectedPlatform {
-  const hint = `${item.sourceUrl || ''} ${item.fileName || ''} ${item.title || ''}`.toLowerCase();
-  if (/(youtube\.com|youtu\.be|youtube_|油管)/i.test(hint)) return 'youtube';
-  if (/(bilibili\.com|b23\.tv|b站)/i.test(hint)) return 'bilibili';
-  if (/(douyin\.com|tiktok\.com|v\.douyin|抖音)/i.test(hint)) return 'douyin';
-  if (/(facebook\.com|fb\.watch|fb\.com)/i.test(hint)) return 'facebook';
-  if (/(twitter\.com|x\.com)/i.test(hint)) return 'twitter';
-  return 'generic';
-}
-
-const PlatformGlyph: React.FC<{ platform: DetectedPlatform }> = ({ platform }) => {
-  switch (platform) {
-    case 'youtube':
-      return (
-        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-          <rect x="1" y="3" width="14" height="10" rx="2.6" fill="#EF4444" />
-          <path d="M6.6 5.6L10.8 8L6.6 10.4V5.6Z" fill="#FFFFFF" />
-        </svg>
-      );
-    case 'bilibili':
-      return (
-        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-          <rect x="1.5" y="4" width="13" height="9.2" rx="2.4" fill="#FB7299" />
-          <path d="M5.2 2.3L7 4M10.8 2.3L9 4" stroke="#FB7299" strokeWidth="1.2" strokeLinecap="round" />
-          <rect x="4.7" y="7.4" width="1.8" height="2.4" rx="0.8" fill="#FFFFFF" />
-          <rect x="9.5" y="7.4" width="1.8" height="2.4" rx="0.8" fill="#FFFFFF" />
-        </svg>
-      );
-    case 'douyin':
-      return (
-        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#18181B" />
-          <path
-            d="M9.6 4.1V9.3a2.2 2.2 0 1 1-1.5-2.1"
-            stroke="#FFFFFF"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
-          />
-          <path d="M9.6 4.6c.4 1.1 1.2 1.7 2.2 1.8" stroke="#22D3EE" strokeWidth="1.2" strokeLinecap="round" fill="none" />
-        </svg>
-      );
-    case 'facebook':
-      return (
-        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#1877F2" />
-          <path
-            d="M9.3 13V8.6h1.5l.25-1.75H9.3V5.75c0-.5.16-.85.88-.85h.92V3.33a11 11 0 0 0-1.36-.08c-1.35 0-2.27.82-2.27 2.33v1.27H5.95V8.6h1.52V13H9.3Z"
-            fill="#FFFFFF"
-          />
-        </svg>
-      );
-    case 'twitter':
-      return (
-        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#0F172A" />
-          <path
-            d="M4.2 4.1h2l2.1 2.9 2.4-2.9h1.1L8.9 7.6 12 11.9H10L7.7 8.8 5.1 11.9H4l3.1-3.7L4.2 4.1Z"
-            fill="#FFFFFF"
-          />
-        </svg>
-      );
-    default:
-      return <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
-  }
-};
 
 function formatDisplayTitle(item: MediaTranscriptItem): { title: string; rawFileHint?: string } {
   if (item.title && item.title.trim()) {
@@ -369,6 +291,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const [recAudioUrl, setRecAudioUrl] = useState<string | null>(null);
   const [recError, setRecError] = useState<string | null>(null);
   const [recBars, setRecBars] = useState<number[]>(() => Array(14).fill(18));
+  const [recMinimized, setRecMinimized] = useState(false);
   const [showImportMenu, setShowImportMenu] = useState(false);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [batchFolderTarget, setBatchFolderTarget] = useState<string>('');
@@ -692,6 +615,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
   const handleCloseImportModal = () => {
     resetModalRecording();
+    setRecMinimized(false);
     setImportModalType(null);
   };
 
@@ -836,6 +760,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
   const handleOpenImport = (type: 'local' | 'link' | 'comment' | 'recording') => {
     resetModalRecording();
+    setRecMinimized(false);
     setImportError(null);
     setImportModalType(type);
     setImportFolderId(selectedFolderId === 'folder-all' ? 'folder-product' : selectedFolderId);
@@ -1221,21 +1146,21 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
           <div
             className={`flex-1 flex flex-col gap-5 w-full ${
               selectedFolder?.id !== 'folder-all'
-                ? 'max-w-4xl mx-auto px-6 py-6'
+                ? 'px-6 pt-3 pb-8'
                 : 'px-6 pt-3 pb-6'
             }`}
           >
-          {/* Subfolder Hero Header + Scoped Ask VAMX Box (Centered Granola Canvas) */}
+          {/* Subfolder Hero Header + Scoped Ask VAMX Card */}
           {selectedFolder && selectedFolder.id !== 'folder-all' && (
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-center text-slate-600 shrink-0">
-                    <FolderIcon icon={selectedFolder.icon} className="w-5 h-5" />
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-4 flex-wrap">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-2xl bg-[#EEF4FF] border border-blue-100/90 flex items-center justify-center text-[#2563EB] shrink-0">
+                    <FolderIcon icon={selectedFolder.icon} open className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
-                    <div className="flex items-baseline gap-2.5 flex-wrap">
-                      <h1 className="text-2xl font-bold text-slate-900 tracking-tight truncate">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h1 className="text-[22px] font-bold text-slate-900 tracking-tight truncate">
                         {selectedFolder.name}
                       </h1>
                       <span className="text-xs text-slate-400 tabular-nums shrink-0">
@@ -1269,18 +1194,18 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') setEditingFolderDesc(false);
                           }}
-                          className="w-full sm:w-96 h-7 px-2.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-[#2563EB]"
+                          className="w-full sm:w-[420px] h-8 px-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#2563EB]"
                         />
                         <button
                           type="submit"
-                          className="h-7 px-2.5 rounded-md bg-[#2563EB] text-white text-xs font-medium shrink-0"
+                          className="h-8 px-3 rounded-lg bg-[#2563EB] text-white text-xs font-medium shrink-0"
                         >
                           保存
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingFolderDesc(false)}
-                          className="h-7 px-2 rounded-md border border-slate-200 bg-white text-xs text-slate-600 shrink-0"
+                          className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 shrink-0"
                         >
                           取消
                         </button>
@@ -1292,7 +1217,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           setFolderDescDraft(selectedFolder.description || '');
                           setEditingFolderDesc(true);
                         }}
-                        className={`text-xs mt-0.5 text-left transition-colors ${
+                        className={`text-[13px] mt-0.5 text-left transition-colors ${
                           selectedFolder.description
                             ? 'text-slate-500 hover:text-slate-800'
                             : 'text-slate-400 hover:text-[#2563EB]'
@@ -1306,7 +1231,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
               </div>
 
               {onAskFolderInVamx && (
-                <div className="space-y-2.5">
+                <div className="rounded-2xl bg-white border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.03)] overflow-hidden focus-within:border-[#2563EB]/70 focus-within:ring-2 focus-within:ring-[#2563EB]/10 transition-all">
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
@@ -1315,7 +1240,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       setFolderAskInput('');
                       onAskFolderInVamx(selectedFolder, q);
                     }}
-                    className="w-full flex items-center gap-3 bg-white border border-slate-200/90 rounded-2xl px-4 h-12 shadow-xs focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/10 transition-all"
+                    className="w-full flex items-center gap-3 px-4 h-12"
                   >
                     <Sparkles className="w-4 h-4 text-[#2563EB] shrink-0" />
                     <input
@@ -1323,20 +1248,21 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       value={folderAskInput}
                       onChange={(e) => setFolderAskInput(e.target.value)}
                       placeholder={`向「${selectedFolder.name}」提问任何内容...`}
-                      className="flex-1 min-w-0 bg-transparent text-[13px] text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                      className="flex-1 min-w-0 bg-transparent text-[13.5px] text-slate-800 placeholder:text-slate-400 focus:outline-none"
                     />
                     <button
                       type="submit"
                       disabled={!folderAskInput.trim()}
                       aria-label="发送提问"
-                      className="h-7 w-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 text-white flex items-center justify-center shrink-0 transition-colors"
+                      className="h-8 w-8 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-100 disabled:text-slate-300 text-white flex items-center justify-center shrink-0 transition-colors"
                     >
                       <Send className="w-3.5 h-3.5" />
                     </button>
                   </form>
 
                   {unifiedEntries.length > 0 && (
-                    <div className="flex items-center gap-4 flex-wrap px-1">
+                    <div className="px-4 py-2.5 bg-slate-50/55 border-t border-slate-100 flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] text-slate-400 mr-0.5 shrink-0">快捷提问</span>
                       {[
                         {
                           label: '总结该文件夹',
@@ -1355,9 +1281,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           key={item.label}
                           type="button"
                           onClick={() => onAskFolderInVamx(selectedFolder, item.prompt)}
-                          className="text-xs text-slate-500 hover:text-[#2563EB] transition-colors inline-flex items-center gap-1"
+                          className="px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-xs text-slate-600 hover:border-blue-200 hover:bg-[#EEF4FF]/70 hover:text-[#2563EB] transition-colors inline-flex items-center gap-1.5"
                         >
-                          <Sparkles className="w-3 h-3 opacity-60" />
+                          <Sparkles className="w-3 h-3 text-[#2563EB]/70" />
                           {item.label}
                         </button>
                       ))}
@@ -1679,18 +1605,20 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         setShowMoveSubmenu(false);
                       }}
                       title="更多操作"
-                      className={`w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-opacity ${
-                        isMenuOpen ? 'opacity-100 bg-slate-100 text-slate-800' : 'opacity-0 group-hover:opacity-100'
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center transition-all ${
+                        isMenuOpen
+                          ? 'opacity-100 bg-slate-100 text-slate-800'
+                          : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-800 hover:bg-slate-100'
                       }`}
                     >
                       <MoreHorizontal className="w-3.5 h-3.5" />
                     </button>
                     {isMenuOpen && (
-                      <div className="absolute right-0 top-7 w-44 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-40 text-xs">
-                        <div className="px-3 py-1 text-[10px] font-medium text-slate-400">
+                      <div className="absolute right-0 top-7 w-48 rounded-xl bg-white border border-slate-200/90 shadow-[0_12px_36px_rgba(15,23,42,0.12)] p-1.5 z-50 text-[12.5px]">
+                        <div className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-medium text-slate-400">
                           移动到文件夹
                         </div>
-                        <div className="max-h-40 overflow-y-auto">
+                        <div className="max-h-44 overflow-y-auto projection-scroll space-y-0.5">
                           {folders
                             .filter((f) => f.id !== 'folder-all')
                             .map((f) => (
@@ -1705,59 +1633,65 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                   }
                                   setOpenRowMenuKey(null);
                                 }}
-                                className={`w-full px-3 py-1.5 text-left flex items-center justify-between hover:bg-slate-50 ${
-                                  currentFolderId === f.id ? 'text-[#2563EB] font-medium' : 'text-slate-700'
+                                className={`w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors ${
+                                  currentFolderId === f.id
+                                    ? 'bg-[#EEF4FF] text-[#1D4ED8] font-medium'
+                                    : 'text-slate-700 hover:bg-slate-100/80'
                                 }`}
                               >
                                 <span className="truncate">{f.name}</span>
-                                {currentFolderId === f.id && <Check className="w-3 h-3 shrink-0" />}
+                                {currentFolderId === f.id && (
+                                  <Check className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />
+                                )}
                               </button>
                             ))}
                         </div>
-                        <div className="my-1 border-t border-slate-100" />
-                        {entry.kind === 'media' && onOpenInAiNotes && (
+                        <div className="my-1.5 border-t border-slate-100" />
+                        <div className="space-y-0.5">
+                          {entry.kind === 'media' && onOpenInAiNotes && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenRowMenuKey(null);
+                                onOpenInAiNotes(entry.item);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
+                            >
+                              <FileText className="w-3.5 h-3.5 text-slate-400" />
+                              打开 AI 笔记
+                            </button>
+                          )}
+                          {entry.kind === 'media' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenRowMenuKey(null);
+                                setViewMode('list');
+                                setRenamingId(entry.item.id);
+                                setRenamingValue(entry.item.title || entry.item.fileName);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-slate-400" />
+                              重命名
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
                               setOpenRowMenuKey(null);
-                              onOpenInAiNotes(entry.item);
+                              if (entry.kind === 'meeting') {
+                                onDeleteMeetingNote?.(entry.note.id);
+                              } else {
+                                onDeleteMediaItem?.(entry.item.id);
+                              }
                             }}
-                            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors"
                           >
-                            <FileText className="w-3.5 h-3.5 text-slate-400" />
-                            打开 AI 笔记
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {entry.kind === 'meeting' ? '移入回收站' : '删除'}
                           </button>
-                        )}
-                        {entry.kind === 'media' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenRowMenuKey(null);
-                              setViewMode('list');
-                              setRenamingId(entry.item.id);
-                              setRenamingValue(entry.item.title || entry.item.fileName);
-                            }}
-                            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                          >
-                            <Edit3 className="w-3.5 h-3.5 text-slate-400" />
-                            重命名
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenRowMenuKey(null);
-                            if (entry.kind === 'meeting') {
-                              onDeleteMeetingNote?.(entry.note.id);
-                            } else {
-                              onDeleteMediaItem?.(entry.item.id);
-                            }
-                          }}
-                          className="w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          {entry.kind === 'meeting' ? '移入回收站' : '删除'}
-                        </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1781,13 +1715,17 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       key={entryKey}
                       onClick={() => onOpenMeetingNote?.(note.id)}
                       className={`relative text-left bg-white rounded-xl border p-4 flex flex-col justify-between gap-3 transition-shadow duration-150 h-[216px] cursor-pointer group ${
+                        isMenuOpen ? 'z-30' : ''
+                      } ${
                         isSelected
                           ? 'border-[#2563EB] ring-1 ring-[#2563EB]/20'
+                          : isMenuOpen
+                          ? 'border-blue-300/90 shadow-sm'
                           : 'border-slate-200/80 hover:border-blue-300/90 hover:shadow-sm'
                       }`}
                     >
-                      <div className="space-y-1.5 min-h-0 flex-1 overflow-hidden">
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <div className="space-y-1.5 min-h-0 flex-1 flex flex-col">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 shrink-0">
                           <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
                             <span className="shrink-0 whitespace-nowrap font-medium text-slate-500">
                               {srcLabel}
@@ -1816,18 +1754,20 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               onClick={(e) => e.stopPropagation()}
                               aria-label={`选择 ${note.title}`}
                               className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
-                                isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                                isSelected || isMenuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                               }`}
                             />
                             {renderActionMenu}
                           </div>
                         </div>
-                        <h3 className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors line-clamp-2 leading-snug">
-                          {note.title}
-                        </h3>
-                        <p className="text-xs text-slate-500 leading-relaxed line-clamp-3 pt-0.5">
-                          {excerpt}
-                        </p>
+                        <div className="space-y-1.5 min-h-0 flex-1 overflow-hidden">
+                          <h3 className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors line-clamp-2 leading-snug">
+                            {note.title}
+                          </h3>
+                          <p className="text-xs text-slate-500 leading-relaxed line-clamp-3 pt-0.5">
+                            {excerpt}
+                          </p>
+                        </div>
                       </div>
 
                       <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0 gap-2">
@@ -1872,13 +1812,17 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       setDetailTab('transcript');
                     }}
                     className={`relative text-left bg-white rounded-xl border p-4 flex flex-col justify-between gap-3 transition-shadow duration-150 h-[216px] cursor-pointer group ${
+                      isMenuOpen ? 'z-30' : ''
+                    } ${
                       isSelected
                         ? 'border-[#2563EB] ring-1 ring-[#2563EB]/20'
+                        : isMenuOpen
+                        ? 'border-blue-300/90 shadow-sm'
                         : 'border-slate-200/80 hover:border-blue-300/90 hover:shadow-sm'
                     }`}
                   >
-                    <div className="space-y-1.5 min-h-0 flex-1 overflow-hidden">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <div className="space-y-1.5 min-h-0 flex-1 flex flex-col">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 shrink-0">
                         <div className="min-w-0 flex items-center gap-1.5 overflow-hidden">
                           {(item.sourceType === 'link' || item.sourceType === 'comment') ? (
                             <PlatformGlyph platform={platform} />
@@ -1914,18 +1858,20 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             onClick={(e) => e.stopPropagation()}
                             aria-label={`选择 ${displayMeta.title}`}
                             className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
-                              isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              isSelected || isMenuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                             }`}
                           />
                           {renderActionMenu}
                         </div>
                       </div>
-                      <h3 className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors line-clamp-2 leading-snug">
-                        {displayMeta.title}
-                      </h3>
-                      <p className="text-xs text-slate-500 leading-relaxed line-clamp-3 pt-0.5">
-                        {item.transcriptExcerpt}
-                      </p>
+                      <div className="space-y-1.5 min-h-0 flex-1 overflow-hidden">
+                        <h3 className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors line-clamp-2 leading-snug">
+                          {displayMeta.title}
+                        </h3>
+                        <p className="text-xs text-slate-500 leading-relaxed line-clamp-3 pt-0.5">
+                          {item.transcriptExcerpt}
+                        </p>
+                      </div>
                     </div>
 
                     <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400 tabular-nums shrink-0 gap-2">
@@ -1953,27 +1899,23 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
               })}
             </div>
           ) : (
-            <div className="bg-white rounded-xl border border-slate-200/80 overflow-visible">
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] overflow-visible">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-100 text-slate-400 bg-slate-50/50 text-[11px]">
-                    <th className="py-2.5 pl-4 pr-2 w-8">
+                  <tr className="border-b border-slate-100 text-slate-400 bg-slate-50/60 text-[11px]">
+                    <th className="py-3 pl-4 pr-2 w-9 first:rounded-tl-2xl">
                       <span className="sr-only">选择</span>
                     </th>
-                    <th className="py-2.5 px-3 font-medium">名称</th>
-                    <th className="py-2.5 px-3 font-medium">来源</th>
-                    <th className="py-2.5 px-3 font-medium">{t.platform.durationLabel}</th>
-                    <th className="py-2.5 px-3 font-medium">AI 状态</th>
-                    <th className="py-2.5 px-3 font-medium">时间</th>
-                    <th className="py-2.5 px-4 font-medium text-right w-16">操作</th>
+                    <th className="py-3 px-3 font-medium">名称</th>
+                    <th className="py-3 px-3 font-medium">来源</th>
+                    <th className="py-3 px-3 font-medium">{t.platform.durationLabel}</th>
+                    <th className="py-3 px-3 font-medium">AI 状态</th>
+                    <th className="py-3 px-3 font-medium">时间</th>
+                    <th className="py-3 px-4 font-medium text-right w-16 last:rounded-tr-2xl">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {paginatedEntries.map((entry, entryIdx) => {
-                    const currentGroup = getDateGroupLabel(entry.sortKey);
-                    const prevGroup =
-                      entryIdx > 0 ? getDateGroupLabel(paginatedEntries[entryIdx - 1].sortKey) : null;
-                    const showGroupHeader = entryIdx === 0 || currentGroup !== prevGroup;
+                  {paginatedEntries.map((entry) => {
                     const entryKey = entry.kind === 'meeting' ? `note:${entry.note.id}` : `media:${entry.item.id}`;
                     const isSelected = selectedKeys.includes(entryKey);
                     const isMenuOpen = openRowMenuKey === entryKey;
@@ -1995,20 +1937,20 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           <MoreHorizontal className="w-4 h-4" />
                         </button>
                         {isMenuOpen && (
-                          <div className="absolute right-0 top-8 w-44 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-40 text-xs text-left">
+                          <div className="absolute right-0 top-8 w-48 rounded-xl bg-white border border-slate-200/90 shadow-[0_12px_36px_rgba(15,23,42,0.12)] p-1.5 z-50 text-[12.5px] text-left">
                             <button
                               type="button"
                               onClick={() => setShowMoveSubmenu((v) => !v)}
-                              className="w-full px-3 py-2 text-slate-700 hover:bg-slate-50 flex items-center justify-between"
+                              className="w-full px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100/80 flex items-center justify-between transition-colors"
                             >
                               <span className="inline-flex items-center gap-2">
                                 <Folder className="w-3.5 h-3.5 text-slate-400" />
                                 移动到文件夹
                               </span>
-                              <ChevronRight className="w-3 h-3 text-slate-400" />
+                              <ChevronRight className={`w-3.5 h-3.5 text-slate-400 transition-transform ${showMoveSubmenu ? 'rotate-90' : ''}`} />
                             </button>
                             {showMoveSubmenu && (
-                              <div className="px-1.5 py-1 bg-slate-50/70 border-y border-slate-100 max-h-44 overflow-y-auto space-y-0.5">
+                              <div className="mt-1 mb-1 p-1 rounded-lg bg-slate-50/80 border border-slate-100 max-h-44 overflow-y-auto projection-scroll space-y-0.5">
                                 {folders
                                   .filter((f) => f.id !== 'folder-all')
                                   .map((f) => (
@@ -2024,12 +1966,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                         setOpenRowMenuKey(null);
                                         setShowMoveSubmenu(false);
                                       }}
-                                      className={`w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between hover:bg-white ${
-                                        currentFolderId === f.id ? 'text-[#2563EB] font-medium' : 'text-slate-600'
+                                      className={`w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between gap-2 transition-colors ${
+                                        currentFolderId === f.id
+                                          ? 'bg-[#EEF4FF] text-[#1D4ED8] font-medium'
+                                          : 'text-slate-600 hover:bg-white'
                                       }`}
                                     >
                                       <span className="truncate">{f.name}</span>
-                                      {currentFolderId === f.id && <Check className="w-3 h-3 shrink-0" />}
+                                      {currentFolderId === f.id && <Check className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" />}
                                     </button>
                                   ))}
                               </div>
@@ -2041,7 +1985,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                   setOpenRowMenuKey(null);
                                   onOpenInAiNotes(entry.item);
                                 }}
-                                className="w-full px-3 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                className="w-full px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                               >
                                 <FileText className="w-3.5 h-3.5 text-slate-400" />
                                 打开 AI 笔记
@@ -2054,7 +1998,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                   setOpenRowMenuKey(null);
                                   onAskInVamx(entry.item);
                                 }}
-                                className="w-full px-3 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                className="w-full px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                               >
                                 <Sparkles className="w-3.5 h-3.5 text-slate-400" />
                                 在 Ask VAMX 提问
@@ -2068,13 +2012,13 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                   setRenamingId(entry.item.id);
                                   setRenamingValue(entry.item.title || entry.item.fileName);
                                 }}
-                                className="w-full px-3 py-2 text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                                className="w-full px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                               >
                                 <Edit3 className="w-3.5 h-3.5 text-slate-400" />
                                 重命名
                               </button>
                             )}
-                            <div className="my-1 border-t border-slate-100" />
+                            <div className="my-1.5 border-t border-slate-100" />
                             <button
                               type="button"
                               onClick={() => {
@@ -2085,7 +2029,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                   onDeleteMediaItem?.(entry.item.id);
                                 }
                               }}
-                              className="w-full px-3 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                              className="w-full px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               {entry.kind === 'meeting' ? '移入回收站' : '删除'}
@@ -2095,26 +2039,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       </div>
                     );
 
-                    const groupHeaderRow = showGroupHeader ? (
-                      <tr className="bg-slate-50/70">
-                        <td
-                          colSpan={7}
-                          className="py-1.5 px-4 text-[11px] font-semibold text-slate-500 tracking-wide"
-                        >
-                          {currentGroup}
-                        </td>
-                      </tr>
-                    ) : null;
-
                     if (entry.kind === 'meeting') {
                       const note = entry.note;
                       const isPureText = Boolean(note.isPureTextNote || note.source === 'text-note');
                       const srcLabel = getNoteSourceLabel(note);
                       const aiStatus = getNoteAiStatus(note);
                       return (
-                        <React.Fragment key={entryKey}>
-                        {groupHeaderRow}
                         <tr
+                          key={entryKey}
                           onClick={() => onOpenMeetingNote?.(note.id)}
                           className={`cursor-pointer group ${
                             isSelected ? 'bg-[#EEF4FF]/50' : 'hover:bg-slate-50/80'
@@ -2134,14 +2066,16 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               }`}
                             />
                           </td>
-                          <td className="py-3 px-3 min-w-[220px]">
+                          <td className="py-3.5 px-3 min-w-[220px]">
                             <div className="space-y-0.5">
-                              <div className="font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[360px]">
+                              <div className="text-[13px] font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[560px]">
                                 {note.title}
                               </div>
-                              <div className="text-[11px] text-slate-400">
-                                {folderNameMap[note.folderId] || '会议记录'}
-                              </div>
+                              {selectedFolder?.id === 'folder-all' && (
+                                <div className="text-[11px] text-slate-400">
+                                  {folderNameMap[note.folderId] || '会议记录'}
+                                </div>
+                              )}
                             </div>
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap text-slate-600">
@@ -2183,7 +2117,6 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             {renderRowMoreMenu}
                           </td>
                         </tr>
-                        </React.Fragment>
                       );
                     }
 
@@ -2196,9 +2129,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     const isCommentItem = item.sourceType === 'comment';
                     const abnormal = !isCommentItem && isAbnormalDuration(item.durationSec);
                     return (
-                      <React.Fragment key={entryKey}>
-                      {groupHeaderRow}
                       <tr
+                        key={entryKey}
                         onClick={() => {
                           if (renamingId === item.id) return;
                           setActiveDetailId(item.id);
@@ -2222,7 +2154,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             }`}
                           />
                         </td>
-                        <td className="py-3 px-3 min-w-[220px]">
+                        <td className="py-3.5 px-3 min-w-[220px]">
                           {renamingId === item.id ? (
                             <form
                               onSubmit={(e) => {
@@ -2254,18 +2186,22 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             </form>
                           ) : (
                             <div className="space-y-0.5">
-                              <div className="font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[360px]">
+                              <div className="text-[13px] font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[560px]">
                                 {displayMeta.title}
                               </div>
-                              <div className="text-[11px] text-slate-400 flex items-center gap-1.5 truncate max-w-[360px]">
-                                <span>{folderNameMap[item.folderId] || '全部'}</span>
-                                {displayMeta.rawFileHint && (
-                                  <>
+                              {(selectedFolder?.id === 'folder-all' || displayMeta.rawFileHint) && (
+                                <div className="text-[11px] text-slate-400 flex items-center gap-1.5 truncate max-w-[560px]">
+                                  {selectedFolder?.id === 'folder-all' && (
+                                    <span>{folderNameMap[item.folderId] || '全部'}</span>
+                                  )}
+                                  {selectedFolder?.id === 'folder-all' && displayMeta.rawFileHint && (
                                     <span className="text-slate-300">·</span>
+                                  )}
+                                  {displayMeta.rawFileHint && (
                                     <span className="font-mono text-[10px] truncate">{displayMeta.rawFileHint}</span>
-                                  </>
-                                )}
-                              </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           )}
                         </td>
@@ -2329,7 +2265,6 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           {renderRowMoreMenu}
                         </td>
                       </tr>
-                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -2408,12 +2343,18 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       )}
 
       {/* Import & Transcribe Modal (Deducts Exact Minutes) */}
-      {importModalType && (
+      {importModalType && !(importModalType === 'recording' && recMinimized) && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
-          onClick={handleCloseImportModal}
+          onClick={() => {
+            if (importModalType === 'recording' && (recState === 'recording' || recState === 'paused')) {
+              setRecMinimized(true);
+            } else {
+              handleCloseImportModal();
+            }
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -2464,14 +2405,27 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleCloseImportModal}
-                aria-label="关闭弹窗"
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                {importModalType === 'recording' && (
+                  <button
+                    type="button"
+                    onClick={() => setRecMinimized(true)}
+                    aria-label="缩小到右下角"
+                    title="缩小到右下角"
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                  >
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCloseImportModal}
+                  aria-label="关闭弹窗"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleConfirmImport} className="px-6 py-5 space-y-4">
@@ -2572,143 +2526,86 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
               )}
 
               {importModalType === 'recording' && (
-                <div className="space-y-4">
-                  {/* Sleek Cassette-Tape Deck Visual */}
-                  <div className="rounded-2xl bg-slate-50/90 border border-slate-200/70 px-6 py-7 flex items-center justify-center">
-                    <div className="relative w-full max-w-[332px] h-[186px] rounded-xl bg-gradient-to-b from-[#457885] to-[#366470] shadow-[0_14px_28px_-10px_rgba(30,58,72,0.45)] border border-[#2F5964] px-6 py-5 flex flex-col justify-between select-none">
-                      {/* Top corner screws */}
-                      <span className="w-2 h-2 rounded-full bg-[#2C535D]/70 border border-white/15 absolute top-2.5 left-2.5" />
-                      <span className="w-2 h-2 rounded-full bg-[#2C535D]/70 border border-white/15 absolute top-2.5 right-2.5" />
-                      <span className="w-2 h-2 rounded-full bg-[#2C535D]/70 border border-white/15 absolute bottom-2.5 left-2.5" />
-                      <span className="w-2 h-2 rounded-full bg-[#2C535D]/70 border border-white/15 absolute bottom-2.5 right-2.5" />
-
-                      {/* Cassette Window + Rotating Reels */}
-                      <div className="mt-4 h-[78px] rounded-lg bg-[#2D5560] border border-[#244650] shadow-inner px-5 flex items-center justify-between gap-3">
-                        {/* Left Reel */}
-                        <div
-                          className={`relative w-12 h-12 rounded-full bg-gradient-to-br from-slate-100 to-slate-300 border-2 border-slate-400/70 flex items-center justify-center shadow-inner ${
-                            recState === 'recording' ? 'animate-spin [animation-duration:2.6s]' : ''
-                          }`}
-                        >
-                          <span className="w-5 h-5 rounded-full bg-[#2D5560] border border-slate-400/60" />
-                          <span className="absolute top-1.5 w-1 h-2 bg-[#457885]/70 rounded-full" />
-                          <span className="absolute bottom-1.5 w-1 h-2 bg-[#457885]/70 rounded-full" />
-                          <span className="absolute left-1.5 h-1 w-2 bg-[#457885]/70 rounded-full" />
-                          <span className="absolute right-1.5 h-1 w-2 bg-[#457885]/70 rounded-full" />
-                        </div>
-
-                        {/* Center Tape / Live Waveform Strip */}
-                        <div className="flex-1 h-7 rounded bg-[#1E3B43]/80 border border-white/10 px-2 flex items-center justify-center gap-[3px] overflow-hidden">
-                          {recState === 'recording' ? (
-                            recBars.slice(0, 10).map((h, idx) => (
-                              <span
-                                key={idx}
-                                className="w-[3px] rounded-full bg-white/90 transition-all duration-100"
-                                style={{ height: `${Math.max(22, Math.min(92, h))}%` }}
-                              />
-                            ))
-                          ) : (
-                            <span className="w-full h-1.5 rounded-full bg-white/85" />
-                          )}
-                        </div>
-
-                        {/* Right Reel */}
-                        <div
-                          className={`relative w-12 h-12 rounded-full bg-gradient-to-br from-slate-100 to-slate-300 border-2 border-slate-400/70 flex items-center justify-center shadow-inner ${
-                            recState === 'recording' ? 'animate-spin [animation-duration:2.6s]' : ''
-                          }`}
-                        >
-                          <span className="w-5 h-5 rounded-full bg-[#2D5560] border border-slate-400/60" />
-                          <span className="absolute top-1.5 w-1 h-2 bg-[#457885]/70 rounded-full" />
-                          <span className="absolute bottom-1.5 w-1 h-2 bg-[#457885]/70 rounded-full" />
-                          <span className="absolute left-1.5 h-1 w-2 bg-[#457885]/70 rounded-full" />
-                          <span className="absolute right-1.5 h-1 w-2 bg-[#457885]/70 rounded-full" />
-                        </div>
-                      </div>
-
-                      {/* 3 Hardware LED Dots */}
-                      <div className="flex items-center justify-center gap-10 pb-1">
-                        <span
-                          className={`w-2 h-2 rounded-full transition-all ${
-                            recState === 'paused'
-                              ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.9)] animate-pulse'
-                              : 'bg-amber-400/80'
-                          }`}
-                        />
-                        <span
-                          className={`w-2 h-2 rounded-full transition-all ${
-                            recState === 'recording'
-                              ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)] animate-pulse'
-                              : 'bg-emerald-500/80'
-                          }`}
-                        />
-                        <span
-                          className={`w-2 h-2 rounded-full transition-all ${
-                            recError || recState === 'stopped'
-                              ? 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.9)]'
-                              : 'bg-rose-500/80'
-                          }`}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Audio Preview After Recording Stops */}
-                  {recState === 'stopped' && recAudioUrl && (
-                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
-                      <audio controls src={recAudioUrl} className="w-full h-9" />
-                    </div>
-                  )}
-
-                  {recError && (
-                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed flex items-start gap-2">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{recError}</span>
-                    </div>
-                  )}
-
-                  {/* Bottom Deck Control Row */}
-                  <div className="rounded-xl bg-slate-50/70 border border-slate-200/70 px-4 py-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                <div className="space-y-3.5">
+                  {/* Clean Modern Voice Recorder Panel */}
+                  <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 px-6 py-7 flex flex-col items-center gap-5">
+                    {/* Status Line */}
+                    <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+                      <span
+                        className={`w-2 h-2 rounded-full transition-colors ${
                           recState === 'recording'
-                            ? 'bg-emerald-50 text-emerald-600 ring-4 ring-emerald-500/10'
+                            ? 'bg-rose-500 animate-pulse'
                             : recState === 'paused'
-                            ? 'bg-amber-50 text-amber-600 ring-4 ring-amber-500/10'
-                            : 'bg-[#EEF4FF] text-[#2563EB] ring-4 ring-blue-500/10'
-                        }`}
-                      >
-                        <Mic className={`w-4 h-4 ${recState === 'recording' ? 'animate-pulse' : ''}`} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900">
-                          {recState === 'recording'
-                            ? '正在录音...'
-                            : recState === 'paused'
-                            ? '录音已暂停'
+                            ? 'bg-amber-400'
                             : recState === 'stopped'
-                            ? '录音已完成'
-                            : '准备就绪'}
-                        </div>
-                        <div className="text-[11px] font-mono tabular-nums mt-0.5">
-                          <span className="font-semibold text-slate-900">
-                            {formatClockTime(recElapsedSec).slice(3)}
-                          </span>
-                          <span className="text-slate-400"> · 44.1kHz · 16bit</span>
-                        </div>
-                      </div>
+                            ? 'bg-emerald-500'
+                            : 'bg-slate-300'
+                        }`}
+                      />
+                      <span>
+                        {recState === 'recording'
+                          ? '正在录音'
+                          : recState === 'paused'
+                          ? '录音已暂停'
+                          : recState === 'stopped'
+                          ? '录音已完成'
+                          : '准备就绪'}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span className="text-[11px] text-slate-400 font-mono">44.1kHz</span>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    {/* Hero Tabular Timer */}
+                    <div className="text-[42px] leading-none font-semibold tracking-tight font-mono tabular-nums text-slate-900 select-none">
+                      {formatClockTime(recElapsedSec).slice(3)}
+                    </div>
+
+                    {/* Symmetrical Live Audio Waveform */}
+                    <div
+                      className="w-full max-w-[360px] h-14 flex items-center justify-center gap-[4px]"
+                      aria-hidden="true"
+                    >
+                      {Array.from({ length: 28 }).map((_, idx) => {
+                        const distFromCenter = Math.abs(idx - 13.5) / 13.5;
+                        const envelope = 1 - distFromCenter * 0.52;
+                        const barIdx = Math.min(recBars.length - 1, Math.floor(Math.abs(idx - 13.5)));
+                        const rawLevel = recBars[barIdx] || 18;
+                        const heightPct =
+                          recState === 'recording'
+                            ? Math.max(14, Math.min(100, Math.round(rawLevel * envelope)))
+                            : recState === 'paused'
+                            ? Math.max(14, Math.round(28 * envelope))
+                            : recState === 'stopped'
+                            ? Math.max(16, Math.round((24 + ((idx * 17) % 44)) * envelope))
+                            : Math.max(12, Math.round((16 + ((idx * 13) % 18)) * envelope));
+                        return (
+                          <span
+                            key={idx}
+                            className={`w-[3px] rounded-full transition-all duration-100 ${
+                              recState === 'recording'
+                                ? 'bg-[#2563EB]'
+                                : recState === 'paused'
+                                ? 'bg-amber-400/80'
+                                : recState === 'stopped'
+                                ? 'bg-slate-400/75'
+                                : 'bg-slate-300/80'
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    {/* Integrated Primary Controls */}
+                    <div className="flex items-center justify-center gap-2.5 pt-1">
                       {recState === 'idle' && (
                         <button
                           type="button"
                           onClick={() => void handleStartModalRecording()}
-                          className="h-9 px-4 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
+                          className="h-10 px-6 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors shadow-sm"
                         >
-                          <Play className="w-3 h-3 fill-current" />
-                          开始录音
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>开始录音</span>
                         </button>
                       )}
 
@@ -2719,23 +2616,29 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             onClick={handleTogglePauseModalRecording}
                             aria-label={recState === 'recording' ? '暂停录音' : '继续录音'}
                             title={recState === 'recording' ? '暂停录音' : '继续录音'}
-                            className="w-9 h-9 rounded-full bg-white border border-slate-200 hover:border-slate-400 text-slate-700 flex items-center justify-center transition-colors shadow-2xs"
+                            className="h-10 px-4 rounded-full bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                           >
                             {recState === 'recording' ? (
-                              <Pause className="w-3.5 h-3.5" />
+                              <>
+                                <Pause className="w-3.5 h-3.5" />
+                                <span>暂停</span>
+                              </>
                             ) : (
-                              <Play className="w-3.5 h-3.5 ml-0.5 fill-current" />
+                              <>
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                <span>继续</span>
+                              </>
                             )}
                           </button>
                           <button
                             type="button"
                             onClick={handleStopModalRecording}
                             aria-label="停止录音"
-                            title="停止录音"
-                            className="h-9 px-3.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
+                            title="完成录音"
+                            className="h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-sm"
                           >
-                            <Square className="w-2.5 h-2.5 fill-current" />
-                            完成
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>完成录音</span>
                           </button>
                         </>
                       )}
@@ -2748,14 +2651,28 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             void handleStartModalRecording();
                           }}
                           title="重新录音"
-                          className="h-8 px-3 rounded-full bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                          className="h-9 px-4 rounded-full bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
                         >
-                          <RotateCcw className="w-3 h-3" />
-                          重录
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>重新录制</span>
                         </button>
                       )}
                     </div>
                   </div>
+
+                  {/* Audio Preview After Recording Stops */}
+                  {recState === 'stopped' && recAudioUrl && (
+                    <div className="rounded-xl bg-slate-50/80 border border-slate-200/80 p-2.5">
+                      <audio controls src={recAudioUrl} className="w-full h-9" />
+                    </div>
+                  )}
+
+                  {recError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{recError}</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2938,6 +2855,133 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 </div>
               )}
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Minimized Recording Import Floating Widget (Bottom-Right) */}
+      {importModalType === 'recording' && recMinimized && (
+        <div
+          role="region"
+          aria-label="录音导入悬浮窗"
+          className="fixed bottom-5 right-5 z-50 w-[312px] max-w-[calc(100vw-2rem)] rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_18px_48px_-12px_rgba(15,23,42,0.22)] px-3.5 py-3 flex items-center justify-between gap-2.5"
+        >
+          <button
+            type="button"
+            onClick={() => setRecMinimized(false)}
+            title="点击展开录音导入"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+          >
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                recState === 'recording'
+                  ? 'bg-emerald-50 text-emerald-600'
+                  : recState === 'paused'
+                  ? 'bg-amber-50 text-amber-600'
+                  : 'bg-violet-50 text-violet-600'
+              }`}
+            >
+              <Mic className={`w-4 h-4 ${recState === 'recording' ? 'animate-pulse' : ''}`} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-900 truncate group-hover:text-[#2563EB] transition-colors">
+                  {recState === 'recording'
+                    ? '正在录音'
+                    : recState === 'paused'
+                    ? '录音已暂停'
+                    : recState === 'stopped'
+                    ? '录音已完成'
+                    : '录音导入'}
+                </span>
+                {recState === 'recording' && (
+                  <span className="flex items-center gap-[2px] h-3 shrink-0">
+                    {recBars.slice(0, 5).map((h, i) => (
+                      <span
+                        key={i}
+                        className="w-[2px] rounded-full bg-emerald-500 transition-all duration-100"
+                        style={{ height: `${Math.max(25, Math.min(100, h))}%` }}
+                      />
+                    ))}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                {recState === 'idle'
+                  ? '点击展开或直接开始'
+                  : formatClockTime(recElapsedSec).slice(3)}
+              </div>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {recState === 'idle' && (
+              <button
+                type="button"
+                onClick={() => void handleStartModalRecording()}
+                title="开始录音"
+                className="h-7 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+              >
+                <Play className="w-2.5 h-2.5 fill-current" />
+                <span>开始</span>
+              </button>
+            )}
+
+            {(recState === 'recording' || recState === 'paused') && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleTogglePauseModalRecording}
+                  aria-label={recState === 'recording' ? '暂停录音' : '继续录音'}
+                  title={recState === 'recording' ? '暂停录音' : '继续录音'}
+                  className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors"
+                >
+                  {recState === 'recording' ? (
+                    <Pause className="w-3 h-3" />
+                  ) : (
+                    <Play className="w-3 h-3 ml-0.5 fill-current" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStopModalRecording}
+                  aria-label="完成录音"
+                  title="完成录音"
+                  className="w-7 h-7 rounded-full bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center transition-colors"
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                </button>
+              </>
+            )}
+
+            {recState === 'stopped' && (
+              <button
+                type="button"
+                onClick={() => setRecMinimized(false)}
+                className="h-7 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium transition-colors whitespace-nowrap"
+              >
+                去保存
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setRecMinimized(false)}
+              aria-label="展开弹窗"
+              title="展开录音导入弹窗"
+              className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition-colors"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleCloseImportModal}
+              aria-label="关闭录音导入"
+              title="关闭"
+              className="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}

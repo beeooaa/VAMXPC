@@ -20,109 +20,261 @@ interface PricingViewProps {
 }
 
 const SilverDiamondEmblem: React.FC = () => (
-  <svg viewBox="0 0 64 64" className="w-14 h-14 shrink-0" aria-hidden="true">
+  <svg
+    viewBox="0 0 84 84"
+    className="w-[76px] h-[76px] shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
+    aria-hidden="true"
+  >
     <defs>
-      <linearGradient id="silverTop" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#F8FAFC" />
-        <stop offset="50%" stopColor="#E2E8F0" />
+      <linearGradient id="sCrownL" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#F1F5F9" />
         <stop offset="100%" stopColor="#CBD5E1" />
       </linearGradient>
-      <linearGradient id="silverLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <linearGradient id="sCrownTL" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#FFFFFF" />
+        <stop offset="100%" stopColor="#E2E8F0" />
+      </linearGradient>
+      <linearGradient id="sCrownTC" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#F8FAFC" />
+        <stop offset="100%" stopColor="#CBD5E1" />
+      </linearGradient>
+      <linearGradient id="sCrownTR" x1="0%" y1="0%" x2="100%" y2="100%">
         <stop offset="0%" stopColor="#E2E8F0" />
         <stop offset="100%" stopColor="#94A3B8" />
       </linearGradient>
-      <linearGradient id="silverRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <linearGradient id="sCrownR" x1="0%" y1="0%" x2="100%" y2="100%">
         <stop offset="0%" stopColor="#CBD5E1" />
         <stop offset="100%" stopColor="#64748B" />
       </linearGradient>
+      <linearGradient id="sPavL" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#94A3B8" />
+        <stop offset="100%" stopColor="#64748B" />
+      </linearGradient>
+      <linearGradient id="sPavC" x1="50%" y1="0%" x2="50%" y2="100%">
+        <stop offset="0%" stopColor="#CBD5E1" />
+        <stop offset="100%" stopColor="#64748B" />
+      </linearGradient>
+      <linearGradient id="sPavR" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#64748B" />
+        <stop offset="100%" stopColor="#475569" />
+      </linearGradient>
+      <linearGradient id="sMark" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#FFFFFF" />
+        <stop offset="100%" stopColor="#F1F5F9" />
+      </linearGradient>
+      <filter id="sMarkShadow" x="-30%" y="-30%" width="160%" height="160%">
+        <feDropShadow dx="0" dy="1.5" stdDeviation="1.6" floodColor="#334155" floodOpacity="0.28" />
+      </filter>
     </defs>
-    <g filter="drop-shadow(0 8px 12px rgba(100,116,139,0.22))">
-      <polygon points="32,8 52,20 32,32 12,20" fill="url(#silverTop)" />
-      <polygon points="12,20 32,32 32,56 12,44" fill="url(#silverLeft)" />
-      <polygon points="52,20 32,32 32,56 52,44" fill="url(#silverRight)" />
+    {/* Soft ground shadow */}
+    <ellipse cx="42" cy="74" rx="18" ry="3.2" fill="#64748B" opacity="0.16" />
+    {/* Faceted platinum diamond */}
+    <g strokeLinejoin="round">
+      <polygon points="10,32 23,16 29,32" fill="url(#sCrownL)" />
+      <polygon points="23,16 42,16 29,32" fill="url(#sCrownTL)" />
+      <polygon points="42,16 55,32 29,32" fill="url(#sCrownTC)" />
+      <polygon points="42,16 61,16 55,32" fill="url(#sCrownTR)" />
+      <polygon points="61,16 74,32 55,32" fill="url(#sCrownR)" />
+      <polygon points="10,32 29,32 42,67" fill="url(#sPavL)" />
+      <polygon points="29,32 55,32 42,67" fill="url(#sPavC)" />
+      <polygon points="55,32 74,32 42,67" fill="url(#sPavR)" />
+      {/* Subtle crisp highlight edges */}
       <path
-        d="M23 23 L32 41 L41 23"
+        d="M10,32 L23,16 L61,16 L74,32 L42,67 Z"
         fill="none"
         stroke="#FFFFFF"
-        strokeWidth="4.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity="0.92"
+        strokeOpacity="0.55"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M10,32 L74,32 M23,16 L29,32 L42,16 L55,32 L61,16 M29,32 L42,67 L55,32"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeOpacity="0.32"
+        strokeWidth="0.9"
       />
     </g>
+    {/* Crisp brand V monogram */}
+    <path
+      d="M31.2 31.2 L42 52.8 L52.8 31.2"
+      fill="none"
+      stroke="url(#sMark)"
+      strokeWidth="5.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      filter="url(#sMarkShadow)"
+    />
   </svg>
 );
 
 const BlueDiamondEmblem: React.FC = () => (
-  <svg viewBox="0 0 64 64" className="w-14 h-14 shrink-0" aria-hidden="true">
+  <svg
+    viewBox="0 0 84 84"
+    className="w-[76px] h-[76px] shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
+    aria-hidden="true"
+  >
     <defs>
-      <radialGradient id="blueGlow" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.32" />
-        <stop offset="100%" stopColor="#3B82F6" stopOpacity="0" />
+      <radialGradient id="bAura" cx="50%" cy="46%" r="48%">
+        <stop offset="0%" stopColor="#2563EB" stopOpacity="0.22" />
+        <stop offset="100%" stopColor="#2563EB" stopOpacity="0" />
       </radialGradient>
-      <linearGradient id="blueTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <linearGradient id="bCrownL" x1="0%" y1="0%" x2="100%" y2="100%">
         <stop offset="0%" stopColor="#93C5FD" />
-        <stop offset="50%" stopColor="#3B82F6" />
+        <stop offset="100%" stopColor="#3B82F6" />
+      </linearGradient>
+      <linearGradient id="bCrownTL" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#DBEAFE" />
+        <stop offset="100%" stopColor="#60A5FA" />
+      </linearGradient>
+      <linearGradient id="bCrownTC" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#BFDBFE" />
+        <stop offset="100%" stopColor="#3B82F6" />
+      </linearGradient>
+      <linearGradient id="bCrownTR" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#60A5FA" />
         <stop offset="100%" stopColor="#2563EB" />
       </linearGradient>
-      <linearGradient id="blueLeft" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#60A5FA" />
+      <linearGradient id="bCrownR" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#3B82F6" />
         <stop offset="100%" stopColor="#1D4ED8" />
       </linearGradient>
-      <linearGradient id="blueRight" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#3B82F6" />
+      <linearGradient id="bPavL" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#2563EB" />
         <stop offset="100%" stopColor="#1E40AF" />
       </linearGradient>
+      <linearGradient id="bPavC" x1="50%" y1="0%" x2="50%" y2="100%">
+        <stop offset="0%" stopColor="#3B82F6" />
+        <stop offset="100%" stopColor="#1D4ED8" />
+      </linearGradient>
+      <linearGradient id="bPavR" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#1D4ED8" />
+        <stop offset="100%" stopColor="#1E3A8A" />
+      </linearGradient>
+      <linearGradient id="bMark" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#FFFFFF" />
+        <stop offset="100%" stopColor="#DBEAFE" />
+      </linearGradient>
+      <filter id="bMarkShadow" x="-30%" y="-30%" width="160%" height="160%">
+        <feDropShadow dx="0" dy="1.8" stdDeviation="2" floodColor="#1E3A8A" floodOpacity="0.42" />
+      </filter>
     </defs>
-    <circle cx="32" cy="34" r="28" fill="url(#blueGlow)" />
-    <g filter="drop-shadow(0 8px 14px rgba(37,99,235,0.34))">
-      <polygon points="32,8 52,20 32,32 12,20" fill="url(#blueTop)" />
-      <polygon points="12,20 32,32 32,56 12,44" fill="url(#blueLeft)" />
-      <polygon points="52,20 32,32 32,56 52,44" fill="url(#blueRight)" />
+    {/* Subtle cobalt glow + ground shadow */}
+    <circle cx="42" cy="40" r="36" fill="url(#bAura)" />
+    <ellipse cx="42" cy="74" rx="19" ry="3.4" fill="#2563EB" opacity="0.22" />
+    {/* Faceted cobalt diamond aligned with #2563EB brand palette */}
+    <g strokeLinejoin="round">
+      <polygon points="10,32 23,16 29,32" fill="url(#bCrownL)" />
+      <polygon points="23,16 42,16 29,32" fill="url(#bCrownTL)" />
+      <polygon points="42,16 55,32 29,32" fill="url(#bCrownTC)" />
+      <polygon points="42,16 61,16 55,32" fill="url(#bCrownTR)" />
+      <polygon points="61,16 74,32 55,32" fill="url(#bCrownR)" />
+      <polygon points="10,32 29,32 42,67" fill="url(#bPavL)" />
+      <polygon points="29,32 55,32 42,67" fill="url(#bPavC)" />
+      <polygon points="55,32 74,32 42,67" fill="url(#bPavR)" />
       <path
-        d="M23 23 L32 41 L41 23"
+        d="M10,32 L23,16 L61,16 L74,32 L42,67 Z"
         fill="none"
         stroke="#EFF6FF"
-        strokeWidth="4.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
+        strokeOpacity="0.62"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M10,32 L74,32 M23,16 L29,32 L42,16 L55,32 L61,16 M29,32 L42,67 L55,32"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeOpacity="0.34"
+        strokeWidth="0.9"
       />
     </g>
+    {/* Crisp brand V monogram */}
+    <path
+      d="M31.2 31.2 L42 52.8 L52.8 31.2"
+      fill="none"
+      stroke="url(#bMark)"
+      strokeWidth="5.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      filter="url(#bMarkShadow)"
+    />
+    {/* Refined subtle sparkle dot */}
+    <path
+      d="M66.5 11.5 L67.6 14.6 L70.7 15.7 L67.6 16.8 L66.5 19.9 L65.4 16.8 L62.3 15.7 L65.4 14.6 Z"
+      fill="#3B82F6"
+      opacity="0.82"
+    />
   </svg>
 );
 
 const GoldHexEmblem: React.FC = () => (
-  <svg viewBox="0 0 64 64" className="w-14 h-14 shrink-0" aria-hidden="true">
+  <svg
+    viewBox="0 0 84 84"
+    className="w-[76px] h-[76px] shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
+    aria-hidden="true"
+  >
     <defs>
-      <radialGradient id="goldGlow" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.26" />
+      <radialGradient id="gAura" cx="50%" cy="46%" r="46%">
+        <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.2" />
         <stop offset="100%" stopColor="#F59E0B" stopOpacity="0" />
       </radialGradient>
-      <linearGradient id="goldFace" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#FDE68A" />
-        <stop offset="45%" stopColor="#F59E0B" />
+      <linearGradient id="gBevel" x1="12%" y1="6%" x2="88%" y2="94%">
+        <stop offset="0%" stopColor="#FEF08A" />
+        <stop offset="48%" stopColor="#F59E0B" />
         <stop offset="100%" stopColor="#D97706" />
       </linearGradient>
-      <linearGradient id="goldInner" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stopColor="#FEF3C7" />
-        <stop offset="100%" stopColor="#F59E0B" />
+      <linearGradient id="gInner" x1="15%" y1="10%" x2="85%" y2="90%">
+        <stop offset="0%" stopColor="#FCD34D" />
+        <stop offset="55%" stopColor="#F59E0B" />
+        <stop offset="100%" stopColor="#B45309" />
       </linearGradient>
+      <linearGradient id="gFacetTop" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#FEF9C3" stopOpacity="0.65" />
+        <stop offset="100%" stopColor="#FDE68A" stopOpacity="0" />
+      </linearGradient>
+      <linearGradient id="gBolt" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#FFFFFF" />
+        <stop offset="100%" stopColor="#FEF3C7" />
+      </linearGradient>
+      <filter id="gBoltShadow" x="-30%" y="-30%" width="160%" height="160%">
+        <feDropShadow dx="0" dy="1.8" stdDeviation="1.8" floodColor="#92400E" floodOpacity="0.32" />
+      </filter>
     </defs>
-    <circle cx="32" cy="34" r="26" fill="url(#goldGlow)" />
-    <g filter="drop-shadow(0 8px 14px rgba(217,119,6,0.28))">
-      <polygon points="32,7 53,19 53,45 32,57 11,45 11,19" fill="url(#goldFace)" />
-      <polygon
-        points="32,12 48,21.5 48,42.5 32,52 16,42.5 16,21.5"
-        fill="none"
-        stroke="#FEF3C7"
-        strokeWidth="1.8"
-        opacity="0.7"
+    {/* Subtle amber glow + ground shadow */}
+    <circle cx="42" cy="40" r="35" fill="url(#gAura)" />
+    <ellipse cx="42" cy="74" rx="18" ry="3.2" fill="#D97706" opacity="0.2" />
+    {/* Sculpted amber-gold rounded hexagon */}
+    <g strokeLinejoin="round">
+      <path
+        d="M39 12.6 C40.9 11.5 43.1 11.5 45 12.6 L65.5 24.4 C67.4 25.5 68.5 27.5 68.5 29.6 V52.4 C68.5 54.5 67.4 56.5 65.5 57.6 L45 69.4 C43.1 70.5 40.9 70.5 39 69.4 L18.5 57.6 C16.6 56.5 15.5 54.5 15.5 52.4 V29.6 C15.5 27.5 16.6 25.5 18.5 24.4 Z"
+        fill="url(#gBevel)"
       />
       <path
-        d="M32 20 L35.2 28.8 L44 32 L35.2 35.2 L32 44 L28.8 35.2 L20 32 L28.8 28.8 Z"
-        fill="url(#goldInner)"
+        d="M40 18.6 C41.2 17.9 42.8 17.9 44 18.6 L60.2 28 C61.4 28.7 62.2 30 62.2 31.4 V50.6 C62.2 52 61.4 53.3 60.2 54 L44 63.4 C42.8 64.1 41.2 64.1 40 63.4 L23.8 54 C22.6 53.3 21.8 52 21.8 50.6 V31.4 C21.8 30 22.6 28.7 23.8 28 Z"
+        fill="url(#gInner)"
+        stroke="#FEF9C3"
+        strokeOpacity="0.6"
+        strokeWidth="1.2"
+      />
+      {/* Clean geometric top gloss */}
+      <path
+        d="M42 18.2 L61.6 29.5 L42 41 L22.4 29.5 Z"
+        fill="url(#gFacetTop)"
       />
     </g>
+    {/* Crisp sculpted energy bolt (AI service minutes) */}
+    <path
+      d="M44.6 25.8 L32.2 42.4 H40.8 L39.2 56.2 L52 39.2 H43.4 Z"
+      fill="url(#gBolt)"
+      stroke="#FFFFFF"
+      strokeWidth="0.9"
+      strokeLinejoin="round"
+      filter="url(#gBoltShadow)"
+    />
+    {/* Refined subtle sparkle dot matching Pro diamond */}
+    <path
+      d="M66.5 11.5 L67.6 14.6 L70.7 15.7 L67.6 16.8 L66.5 19.9 L65.4 16.8 L62.3 15.7 L65.4 14.6 Z"
+      fill="#F59E0B"
+      opacity="0.82"
+    />
   </svg>
 );
 
@@ -207,9 +359,9 @@ export const PricingView: React.FC<PricingViewProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
           {/* Card 1: 免费版 */}
-          <section className="bg-white rounded-2xl border border-slate-200/75 p-7 sm:p-8 flex flex-col justify-between shadow-[0_12px_40px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_48px_rgba(15,23,42,0.09)] transition-shadow">
+          <section className="group bg-white rounded-2xl border border-slate-200/75 p-7 sm:p-8 flex flex-col justify-between shadow-[0_12px_40px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_48px_rgba(15,23,42,0.09)] transition-shadow">
             <div className="space-y-6">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-[20px] font-bold text-[#0F172A] tracking-tight">免费版</h2>
                   <p className="text-xs text-slate-500 mt-1.5">基础使用免费 · 全功能开放</p>
@@ -249,9 +401,9 @@ export const PricingView: React.FC<PricingViewProps> = ({
           </section>
 
           {/* Card 2: 专业版 */}
-          <section className="bg-white rounded-2xl border border-blue-200/90 p-7 sm:p-8 flex flex-col justify-between shadow-[0_14px_44px_rgba(37,99,235,0.1)] hover:shadow-[0_18px_52px_rgba(37,99,235,0.14)] transition-shadow">
+          <section className="group bg-white rounded-2xl border border-blue-200/90 p-7 sm:p-8 flex flex-col justify-between shadow-[0_14px_44px_rgba(37,99,235,0.1)] hover:shadow-[0_18px_52px_rgba(37,99,235,0.14)] transition-shadow">
             <div className="space-y-6">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-[20px] font-bold text-[#0F172A] tracking-tight">专业版</h2>
                   <p className="text-xs text-slate-500 mt-1.5">高频使用订阅 · 更低分钟单价</p>
@@ -329,9 +481,9 @@ export const PricingView: React.FC<PricingViewProps> = ({
           </section>
 
           {/* Card 3: 分钟充值 */}
-          <section className="bg-white rounded-2xl border border-slate-200/75 p-7 sm:p-8 flex flex-col justify-between shadow-[0_12px_40px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_48px_rgba(15,23,42,0.09)] transition-shadow">
+          <section className="group bg-white rounded-2xl border border-slate-200/75 p-7 sm:p-8 flex flex-col justify-between shadow-[0_12px_40px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_48px_rgba(15,23,42,0.09)] transition-shadow">
             <div className="space-y-6">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-[20px] font-bold text-[#0F172A] tracking-tight">分钟充值</h2>
                   <p className="text-xs text-slate-500 mt-1.5">无需开通会员 · 按需购买</p>

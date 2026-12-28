@@ -122,13 +122,6 @@ export const MeetingReminderToast: React.FC<MeetingReminderToastProps> = ({
               <Languages className="w-3.5 h-3.5" />
               记录并翻译
             </button>
-            <button
-              type="button"
-              onClick={() => onDismiss(reminder.id)}
-              className="ml-auto text-[11px] text-slate-400 hover:text-slate-600 px-1.5 py-1 whitespace-nowrap"
-            >
-              暂不启用
-            </button>
           </div>
         </div>
       </div>

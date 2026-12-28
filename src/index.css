@@ -35,6 +35,28 @@
   .projection-scroll::-webkit-scrollbar-thumb:hover {
     background: rgba(148, 163, 184, 0.45);
   }
+
+  /* Unified modern closed-state styling for native <select> triggers across all pages */
+  select:not([multiple]):not([size]):not([data-native-select]) {
+    cursor: pointer;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  select:not([multiple]):not([size]):not(.appearance-none):not([data-native-select]) {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2394A3B8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+    background-size: 14px 14px;
+    padding-right: 1.95rem;
+  }
+
+  select[data-vamx-select-open="true"] {
+    border-color: #2563EB !important;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    outline: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

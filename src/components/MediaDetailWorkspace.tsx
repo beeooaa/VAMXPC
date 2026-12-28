@@ -16,6 +16,7 @@ import {
   Folder,
   FolderPlus,
   GitBranch,
+  Globe,
   Headphones,
   History,
   Italic,
@@ -49,6 +50,96 @@ import { MeetingTemplateItem, MindMapNode } from '../types/meetingNotes';
 import { MediaFolder, MediaTranscriptItem } from '../types/vamx';
 import { MindMapRenderer } from './meetingNotes/MindMapRenderer';
 import { TemplateCatalogModal } from './meetingNotes/TemplateCatalogModal';
+
+export type DetectedPlatform = 'youtube' | 'bilibili' | 'douyin' | 'facebook' | 'twitter' | 'generic';
+
+export function detectMediaPlatform(item: Pick<MediaTranscriptItem, 'sourceUrl' | 'fileName' | 'title'>): DetectedPlatform {
+  const hint = `${item.sourceUrl || ''} ${item.fileName || ''} ${item.title || ''}`.toLowerCase();
+  if (/(youtube\.com|youtu\.be|youtube_|油管)/i.test(hint)) return 'youtube';
+  if (/(bilibili\.com|b23\.tv|b站)/i.test(hint)) return 'bilibili';
+  if (/(douyin\.com|tiktok\.com|v\.douyin|抖音)/i.test(hint)) return 'douyin';
+  if (/(facebook\.com|fb\.watch|fb\.com)/i.test(hint)) return 'facebook';
+  if (/(twitter\.com|x\.com)/i.test(hint)) return 'twitter';
+  return 'generic';
+}
+
+function getPlatformDisplayLabel(platform: DetectedPlatform, sourceUrl?: string): string {
+  switch (platform) {
+    case 'youtube':
+      return 'YouTube';
+    case 'bilibili':
+      return 'B站';
+    case 'douyin':
+      return sourceUrl && /tiktok\.com/i.test(sourceUrl) ? 'TikTok' : '抖音';
+    case 'facebook':
+      return 'Facebook';
+    case 'twitter':
+      return 'X';
+    default:
+      return '来源';
+  }
+}
+
+export const PlatformGlyph: React.FC<{ platform: DetectedPlatform; className?: string }> = ({
+  platform,
+  className = 'w-3.5 h-3.5 shrink-0',
+}) => {
+  switch (platform) {
+    case 'youtube':
+      return (
+        <svg viewBox="0 0 16 16" className={className} aria-hidden="true">
+          <rect x="1" y="3" width="14" height="10" rx="2.6" fill="#EF4444" />
+          <path d="M6.6 5.6L10.8 8L6.6 10.4V5.6Z" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'bilibili':
+      return (
+        <svg viewBox="0 0 16 16" className={className} aria-hidden="true">
+          <rect x="1.5" y="4" width="13" height="9.2" rx="2.4" fill="#FB7299" />
+          <path d="M5.2 2.3L7 4M10.8 2.3L9 4" stroke="#FB7299" strokeWidth="1.2" strokeLinecap="round" />
+          <rect x="4.7" y="7.4" width="1.8" height="2.4" rx="0.8" fill="#FFFFFF" />
+          <rect x="9.5" y="7.4" width="1.8" height="2.4" rx="0.8" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'douyin':
+      return (
+        <svg viewBox="0 0 16 16" className={className} aria-hidden="true">
+          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#18181B" />
+          <path
+            d="M9.6 4.1V9.3a2.2 2.2 0 1 1-1.5-2.1"
+            stroke="#FFFFFF"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+          <path d="M9.6 4.6c.4 1.1 1.2 1.7 2.2 1.8" stroke="#22D3EE" strokeWidth="1.2" strokeLinecap="round" fill="none" />
+        </svg>
+      );
+    case 'facebook':
+      return (
+        <svg viewBox="0 0 16 16" className={className} aria-hidden="true">
+          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#1877F2" />
+          <path
+            d="M9.3 13V8.6h1.5l.25-1.75H9.3V5.75c0-.5.16-.85.88-.85h.92V3.33a11 11 0 0 0-1.36-.08c-1.35 0-2.27.82-2.27 2.33v1.27H5.95V8.6h1.52V13H9.3Z"
+            fill="#FFFFFF"
+          />
+        </svg>
+      );
+    case 'twitter':
+      return (
+        <svg viewBox="0 0 16 16" className={className} aria-hidden="true">
+          <rect x="1" y="1" width="14" height="14" rx="3.5" fill="#0F172A" />
+          <path
+            d="M4.2 4.1h2l2.1 2.9 2.4-2.9h1.1L8.9 7.6 12 11.9H10L7.7 8.8 5.1 11.9H4l3.1-3.7L4.2 4.1Z"
+            fill="#FFFFFF"
+          />
+        </svg>
+      );
+    default:
+      return <Globe className={className.includes('text-') ? className : `${className} text-slate-400`} />;
+  }
+};
 
 type WorkspaceMode = 'enhanced' | 'my-notes' | 'original';
 type OriginalSubTab = 'highlights' | 'notes' | 'transcript' | 'comments' | 'diarization' | 'speaker-summary' | 'polished' | 'mindmap';
@@ -95,7 +186,10 @@ function formatClockTime(sec: number): string {
   const h = Math.floor(safe / 3600);
   const m = Math.floor((safe % 3600) / 60);
   const s = safe % 60;
-  return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
+  if (h > 0) {
+    return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
+  }
+  return [m, s].map((v) => String(v).padStart(2, '0')).join(':');
 }
 
 function formatNowHHMM(): string {
@@ -304,9 +398,13 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
     setCopiedDoc(false);
   }, [item.id]);
 
+  const detectedPlatform = useMemo(
+    () => detectMediaPlatform(item),
+    [item.sourceUrl, item.fileName, item.title]
+  );
+  const platformLabel = getPlatformDisplayLabel(detectedPlatform, item.sourceUrl);
   const isYouTubeSource = Boolean(
-    item.sourceType === 'comment' ||
-      (item.sourceUrl && /(?:youtube\.com|youtu\.be)/i.test(item.sourceUrl))
+    item.sourceType === 'comment' || detectedPlatform === 'youtube'
   );
   const showCommentsTab = Boolean(
     item.sourceType === 'comment' ||
@@ -586,6 +684,55 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
           enhancedMarkdown: buildDefaultEnhancedMarkdown(item, resolvedDetail),
           appliedTemplateId: activeTpl?.id,
           appliedTemplateName: activeTpl?.name,
+        });
+      }
+    );
+  };
+
+  const handleRegenerateMindMap = async () => {
+    if (genProgress) return;
+    await runLiveProgress(
+      [
+        { label: '正在读取摘要、重点与人工笔记...', pct: 30 },
+        { label: '正在重构思维导图分支结构...', pct: 72 },
+      ],
+      async () => {
+        const transcriptText = resolvedDetail.speakerSegments
+          .map((s) => `[${s.time}] ${s.speaker}: ${s.text}`)
+          .join('\n');
+        const highlightsText = resolvedDetail.highlights
+          .map((h) => `[${h.time}] ${h.text}`)
+          .join('\n');
+        try {
+          const resp = await fetch('/api/meeting-notes/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'mindmap',
+              meetingTitle: item.title || item.fileName,
+              dateLabel: item.createdAt,
+              manualNotes: item.notes || '',
+              transcriptText,
+              highlightsText,
+              templateName: selectedTemplate?.name || '思维导图重构',
+              templatePrompt: '梳理核心主题、关键重点、各方观点、结论与行动项为清晰的树形思维导图。',
+            }),
+          });
+          if (resp.ok) {
+            const data = (await resp.json()) as { mindMap?: MindMapNode };
+            if (data.mindMap && data.mindMap.label && Array.isArray(data.mindMap.children)) {
+              onUpdateItem(item.id, { mindMap: data.mindMap });
+              return;
+            }
+          }
+        } catch {
+          // Graceful local fallback below
+        }
+        onUpdateItem(item.id, {
+          mindMap: {
+            ...derivedMindMap,
+            id: `${item.id}-mm-${Date.now()}`,
+          },
         });
       }
     );
@@ -1029,129 +1176,176 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
               </div>
             </div>
 
-            {/* Source Link Card — Visible Inside Detail Page for Link / YouTube Imports */}
-            {item.sourceUrl && (
-              <div className="rounded-xl border border-slate-200/80 bg-[#FAFBFD] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 flex items-center gap-2.5 flex-1">
-                  {isYouTubeSource ? (
-                    <span className="h-6 px-1.5 rounded-md bg-[#FF0000] text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0 tracking-tight">
-                      YouTube
-                    </span>
-                  ) : (
-                    <span className="w-6 h-6 rounded-md bg-[#EEF4FF] text-[#2563EB] inline-flex items-center justify-center shrink-0">
-                      <Link2 className="w-3.5 h-3.5" />
-                    </span>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] text-slate-400 leading-none mb-1">来源链接</div>
-                    <a
-                      href={item.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs font-medium text-[#2563EB] hover:underline truncate inline-flex items-center gap-1 max-w-full"
-                    >
-                      <span className="truncate">{item.sourceUrl}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
-                    </a>
+            {/* Unified Source Link & Audio Player Surface */}
+            {(item.sourceUrl || showPlayer || isPlaying) && (
+              <div className="rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden divide-y divide-slate-100">
+                {item.sourceUrl && (
+                  <div className="px-3.5 py-2.5 bg-slate-50/50 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex items-center gap-2.5 flex-1">
+                      {detectedPlatform !== 'generic' ? (
+                        <PlatformGlyph platform={detectedPlatform} className="w-[18px] h-[18px] shrink-0" />
+                      ) : (
+                        <span className="w-6 h-6 rounded-lg bg-[#EEF4FF] text-[#2563EB] inline-flex items-center justify-center shrink-0">
+                          <Link2 className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                      <span
+                        className={`text-[11px] font-medium shrink-0 hidden sm:inline ${
+                          detectedPlatform !== 'generic' ? 'text-slate-600' : 'text-slate-400'
+                        }`}
+                      >
+                        {platformLabel}
+                      </span>
+                      <a
+                        href={item.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[12.5px] font-medium text-slate-700 hover:text-[#2563EB] hover:underline truncate inline-flex items-center gap-1.5 max-w-full transition-colors group/link"
+                      >
+                        <span className="truncate">{item.sourceUrl}</span>
+                        <ExternalLink className="w-3 h-3 shrink-0 text-slate-400 group-hover/link:text-[#2563EB] transition-colors" />
+                      </a>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {showCommentsTab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMode('original');
+                            setOriginalTab('comments');
+                            setIsEditingText(false);
+                          }}
+                          className="h-7 px-2.5 rounded-lg bg-white border border-slate-200/90 hover:bg-[#EEF4FF] hover:border-blue-200 hover:text-[#2563EB] text-slate-600 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+                        >
+                          <MessageSquare className="w-3 h-3" />
+                          <span>关联评论{item.comments?.length ? ` (${item.comments.length})` : ''}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(item.sourceUrl || '').catch(() => {});
+                          setCopiedSourceUrl(true);
+                          window.setTimeout(() => setCopiedSourceUrl(false), 1800);
+                        }}
+                        className={`h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
+                          copiedSourceUrl
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                            : 'bg-white border-slate-200/90 hover:bg-slate-50 text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {copiedSourceUrl ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-600" />
+                            <span>已复制</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3 text-slate-400" />
+                            <span>复制</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {showCommentsTab && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMode('original');
-                        setOriginalTab('comments');
-                        setIsEditingText(false);
-                      }}
-                      className="h-7 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-[#EEF4FF] hover:border-blue-200 hover:text-[#2563EB] text-slate-600 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
-                    >
-                      <MessageSquare className="w-3 h-3" />
-                      <span>关联评论{item.comments?.length ? ` (${item.comments.length})` : ''}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(item.sourceUrl || '').catch(() => {});
-                      setCopiedSourceUrl(true);
-                      window.setTimeout(() => setCopiedSourceUrl(false), 1800);
-                    }}
-                    className="h-7 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
-                  >
-                    {copiedSourceUrl ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        <span className="text-emerald-700">已复制</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3 text-slate-400" />
-                        <span>复制</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
+                )}
 
-            {/* Collapsible Zero-Overlap Audio Player Card */}
-            {(showPlayer || isPlaying) && (
-              <div className="rounded-xl border border-slate-200/80 bg-[#FAFBFD] px-4 py-3 space-y-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsPlaying((v) => !v)}
-                    aria-label={isPlaying ? '暂停播放' : '播放音频'}
-                    className="w-8 h-8 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shrink-0 transition-colors"
-                  >
-                    {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPlaybackSec((s) => Math.max(0, s - 15))}
-                    className="text-slate-500 hover:text-slate-900 p-1 rounded hover:bg-slate-200/60 shrink-0"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPlaybackSec((s) => Math.min(item.durationSec, s + 15))}
-                    className="text-slate-500 hover:text-slate-900 p-1 rounded hover:bg-slate-200/60 shrink-0"
-                  >
-                    <RotateCw className="w-3.5 h-3.5" />
-                  </button>
-                  <input
-                    type="range"
-                    min={0}
-                    max={Math.max(1, item.durationSec)}
-                    value={playbackSec}
-                    onChange={(e) => setPlaybackSec(Number(e.target.value))}
-                    className="flex-1 min-w-0 accent-[#2563EB] h-1.5 cursor-pointer"
-                  />
-                  <span className="text-[11px] font-mono text-slate-600 tabular-nums shrink-0 whitespace-nowrap">
-                    {formatClockTime(playbackSec)} / {formatClockTime(item.durationSec)}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    {item.sourceType === 'link' ? (
-                      <Link2 className="w-3 h-3 shrink-0" />
-                    ) : item.sourceType === 'recording' ? (
-                      <Mic className="w-3 h-3 shrink-0" />
-                    ) : (
-                      <FileAudio className="w-3 h-3 shrink-0" />
-                    )}
-                    <span className="truncate">{item.fileName}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowPlayer(false)}
-                    className="text-slate-400 hover:text-slate-700"
-                  >
-                    收起
-                  </button>
-                </div>
+                {(showPlayer || isPlaying) && (() => {
+                  const safeDuration = Math.max(1, item.durationSec || 0);
+                  const progressPct = Math.min(100, Math.max(0, (playbackSec / safeDuration) * 100));
+                  return (
+                    <div className="px-3.5 py-2.5 flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setIsPlaying((v) => !v)}
+                          aria-label={isPlaying ? '暂停播放' : '播放音频'}
+                          className="w-8 h-8 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shrink-0 shadow-sm shadow-blue-600/20 active:scale-95 transition-all"
+                        >
+                          {isPlaying ? (
+                            <Pause className="w-3.5 h-3.5 fill-current" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 ml-0.5 fill-current" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPlaybackSec((s) => Math.max(0, s - 15))}
+                          title="后退 15 秒"
+                          aria-label="后退 15 秒"
+                          className="h-7 px-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center gap-0.5 text-[10px] font-medium tabular-nums transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span className="hidden sm:inline">15</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPlaybackSec((s) => Math.min(item.durationSec, s + 15))}
+                          title="前进 15 秒"
+                          aria-label="前进 15 秒"
+                          className="h-7 px-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center gap-0.5 text-[10px] font-medium tabular-nums transition-colors"
+                        >
+                          <RotateCw className="w-3 h-3" />
+                          <span className="hidden sm:inline">15</span>
+                        </button>
+                      </div>
+
+                      <div className="flex-1 min-w-0 flex items-center gap-2.5">
+                        <span className="text-[11px] font-mono font-medium text-slate-700 tabular-nums shrink-0 whitespace-nowrap text-right min-w-[36px]">
+                          {formatClockTime(playbackSec)}
+                        </span>
+                        <div className="relative flex-1 min-w-[80px] h-5 flex items-center group/seek">
+                          <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#2563EB] transition-[width] duration-75"
+                              style={{ width: `${progressPct}%` }}
+                            />
+                          </div>
+                          <div
+                            className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-[#2563EB] shadow-sm transition-transform duration-100 group-hover/seek:scale-115"
+                            style={{ left: `${progressPct}%` }}
+                          />
+                          <input
+                            type="range"
+                            min={0}
+                            max={safeDuration}
+                            value={playbackSec}
+                            onChange={(e) => setPlaybackSec(Number(e.target.value))}
+                            aria-label="播放进度"
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                          />
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0 whitespace-nowrap min-w-[36px]">
+                          {formatClockTime(item.durationSec)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          title={item.fileName}
+                          className="hidden md:inline-flex items-center gap-1.5 max-w-[160px] px-2 py-1 rounded-md bg-slate-50 border border-slate-100 text-[11px] text-slate-500"
+                        >
+                          {item.sourceType === 'link' ? (
+                            <FileAudio className="w-3 h-3 shrink-0 text-slate-400" />
+                          ) : item.sourceType === 'recording' ? (
+                            <Mic className="w-3 h-3 shrink-0 text-slate-400" />
+                          ) : (
+                            <FileAudio className="w-3 h-3 shrink-0 text-slate-400" />
+                          )}
+                          <span className="truncate">{item.fileName}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowPlayer(false)}
+                          title="收起播放器"
+                          className="h-7 px-2 rounded-lg text-[11px] text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1 transition-colors"
+                        >
+                          <span>收起</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -1471,21 +1665,21 @@ export const MediaDetailWorkspace: React.FC<MediaDetailWorkspaceProps> = ({
                 {originalTab === 'mindmap' && (
                   <div className="space-y-3">
                     <MindMapRenderer
-                      root={derivedMindMap}
+                      root={item.mindMap || derivedMindMap}
                       title={item.title || item.fileName.replace(/\.[^.]+$/, '')}
                     />
-                    {onOpenInAiNotes && (
-                      <div className="flex items-center justify-between text-xs text-slate-400 px-1">
-                        <span>已自动基于摘要、重点、发言人观点与人工笔记构建结构导图</span>
-                        <button
-                          type="button"
-                          onClick={() => onOpenInAiNotes(item)}
-                          className="text-[#2563EB] hover:text-[#1D4ED8] font-medium shrink-0"
-                        >
-                          在完整工作区中重新生成
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex items-center justify-between gap-3 text-xs text-slate-400 px-1">
+                      <span>已自动基于摘要、重点、发言人观点与人工笔记构建结构导图</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleRegenerateMindMap()}
+                        disabled={Boolean(genProgress)}
+                        className="inline-flex items-center gap-1.5 text-[#2563EB] hover:text-[#1D4ED8] font-medium shrink-0 disabled:opacity-50 transition-colors"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${genProgress ? 'animate-spin' : ''}`} />
+                        <span>{genProgress ? '正在生成...' : '重新生成导图'}</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

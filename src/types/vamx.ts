@@ -1,3 +1,5 @@
+import type { MindMapNode } from './meetingNotes';
+
 export type LangCode = 'zh' | 'vi' | 'en';
 export type SubtitleLangCode = string;
 
@@ -221,6 +223,7 @@ export interface MediaTranscriptItem {
   speakerSummaries?: MediaSpeakerSummary[];
   polishedArticle?: string;
   enhancedMarkdown?: string;
+  mindMap?: MindMapNode;
   appliedTemplateId?: string;
   appliedTemplateName?: string;
   askHistory?: Array<{

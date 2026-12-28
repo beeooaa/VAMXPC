@@ -3,6 +3,7 @@ import {
   BookOpen,
   Briefcase,
   Folder,
+  FolderOpen,
   Globe,
   Layers,
   Star,
@@ -21,9 +22,10 @@ export const FOLDER_ICON_OPTIONS: Array<{ key: string; label: string }> = [
   { key: 'layers', label: '综合归档' },
 ];
 
-export const FolderIcon: React.FC<{ icon?: string; className?: string }> = ({
+export const FolderIcon: React.FC<{ icon?: string; className?: string; open?: boolean }> = ({
   icon,
   className = 'w-3.5 h-3.5',
+  open = false,
 }) => {
   switch (icon) {
     case 'briefcase':
@@ -41,6 +43,6 @@ export const FolderIcon: React.FC<{ icon?: string; className?: string }> = ({
     case 'layers':
       return <Layers className={className} />;
     default:
-      return <Folder className={className} />;
+      return open ? <FolderOpen className={className} /> : <Folder className={className} />;
   }
 };

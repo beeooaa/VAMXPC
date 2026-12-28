@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Clock,
   Crown,
-  Database,
   FileAudio,
   FileText,
   Gift,
@@ -128,10 +127,17 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   const { locale, setLocale, t } = useI18n();
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
-  const [showCreateMenu, setShowCreateMenu] = useState(false);
   const [showShortcutsPopover, setShowShortcutsPopover] = useState(false);
   const [showReminderPopover, setShowReminderPopover] = useState(false);
   const [foldersExpanded, setFoldersExpanded] = useState(false);
+  const [askHistoryExpanded, setAskHistoryExpanded] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('vamx_ask_history_expanded_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderDesc, setNewFolderDesc] = useState('');
@@ -142,20 +148,27 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   const [mobileOpen, setMobileOpen] = useState(false);
   const quotaRef = useRef<HTMLDivElement | null>(null);
   const userRef = useRef<HTMLDivElement | null>(null);
-  const createMenuRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (quotaRef.current && !quotaRef.current.contains(target)) {
+      if (target.closest?.('[data-vamx-select-menu]')) {
+        return;
+      }
+      if (
+        quotaRef.current &&
+        !quotaRef.current.contains(target) &&
+        !target.closest?.('[data-quota-popover]')
+      ) {
         setShowQuotaPopover(false);
       }
-      if (userRef.current && !userRef.current.contains(target)) {
+      if (
+        userRef.current &&
+        !userRef.current.contains(target) &&
+        !target.closest?.('[data-user-menu]')
+      ) {
         setShowUserMenu(false);
-      }
-      if (createMenuRef.current && !createMenuRef.current.contains(target)) {
-        setShowCreateMenu(false);
       }
       if (shortcutsRef.current && !shortcutsRef.current.contains(target)) {
         setShowShortcutsPopover(false);
@@ -168,6 +181,14 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('vamx_ask_history_expanded_v1', String(askHistoryExpanded));
+    } catch {
+      // ignore storage errors
+    }
+  }, [askHistoryExpanded]);
 
   const quotaSummary = computeBucketSummary(quota, billingConfig);
   const monthlyRemaining = quotaSummary.monthlyRemainingMin;
@@ -243,9 +264,44 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           aria-label="VAMX"
         >
           {isCollapsed ? (
-            <span className="w-7 h-7 rounded-lg bg-[#2563EB] text-white text-xs font-black flex items-center justify-center">
-              V
-            </span>
+            <svg
+              viewBox="0 0 36 36"
+              className="w-7 h-7 shrink-0 drop-shadow-[0_1px_2px_rgba(37,99,235,0.2)]"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="vamxCollapsedMarkGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#0052F5" />
+                  <stop offset="100%" stopColor="#2684FF" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M6.5 4h23a4 4 0 0 1 4 4v15a4 4 0 0 1-4 4h-4.6l1.3 5.4-6.7-5.4H6.5a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z"
+                fill="url(#vamxCollapsedMarkGrad)"
+              />
+              <path d="M7.8 9.8 17.4 15.5 7.8 21.2Z" fill="#FFFFFF" />
+              <path
+                d="M19.3 12.8a4 4 0 0 1 0 5.4"
+                stroke="#FFFFFF"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <path
+                d="M22.2 10.7a7.2 7.2 0 0 1 0 9.6"
+                stroke="#FFFFFF"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <path
+                d="M25.2 8.7a10.4 10.4 0 0 1 0 13.6"
+                stroke="#FFFFFF"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                fill="none"
+              />
+            </svg>
           ) : (
             <img
               src="/assets/aistudio/image_2b016d2a.png"
@@ -293,138 +349,195 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
         </div>
       </div>
 
-      {/* Unified Global Create Record Entry (Split Button: main click enters unified record page directly) */}
-      <div className="px-2.5 pb-3 relative" ref={isMobileDrawer ? undefined : createMenuRef}>
-        <div
-          className={`w-full h-9 rounded-lg bg-[#2563EB] text-white text-xs font-semibold flex items-stretch shadow-2xs overflow-hidden ${
-            isCollapsed ? 'justify-center' : ''
-          }`}
+      {/* Unified Global Create Entries: Primary Record Button + Clean Segmented Quick Bar */}
+      <div className="px-2.5 pb-3">
+        <button
+          type="button"
+          onClick={() => {
+            onQuickNewRecording();
+            if (isMobileDrawer) setMobileOpen(false);
+          }}
+          title="新建记录"
+          className="w-full h-9 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[13px] font-medium flex items-center justify-center gap-1.5 shadow-[0_1px_2px_rgba(37,99,235,0.24)] transition-colors"
         >
-          <button
-            type="button"
-            onClick={() => {
-              setShowCreateMenu(false);
-              onQuickNewRecording();
-              if (isMobileDrawer) setMobileOpen(false);
-            }}
-            title="新建记录"
-            className={`flex-1 flex items-center justify-center gap-1.5 hover:bg-[#1D4ED8] transition-colors ${
-              isCollapsed ? 'px-0' : 'pl-3 pr-2'
-            }`}
-          >
-            <Mic className={`w-3.5 h-3.5 shrink-0 ${hasActiveRecording ? 'animate-pulse' : ''}`} />
-            {!isCollapsed && <span className="truncate">新建记录</span>}
-          </button>
-          {!isCollapsed && (
-            <button
-              type="button"
-              onClick={() => {
-                setShowCreateMenu((v) => !v);
-                setShowQuotaPopover(false);
-                setShowUserMenu(false);
-              }}
-              aria-label="更多新建方式"
-              title="更多新建方式"
-              className="w-8 border-l border-white/20 hover:bg-[#1D4ED8] flex items-center justify-center transition-colors shrink-0"
-            >
-              <ChevronDown
-                className={`w-3.5 h-3.5 opacity-90 transition-transform ${
-                  showCreateMenu ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-          )}
-        </div>
+          <Mic className={`w-3.5 h-3.5 shrink-0 ${hasActiveRecording ? 'animate-pulse' : ''}`} />
+          {!isCollapsed && <span className="truncate">新建记录</span>}
+        </button>
 
-        {showCreateMenu && (
-          <div
-            className={`absolute z-50 bg-white rounded-xl border border-slate-200 shadow-2xl p-1.5 text-xs ${
-              isCollapsed ? 'left-full top-0 ml-2 w-64' : 'left-2.5 right-2.5 top-10 min-w-[236px]'
-            }`}
-          >
+        {isCollapsed ? (
+          <div className="mt-1.5 flex flex-col gap-1">
             <button
               type="button"
               onClick={() => {
-                setShowCreateMenu(false);
                 if (onOpenImportModal) onOpenImportModal('local');
                 else goSection('media-assistant');
                 if (isMobileDrawer) setMobileOpen(false);
               }}
-              className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
+              title="本地音视频导入"
+              aria-label="本地音视频导入"
+              className="w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
             >
-              <Upload className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
-              <div className="min-w-0">
-                <div className="font-semibold text-slate-900">本地音视频导入</div>
-                <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                  上传音频或视频进行转写与纪要整理
-                </div>
-              </div>
+              <Upload className="w-3.5 h-3.5 shrink-0" />
             </button>
-
             <button
               type="button"
               onClick={() => {
-                setShowCreateMenu(false);
                 if (onOpenImportModal) onOpenImportModal('link');
                 else goSection('media-assistant');
                 if (isMobileDrawer) setMobileOpen(false);
               }}
-              className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
+              title="链接导入"
+              aria-label="链接导入"
+              className="w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
             >
-              <Link2 className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
-              <div className="min-w-0">
-                <div className="font-semibold text-slate-900">链接导入</div>
-                <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                  导入在线音视频链接并自动整理
-                </div>
-              </div>
+              <Link2 className="w-3.5 h-3.5 shrink-0" />
             </button>
-
-            <div className="my-1 border-t border-slate-100" />
-
             <button
               type="button"
               onClick={() => {
-                setShowCreateMenu(false);
                 if (onCreateTextNote) onCreateTextNote();
                 else onQuickNewRecording();
                 if (isMobileDrawer) setMobileOpen(false);
               }}
-              className="w-full px-2.5 py-2 rounded-lg text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
+              title="文字笔记"
+              aria-label="文字笔记"
+              className="w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
             >
-              <FileText className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
-              <div className="min-w-0">
-                <div className="font-semibold text-slate-900">文字笔记</div>
-                <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                  创建不需要录音的纯文字记录
-                </div>
-              </div>
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
+        ) : (
+          <div className="mt-2 grid grid-cols-3 rounded-[10px] bg-white border border-slate-200/80 divide-x divide-slate-100 overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenImportModal) onOpenImportModal('local');
+                else goSection('media-assistant');
+                if (isMobileDrawer) setMobileOpen(false);
+              }}
+              title="本地音视频导入：上传音频或视频进行转写与纪要整理"
+              className="h-8 text-slate-600 hover:bg-[#EEF4FF]/65 hover:text-[#2563EB] transition-colors flex items-center justify-center gap-1 text-[11.5px] font-medium"
+            >
+              <Upload className="w-3 h-3 shrink-0 opacity-75" />
+              <span>导入</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenImportModal) onOpenImportModal('link');
+                else goSection('media-assistant');
+                if (isMobileDrawer) setMobileOpen(false);
+              }}
+              title="链接导入：导入在线音视频链接并自动整理"
+              className="h-8 text-slate-600 hover:bg-[#EEF4FF]/65 hover:text-[#2563EB] transition-colors flex items-center justify-center gap-1 text-[11.5px] font-medium"
+            >
+              <Link2 className="w-3 h-3 shrink-0 opacity-75" />
+              <span>链接</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (onCreateTextNote) onCreateTextNote();
+                else onQuickNewRecording();
+                if (isMobileDrawer) setMobileOpen(false);
+              }}
+              title="文字笔记：创建不需要录音的纯文字记录"
+              className="h-8 text-slate-600 hover:bg-[#EEF4FF]/65 hover:text-[#2563EB] transition-colors flex items-center justify-center gap-1 text-[11.5px] font-medium"
+            >
+              <FileText className="w-3 h-3 shrink-0 opacity-75" />
+              <span>笔记</span>
             </button>
           </div>
         )}
       </div>
+      {!isCollapsed && <div className="mx-3 mb-2 h-px bg-slate-200/60" />}
 
       {/* Navigation Sections (3 Nav Items + Primary 新建记录 = 4 Core Entries) */}
       <nav className="flex-1 overflow-y-auto px-2.5 space-y-0.5">
-        <button
-          type="button"
-          onClick={() => {
-            onSelectConversation(null);
-            goMeetingSub('ask');
-          }}
-          title="Ask VAMX"
-          className={navItemClass(
-            activeSection === 'ai-notes' && meetingSubSection === 'ask' && !activeConversationId,
-            isCollapsed
-          )}
-        >
-          <MessageSquare className="w-4 h-4 shrink-0 opacity-85" />
-          {!isCollapsed && <span className="truncate">Ask VAMX</span>}
-        </button>
+        {isCollapsed ? (
+          <button
+            type="button"
+            onClick={() => {
+              onSelectConversation(null);
+              goMeetingSub('ask');
+            }}
+            title="Ask VAMX"
+            className={navItemClass(
+              activeSection === 'ai-notes' && meetingSubSection === 'ask' && !activeConversationId,
+              isCollapsed
+            )}
+          >
+            <MessageSquare className="w-4 h-4 shrink-0 opacity-85" />
+          </button>
+        ) : (
+          <div
+            className={`group flex items-center gap-0.5 h-8 rounded-lg text-[13px] font-medium transition-colors pr-1 ${
+              activeSection === 'ai-notes' && meetingSubSection === 'ask' && !activeConversationId
+                ? 'bg-[#EEF4FF] text-[#2563EB]'
+                : 'text-slate-600 hover:bg-slate-200/55 hover:text-slate-900'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                onSelectConversation(null);
+                goMeetingSub('ask');
+              }}
+              title="Ask VAMX"
+              className="flex-1 min-w-0 h-full pl-2.5 pr-1 flex items-center gap-2.5 text-left"
+            >
+              <MessageSquare className="w-4 h-4 shrink-0 opacity-85" />
+              <span className="truncate">Ask VAMX</span>
+            </button>
+            {recentConversations.length > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAskHistoryExpanded((v) => !v);
+                  setOpenConvMenuId(null);
+                }}
+                aria-expanded={askHistoryExpanded}
+                aria-label={askHistoryExpanded ? '收起历史记录' : '展开历史记录'}
+                title={askHistoryExpanded ? '收起历史记录' : '展开历史记录'}
+                className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100 ${
+                  activeSection === 'ai-notes' && meetingSubSection === 'ask' && !activeConversationId
+                    ? 'text-[#2563EB]/70 hover:text-[#2563EB] hover:bg-blue-100/70'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                {askHistoryExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectConversation(null);
+                goMeetingSub('ask');
+              }}
+              aria-label="开启新对话"
+              title="开启新对话"
+              className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                activeSection === 'ai-notes' && meetingSubSection === 'ask' && !activeConversationId
+                  ? 'text-[#2563EB]/70 hover:text-[#2563EB] hover:bg-blue-100/70'
+                  : 'text-slate-400 hover:text-[#2563EB] hover:bg-blue-50'
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
-        {/* Subtle Nested Recent Conversations (Granola Desktop Feel with Pin / Rename / Delete) */}
-        {!isCollapsed && recentConversations.length > 0 && (
-          <div className="pl-6 pr-1 py-0.5 space-y-0.5">
+        {/* Subtle Nested Recent Conversations (Collapsible, with Pin / Rename / Delete) */}
+        {!isCollapsed && askHistoryExpanded && recentConversations.length > 0 && (
+          <div className="ml-[28px] pr-1 py-0.5 space-y-0.5">
             {[...recentConversations]
               .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
               .slice(0, 6)
@@ -509,7 +622,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
 
                     {isMenuOpen && (
                       <div
-                        className="absolute right-0 top-7 w-32 rounded-xl bg-white border border-slate-200 shadow-xl py-1 z-50 text-xs"
+                        className="absolute right-0 top-7 w-36 rounded-xl bg-white border border-slate-200/90 shadow-[0_12px_36px_rgba(15,23,42,0.12)] p-1.5 z-50 text-[12.5px] space-y-0.5"
                         onClick={(e) => e.stopPropagation()}
                       >
                         {onTogglePinConversation && (
@@ -519,7 +632,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                               setOpenConvMenuId(null);
                               onTogglePinConversation(conv.id);
                             }}
-                            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                           >
                             <Pin className="w-3.5 h-3.5 text-slate-400" />
                             {conv.pinned ? '取消置顶' : '置顶'}
@@ -533,7 +646,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                               setRenamingConvId(conv.id);
                               setRenamingConvValue(conv.title);
                             }}
-                            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                           >
                             <Pencil className="w-3.5 h-3.5 text-slate-400" />
                             重命名
@@ -546,7 +659,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                               setOpenConvMenuId(null);
                               onDeleteConversation(conv.id);
                             }}
-                            className="w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5 text-rose-500" />
                             删除
@@ -574,106 +687,122 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               isCollapsed
             )}
           >
-            <Database className="w-4 h-4 shrink-0 opacity-85" />
+            <FolderIcon
+              open={
+                activeSection === 'media-assistant' ||
+                (activeSection === 'ai-notes' && meetingSubSection === 'library')
+              }
+              className="w-4 h-4 shrink-0 opacity-85"
+            />
           </button>
         ) : (
-          <div className="space-y-0.5">
-            <div
-              className={`group flex items-center gap-0.5 px-1 py-1 rounded-lg text-[13px] transition-colors ${
-                (activeSection === 'media-assistant' ||
-                  (activeSection === 'ai-notes' && meetingSubSection === 'library')) &&
-                selectedMediaFolderId === 'folder-all'
-                  ? 'bg-[#EEF4FF] text-[#2563EB] font-semibold'
-                  : activeSection === 'media-assistant'
-                  ? 'bg-slate-200/45 text-slate-900 font-medium'
-                  : 'text-slate-600 hover:bg-slate-200/45 hover:text-slate-900 font-medium'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setFoldersExpanded((v) => !v);
-                }}
-                aria-label={foldersExpanded ? '收起文件夹' : '展开文件夹'}
-                className="w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 shrink-0 transition-colors"
-              >
-                {foldersExpanded ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectMediaFolder?.('folder-all');
-                  goSection('media-assistant');
-                }}
-                title="全部文件（统一汇总会议记录、导入音视频、APP与硬件录音）"
-                className="flex-1 min-w-0 text-left truncate py-0.5"
-              >
-                全部文件
-              </button>
-              <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0 pr-0.5">
-                {mediaCount}
-              </span>
-              {onAddMediaFolder && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setFoldersExpanded(true);
-                    setCreatingFolder(true);
-                  }}
-                  title="新建文件夹"
-                  aria-label="新建文件夹"
-                  className="w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-blue-50 shrink-0 transition-colors"
+          (() => {
+            const isAllFilesActive =
+              (activeSection === 'media-assistant' ||
+                (activeSection === 'ai-notes' && meetingSubSection === 'library')) &&
+              selectedMediaFolderId === 'folder-all';
+            return (
+              <div className="space-y-0.5">
+                <div
+                  className={`group flex items-center gap-0.5 pr-1 h-8 rounded-lg text-[13px] transition-colors ${
+                    isAllFilesActive
+                      ? 'bg-[#EEF4FF] text-[#2563EB] font-semibold'
+                      : activeSection === 'media-assistant'
+                      ? 'bg-slate-200/45 text-slate-900 font-medium'
+                      : 'text-slate-600 hover:bg-slate-200/45 hover:text-slate-900 font-medium'
+                  }`}
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isAllFilesActive) {
+                        setFoldersExpanded((v) => !v);
+                      } else {
+                        onSelectMediaFolder?.('folder-all');
+                        goSection('media-assistant');
+                        setFoldersExpanded(true);
+                      }
+                    }}
+                    aria-expanded={foldersExpanded}
+                    title="全部文件（点击展开或收起文件夹）"
+                    className="flex-1 min-w-0 h-full flex items-center gap-2.5 pl-2.5 pr-1 rounded-md text-left"
+                  >
+                    <FolderIcon
+                      open={foldersExpanded}
+                      className="w-4 h-4 shrink-0 opacity-85"
+                    />
+                    <span className="flex-1 min-w-0 truncate">全部文件</span>
+                    <span
+                      className={`text-[10px] font-mono tabular-nums shrink-0 ${
+                        isAllFilesActive ? 'text-[#2563EB]/65' : 'text-slate-400'
+                      }`}
+                    >
+                      {mediaCount}
+                    </span>
+                  </button>
+                  {onAddMediaFolder && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFoldersExpanded(true);
+                        setCreatingFolder(true);
+                      }}
+                      title="新建文件夹"
+                      aria-label="新建文件夹"
+                      className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                        isAllFilesActive
+                          ? 'text-[#2563EB]/70 hover:text-[#2563EB] hover:bg-blue-100/70'
+                          : 'text-slate-400 hover:text-[#2563EB] hover:bg-blue-50'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
 
-            {foldersExpanded && (
-              <div className="pl-5 pr-1 py-0.5 space-y-0.5">
-                {mediaFolders
-                  .filter((f) => f.id !== 'folder-all')
-                  .map((folder) => {
-                    const active =
-                      activeSection === 'media-assistant' && selectedMediaFolderId === folder.id;
-                    return (
-                      <button
-                        key={folder.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectMediaFolder?.(folder.id);
-                          goSection('media-assistant');
-                        }}
-                        className={`w-full px-2 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-colors ${
-                          active
-                            ? 'bg-[#EEF4FF] text-[#2563EB] font-semibold'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/45 font-medium'
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-2 min-w-0">
-                          <FolderIcon
-                            icon={folder.icon}
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              active ? 'text-[#2563EB]' : 'text-slate-400'
+                {foldersExpanded && (
+                  <div className="ml-[28px] pr-1 py-0.5 space-y-0.5">
+                    {mediaFolders
+                      .filter((f) => f.id !== 'folder-all')
+                      .map((folder) => {
+                        const active =
+                          activeSection === 'media-assistant' && selectedMediaFolderId === folder.id;
+                        return (
+                          <button
+                            key={folder.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectMediaFolder?.(folder.id);
+                              goSection('media-assistant');
+                            }}
+                            className={`w-full px-2 py-1.5 rounded-md text-xs flex items-center justify-between gap-2 transition-colors ${
+                              active
+                                ? 'bg-[#EEF4FF] text-[#2563EB] font-semibold'
+                                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/45 font-medium'
                             }`}
-                          />
-                          <span className="truncate">{folder.name}</span>
-                        </span>
-                        <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
-                          {mediaFolderCounts[folder.id] || 0}
-                        </span>
-                      </button>
-                    );
-                  })}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <FolderIcon
+                                icon={folder.icon}
+                                open={active}
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  active ? 'text-[#2563EB]' : 'text-slate-400'
+                                }`}
+                              />
+                              <span className="truncate">{folder.name}</span>
+                            </span>
+                            <span className="text-[10px] font-mono tabular-nums text-slate-400 shrink-0">
+                              {mediaFolderCounts[folder.id] || 0}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()
         )}
 
         <button
@@ -694,24 +823,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
       <div className="px-2.5 pt-2 pb-2.5 border-t border-slate-200/80 space-y-1.5">
         {!isCollapsed && activeActorContext === 'org-a-host' && (
           <div
-            className="flex items-center gap-1 px-1 pb-0.5 relative"
+            className="flex items-center justify-around px-1 pb-0.5 relative"
             ref={isMobileDrawer ? undefined : shortcutsRef}
           >
-            <button
-              type="button"
-              onClick={() => {
-                setShowShortcutsPopover(false);
-                onOpenQuickSearch();
-                if (isMobileDrawer) setMobileOpen(false);
-              }}
-              aria-label="全局搜索"
-              className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors"
-            >
-              <Search className="w-4 h-4" />
-              <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
-                搜索
-              </span>
-            </button>
 
             <button
               type="button"
@@ -762,7 +876,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                   if (isMobileDrawer) setMobileOpen(false);
                 }}
                 aria-label="2 分钟教程"
-                className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#5A711B] hover:bg-[#F3F6E9] transition-colors"
+                className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
               >
                 <PlayCircle className="w-4 h-4" />
                 <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
@@ -895,179 +1009,291 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             }}
             title="2 分钟教程"
             aria-label="2 分钟教程"
-            className="w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#5A711B] hover:bg-[#F3F6E9] transition-colors"
+            className="w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
           >
             <PlayCircle className="w-4 h-4 shrink-0" />
           </button>
         )}
 
-        {/* Quota Balance Row with Subtle Progress Bar + Popover */}
-        {activeActorContext === 'org-a-host' && (
-          <div className="relative" ref={isMobileDrawer ? undefined : quotaRef}>
-            {(() => {
-              const monthlyPct = quotaSummary.monthlyTotalMin > 0
-                ? Math.min(100, Math.max(0, Math.round((monthlyRemaining / quotaSummary.monthlyTotalMin) * 100)))
-                : 0;
-              const isLow = totalAvailableMin <= 30;
-              return (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowQuotaPopover((v) => !v);
-                    setShowUserMenu(false);
-                  }}
-                  title={`${t.header.minutesRemainingPrefix} ${totalAvailableMin.toLocaleString()} ${t.header.minutesUnit}`}
-                  className={`w-full rounded-lg hover:bg-slate-200/55 transition-colors ${
-                    isCollapsed ? 'h-8 flex items-center justify-center px-0' : 'px-2.5 py-2 text-left space-y-1.5'
-                  }`}
+        {/* Unified Account & Compact VAMX Minute Meter Footer */}
+        {(() => {
+          const monthlyPct =
+            quotaSummary.monthlyTotalMin > 0
+              ? Math.min(
+                  100,
+                  Math.max(0, Math.round((monthlyRemaining / quotaSummary.monthlyTotalMin) * 100))
+                )
+              : 0;
+          const isLow = totalAvailableMin <= 30;
+          const meterPct = monthlyPct > 0 ? monthlyPct : totalAvailableMin > 0 ? 100 : 0;
+          const tierLabel =
+            activeActorContext === 'org-b-admin'
+              ? '管理视角'
+              : quota.planTier === 'pro'
+              ? quota.billingCycle === 'yearly'
+                ? '专业年度版'
+                : '专业月度版'
+              : '免费版';
+          const barColorClass = isLow
+            ? 'bg-amber-500'
+            : monthlyPct > 0
+            ? 'bg-[#2563EB]'
+            : totalAvailableMin > 0
+            ? 'bg-emerald-500'
+            : 'bg-slate-300';
+          const pillToneClass = isLow
+            ? 'border-amber-200 bg-amber-50/80 text-amber-700 hover:bg-amber-50'
+            : showQuotaPopover
+            ? 'border-blue-200 bg-[#EEF4FF] text-[#1D4ED8]'
+            : 'border-slate-200/85 bg-white text-slate-700 hover:border-blue-200 hover:bg-[#EEF4FF]/60 hover:text-[#1D4ED8]';
+          const compactNumber =
+            totalAvailableMin >= 10000
+              ? `${(totalAvailableMin / 1000).toFixed(0)}k`
+              : totalAvailableMin >= 1000
+              ? `${(totalAvailableMin / 1000).toFixed(1)}k`
+              : String(totalAvailableMin);
+
+          const renderQuotaBadge = (compact: boolean) => (
+            <button
+              type="button"
+              onClick={() => {
+                setShowQuotaPopover((v) => !v);
+                setShowUserMenu(false);
+              }}
+              title={`${t.header.minutesRemainingPrefix} ${totalAvailableMin.toLocaleString()} ${t.header.minutesUnit}（点击查看明细）`}
+              aria-label={`剩余 ${totalAvailableMin.toLocaleString()} 分钟，点击查看额度明细`}
+              className={`relative overflow-hidden border transition-colors inline-flex items-center justify-center shrink-0 tabular-nums ${pillToneClass} ${
+                compact
+                  ? 'w-9 h-7 rounded-lg text-[10px] font-mono font-semibold'
+                  : 'h-[26px] px-1.5 rounded-md gap-1 text-[10.5px] font-mono font-semibold'
+              }`}
+            >
+              {compact ? (
+                <span className="leading-none -translate-y-px">{compactNumber}</span>
+              ) : (
+                <>
+                  <Clock
+                    className={`w-3 h-3 shrink-0 -translate-y-px ${
+                      isLow ? 'text-amber-500' : 'text-[#2563EB]/80'
+                    }`}
+                  />
+                  <span className="leading-none -translate-y-px">
+                    {totalAvailableMin.toLocaleString()}
+                  </span>
+                  <span className="text-[10px] font-sans font-normal opacity-65 leading-none -translate-y-px">
+                    分
+                  </span>
+                </>
+              )}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-slate-100"
+              >
+                <span
+                  className={`block h-full transition-all duration-300 ${barColorClass}`}
+                  style={{ width: `${Math.max(meterPct, totalAvailableMin > 0 ? 6 : 0)}%` }}
+                />
+              </span>
+            </button>
+          );
+
+          return (
+            <div className="relative pt-1">
+              {isCollapsed ? (
+                <div className="flex flex-col items-center gap-1.5">
+                  {activeActorContext === 'org-a-host' && (
+                    <div ref={isMobileDrawer ? undefined : quotaRef}>
+                      {renderQuotaBadge(true)}
+                    </div>
+                  )}
+                  <div ref={isMobileDrawer ? undefined : userRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu((v) => !v);
+                        setShowQuotaPopover(false);
+                      }}
+                      title="账号与设置"
+                      className="w-8 h-8 rounded-full hover:bg-slate-200/55 flex items-center justify-center transition-colors"
+                    >
+                      <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                        {activeActorContext === 'org-b-admin' ? '管' : '张'}
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-1.5 px-1 py-1 rounded-xl hover:bg-slate-100/80 transition-colors">
+                  <div className="min-w-0 flex-1" ref={isMobileDrawer ? undefined : userRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUserMenu((v) => !v);
+                        setShowQuotaPopover(false);
+                      }}
+                      className="w-full flex items-center gap-2 px-1 py-0.5 rounded-lg text-left"
+                    >
+                      <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                        {activeActorContext === 'org-b-admin' ? '管' : '张'}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12.5px] font-semibold text-slate-800 truncate leading-tight">
+                          {activeActorContext === 'org-b-admin' ? '管理员视角' : 'VAMX 空间'}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate leading-tight mt-0.5 tabular-nums">
+                          {tierLabel}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                  {activeActorContext === 'org-a-host' && (
+                    <div ref={isMobileDrawer ? undefined : quotaRef} className="shrink-0 pr-0.5">
+                      {renderQuotaBadge(false)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeActorContext === 'org-a-host' && showQuotaPopover && (
+                <div
+                  data-quota-popover
+                  className="fixed md:absolute left-3 md:left-full bottom-16 md:bottom-0 md:ml-2 w-80 bg-white rounded-xl border border-slate-200 shadow-2xl p-4 space-y-3 z-50"
                 >
-                  {isCollapsed ? (
-                    <Clock className={`w-3.5 h-3.5 shrink-0 ${isLow ? 'text-amber-600' : 'text-slate-500'}`} />
-                  ) : (
-                    <>
-                      <div className="flex items-center justify-between text-[11px] tabular-nums gap-1">
-                        <span className="text-slate-500 font-medium truncate">剩余 AI 服务分钟</span>
-                        <span className={`font-mono font-semibold shrink-0 ${isLow ? 'text-amber-600' : 'text-slate-800'}`}>
-                          {totalAvailableMin.toLocaleString()} 分钟
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-slate-900">
+                      剩余 AI 服务额度
+                      <span className="ml-1.5 text-[10px] font-normal text-slate-400">
+                        {quota.planTier === 'pro'
+                          ? quota.billingCycle === 'yearly'
+                            ? '专业年度版'
+                            : '专业月度版'
+                          : '免费版'}
+                      </span>
+                    </span>
+                    <span className="font-mono font-bold text-[#2563EB] tabular-nums">
+                      {totalAvailableMin.toLocaleString()} 分钟
+                    </span>
+                  </div>
+
+                  {/* Clear Estimated Usable Durations */}
+                  <div className="space-y-1.5 text-[11px] bg-[#F8FAFC] rounded-lg p-2.5 border border-slate-200/70">
+                    <div className="flex items-center justify-between tabular-nums">
+                      <span className="text-slate-600">
+                        音视频转写{' '}
+                        <span className="text-slate-400 font-mono">
+                          {billingConfig.multipliers.transcription}x
+                        </span>
+                      </span>
+                      <span className="text-slate-800">
+                        预计可使用{' '}
+                        <strong className="font-mono">
+                          {equiv.transcriptionMin.toLocaleString()}
+                        </strong>{' '}
+                        分钟
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between tabular-nums">
+                      <span className="text-slate-600">
+                        实时文字翻译{' '}
+                        <span className="text-slate-400 font-mono">
+                          {billingConfig.multipliers.realtimeText}x
+                        </span>
+                      </span>
+                      <span className="text-slate-800">
+                        预计可使用{' '}
+                        <strong className="font-mono">
+                          {equiv.realtimeTextMin.toLocaleString()}
+                        </strong>{' '}
+                        分钟
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between tabular-nums">
+                      <span className="text-slate-600">
+                        会议同传{' '}
+                        <span className="text-slate-400 font-mono">
+                          {billingConfig.multipliers.interpretation}x
+                        </span>
+                      </span>
+                      <span className="text-[#2563EB]">
+                        预计可使用{' '}
+                        <strong className="font-mono">
+                          {equiv.interpretationMin.toLocaleString()}
+                        </strong>{' '}
+                        分钟
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 text-xs bg-slate-50 rounded-lg p-3 border border-slate-200/70">
+                    <div>
+                      <div className="flex items-center justify-between tabular-nums">
+                        <span className="text-slate-600">本月套餐额度</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {monthlyRemaining.toLocaleString()} /{' '}
+                          {quotaSummary.monthlyTotalMin.toLocaleString()} 分钟
                         </span>
                       </div>
-                      <div className="h-1 w-full rounded-full bg-slate-200/80 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-opacity ${
-                            isLow ? 'bg-amber-500' : 'bg-[#2563EB]'
-                          }`}
-                          style={{ width: `${Math.max(monthlyPct, totalAvailableMin > 0 ? 4 : 0)}%` }}
-                        />
+                      <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                        刷新日: {quota.monthlyResetDate}（未用不结转）
                       </div>
-                    </>
-                  )}
-                </button>
-              );
-            })()}
-
-            {showQuotaPopover && (
-              <div className="fixed md:absolute left-3 md:left-full bottom-20 md:bottom-0 md:ml-2 w-80 bg-white rounded-xl border border-slate-200 shadow-2xl p-4 space-y-3 z-50">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-900">
-                    剩余 AI 服务额度
-                    <span className="ml-1.5 text-[10px] font-normal text-slate-400">
-                      {quota.planTier === 'pro'
-                        ? quota.billingCycle === 'yearly'
-                          ? '专业年度版'
-                          : '专业月度版'
-                        : '免费版'}
-                    </span>
-                  </span>
-                  <span className="font-mono font-bold text-[#2563EB] tabular-nums">
-                    {totalAvailableMin.toLocaleString()} 分钟
-                  </span>
-                </div>
-
-                {/* Clear Estimated Usable Durations */}
-                <div className="space-y-1.5 text-[11px] bg-[#F8FAFC] rounded-lg p-2.5 border border-slate-200/70">
-                  <div className="flex items-center justify-between tabular-nums">
-                    <span className="text-slate-600">
-                      音视频转写 <span className="text-slate-400 font-mono">{billingConfig.multipliers.transcription}x</span>
-                    </span>
-                    <span className="text-slate-800">
-                      预计可使用 <strong className="font-mono">{equiv.transcriptionMin.toLocaleString()}</strong> 分钟
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between tabular-nums">
-                    <span className="text-slate-600">
-                      实时文字翻译 <span className="text-slate-400 font-mono">{billingConfig.multipliers.realtimeText}x</span>
-                    </span>
-                    <span className="text-slate-800">
-                      预计可使用 <strong className="font-mono">{equiv.realtimeTextMin.toLocaleString()}</strong> 分钟
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between tabular-nums">
-                    <span className="text-slate-600">
-                      会议同传 <span className="text-slate-400 font-mono">{billingConfig.multipliers.interpretation}x</span>
-                    </span>
-                    <span className="text-[#2563EB]">
-                      预计可使用 <strong className="font-mono">{equiv.interpretationMin.toLocaleString()}</strong> 分钟
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-2 text-xs bg-slate-50 rounded-lg p-3 border border-slate-200/70">
-                  <div>
-                    <div className="flex items-center justify-between tabular-nums">
-                      <span className="text-slate-600">本月套餐额度</span>
-                      <span className="font-mono font-semibold text-slate-900">
-                        {monthlyRemaining.toLocaleString()} / {quotaSummary.monthlyTotalMin.toLocaleString()} 分钟
-                      </span>
                     </div>
-                    <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
-                      刷新日: {quota.monthlyResetDate}（未用不结转）
+                    <div className="pt-2 border-t border-slate-200/70 space-y-1">
+                      <div className="flex items-center justify-between tabular-nums">
+                        <span className="text-slate-600">额外分钟（最早到期优先）</span>
+                        <span className="font-mono font-semibold text-emerald-700">
+                          {quotaSummary.extraRemainingMin.toLocaleString()} 分钟
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 tabular-nums">
+                        <span>
+                          充值{' '}
+                          <strong className="text-slate-700 font-medium">
+                            {quotaSummary.topupRemainingMin}分
+                          </strong>
+                        </span>
+                        <span>
+                          奖励{' '}
+                          <strong className="text-slate-700 font-medium">
+                            {quotaSummary.referralRemainingMin}分
+                          </strong>
+                        </span>
+                        <span>
+                          迁移{' '}
+                          <strong className="text-slate-700 font-medium">
+                            {quotaSummary.legacyRemainingMin}分
+                          </strong>
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  <div className="pt-2 border-t border-slate-200/70 space-y-1">
-                    <div className="flex items-center justify-between tabular-nums">
-                      <span className="text-slate-600">额外分钟（最早到期优先）</span>
-                      <span className="font-mono font-semibold text-emerald-700">
-                        {quotaSummary.extraRemainingMin.toLocaleString()} 分钟
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 tabular-nums">
-                      <span>充值 <strong className="text-slate-700 font-medium">{quotaSummary.topupRemainingMin}分</strong></span>
-                      <span>奖励 <strong className="text-slate-700 font-medium">{quotaSummary.referralRemainingMin}分</strong></span>
-                      <span>迁移 <strong className="text-slate-700 font-medium">{quotaSummary.legacyRemainingMin}分</strong></span>
-                    </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAccount('plan')}
+                      className="h-8 px-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+                    >
+                      我的套餐
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuotaPopover(false);
+                        goSection('pricing');
+                      }}
+                      className="h-8 px-2.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg"
+                    >
+                      购买时长包
+                    </button>
                   </div>
                 </div>
+              )}
 
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenAccount('plan')}
-                    className="h-8 px-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
-                  >
-                    我的套餐
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowQuotaPopover(false);
-                      goSection('pricing');
-                    }}
-                    className="h-8 px-2.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg"
-                  >
-                    购买时长包
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* User Profile Row + Account Menu */}
-        <div className="relative" ref={isMobileDrawer ? undefined : userRef}>
-          <button
-            type="button"
-            onClick={() => {
-              setShowUserMenu((v) => !v);
-              setShowQuotaPopover(false);
-            }}
-            className={`w-full h-9 rounded-lg hover:bg-slate-200/55 flex items-center transition-colors ${
-              isCollapsed ? 'justify-center px-0' : 'px-2 gap-2.5'
-            }`}
-          >
-            <div className="w-6 h-6 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-              {activeActorContext === 'org-b-admin' ? '管' : '张'}
-            </div>
-            {!isCollapsed && (
-              <div className="min-w-0 text-left flex-1">
-                <div className="text-xs font-medium text-slate-800 truncate">
-                  {activeActorContext === 'org-b-admin' ? '管理员视角' : 'VAMX 工作空间'}
-                </div>
-              </div>
-            )}
-          </button>
-
-          {showUserMenu && (
-            <div className="fixed md:absolute left-3 md:left-full bottom-14 md:bottom-0 md:ml-2 w-56 bg-white rounded-xl border border-slate-200 shadow-2xl py-1.5 z-50 text-xs">
+              {showUserMenu && (
+            <div
+              data-user-menu
+              className="fixed md:absolute left-3 md:left-full bottom-14 md:bottom-0 md:ml-2 w-56 bg-white rounded-xl border border-slate-200 shadow-2xl py-1.5 z-50 text-xs"
+            >
               <button
                 type="button"
                 onClick={() => handleOpenAccount('profile')}
@@ -1189,7 +1415,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               ))}
             </div>
           )}
-        </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

@@ -33,7 +33,7 @@ export function getRecordLangShort(code: string): string {
   return RECORD_LANGUAGE_OPTIONS.find((l) => l.code === code)?.short || code;
 }
 
-const DEFAULT_TITLE_RE = /^(新会议记录\s+\d{2}:\d{2}|新建记录|新建文字笔记|New note)$/i;
+const DEFAULT_TITLE_RE = /^(?:.+?\s*·\s*会议记录\s+\d{2}:\d{2}|新会议记录\s+\d{2}:\d{2}|新建记录|新建文字笔记|New note)$/i;
 
 /**
  * Returns true if a record is an unstarted, empty draft that should NOT pollute

@@ -105,14 +105,14 @@ export const MeetingReminderToast: React.FC<MeetingReminderToastProps> = ({
             </button>
           </div>
 
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onStartRecording(reminder)}
               className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <Mic className="w-3.5 h-3.5" />
-              启用 VAMX 记录
+              启用VAMX记录
             </button>
             <button
               type="button"
@@ -121,6 +121,13 @@ export const MeetingReminderToast: React.FC<MeetingReminderToastProps> = ({
             >
               <Languages className="w-3.5 h-3.5" />
               记录并翻译
+            </button>
+            <button
+              type="button"
+              onClick={() => onDismiss(reminder.id)}
+              className="h-8 px-2.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              暂不处理
             </button>
           </div>
         </div>

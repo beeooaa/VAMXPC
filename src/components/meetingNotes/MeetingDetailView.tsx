@@ -23,6 +23,7 @@ import {
   ListOrdered,
   Mail,
   Maximize2,
+  MessageSquare,
   Mic,
   Minimize2,
   Monitor,
@@ -94,6 +95,11 @@ import {
   suggestAutoMeetingTitle,
   TARGET_LANGUAGE_OPTIONS,
 } from '../../utils/meetingDraft';
+import {
+  downloadDocx,
+  downloadSrt,
+  exportPdfViaPrint,
+} from '../../utils/meetingExport';
 import { MindMapRenderer } from './MindMapRenderer';
 import { RecordCollaborationDrawer } from './RecordCollaborationDrawer';
 import { SubtitleOverlayModal } from './SubtitleOverlayModal';
@@ -144,8 +150,8 @@ interface MeetingDetailViewProps {
   onPopoutToGlobalAsk?: (query?: string) => void;
 }
 
-type DetailTab = 'notes' | 'transcript' | 'ai-minutes' | 'mindmap' | 'highlights';
-type AiSubTab = 'minutes' | 'actions' | 'export';
+type DetailTab = 'notes' | 'transcript' | 'ai-minutes' | 'mindmap' | 'highlights' | 'comments';
+type AiSubTab = 'minutes' | 'actions';
 
 interface AudioDeviceOption {
   deviceId: string;
@@ -199,7 +205,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 }) => {
   const isPureTextNote = Boolean(note.isPureTextNote || note.source === 'text-note');
   const [activeTab, setActiveTab] = useState<DetailTab>(() =>
-    !isPureTextNote && note.recordingState === 'ended' ? 'ai-minutes' : 'notes'
+    isPureTextNote ? 'notes' : note.recordingState === 'ended' ? 'ai-minutes' : 'transcript'
   );
   const [aiSubTab, setAiSubTab] = useState<AiSubTab>('minutes');
 
@@ -256,14 +262,19 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     setTranscriptDisplayMode('bilingual');
     setShowExportMenu(false);
     setAiSubTab('minutes');
-    setActiveTab(!isPureTextNote && note.recordingState === 'ended' ? 'ai-minutes' : 'notes');
+    setActiveTab(
+      isPureTextNote ? 'notes' : note.recordingState === 'ended' ? 'ai-minutes' : 'transcript'
+    );
     if (audioElRef.current) {
       audioElRef.current.pause();
     }
     setAudioIsPlaying(false);
     setAudioCurrentSec(0);
+    setActiveAudioTrack('original');
     setShowAudioPlayer(
-      !isPureTextNote && note.recordingState === 'ended' && Boolean(note.localAudioUrl || note.durationSec > 0)
+      !isPureTextNote &&
+        note.recordingState === 'ended' &&
+        Boolean(note.localAudioUrl || note.originalAudioUrl || note.interpretedAudioUrl || note.durationSec > 0)
     );
   }, [note.id, isPureTextNote]);
 
@@ -272,11 +283,30 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     () =>
       !isPureTextNote &&
       note.recordingState === 'ended' &&
-      Boolean(note.localAudioUrl || note.durationSec > 0)
+      Boolean(note.localAudioUrl || note.originalAudioUrl || note.interpretedAudioUrl || note.durationSec > 0)
   );
   const [audioIsPlaying, setAudioIsPlaying] = useState(false);
   const [audioCurrentSec, setAudioCurrentSec] = useState(0);
+  const [activeAudioTrack, setActiveAudioTrack] = useState<'original' | 'interpreted'>('original');
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const origAudioElRef = useRef<HTMLAudioElement | null>(null);
+  const interpAudioElRef = useRef<HTMLAudioElement | null>(null);
+
+  // Strict gate: ordinary records NEVER display human-interpretation audio tracks
+  const isHumanInterpretationSession = Boolean(
+    note.humanInterpretationEnabled ||
+      linkedRoom?.humanInterpretationEnabled ||
+      note.interpretedAudioUrl ||
+      note.rawTranscript.some((s) => s.isHumanInterpreted)
+  );
+  const resolvedOriginalAudioUrl =
+    note.originalAudioUrl || linkedRoom?.tracks?.original?.audioUrl || note.localAudioUrl || '';
+  const resolvedInterpretedAudioUrl =
+    note.interpretedAudioUrl || linkedRoom?.tracks?.interpreted?.audioUrl || '';
+
+  // File sharing permission guards
+  const isSharedItem = Boolean(note.sharedWithMe);
+  const isSharedReadOnly = isSharedItem && (note.sharedPermission || 'view') === 'view';
 
   const translationMode = resolveTranslationMode(note);
   const isTranscribeOnly = translationMode === 'transcribe-only';
@@ -340,9 +370,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const [aiGenLoading, setAiGenLoading] = useState<string | null>(null);
   const [aiGenError, setAiGenError] = useState<string | null>(null);
 
-  // Share fields
+  // Share fields (only 'view' and 'edit' supported — comment permission removed)
   const [shareEmail, setShareEmail] = useState('');
-  const [sharePerm, setSharePerm] = useState<'view' | 'comment' | 'edit'>('view');
+  const [sharePerm, setSharePerm] = useState<'view' | 'edit'>('view');
 
   // Audio upload transcription
   const audioFileRef = useRef<HTMLInputElement | null>(null);
@@ -691,11 +721,62 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     return chunks;
   }, [note.rawTranscript]);
 
+  const getActiveAudioEl = (track: 'original' | 'interpreted' = activeAudioTrack) => {
+    if (isHumanInterpretationSession) {
+      return track === 'interpreted'
+        ? interpAudioElRef.current
+        : origAudioElRef.current || audioElRef.current;
+    }
+    return audioElRef.current;
+  };
+
+  const switchAudioTrack = (nextTrack: 'original' | 'interpreted') => {
+    if (!isHumanInterpretationSession || nextTrack === activeAudioTrack) return;
+    const prevEl = getActiveAudioEl(activeAudioTrack);
+    const resumeTime = prevEl ? prevEl.currentTime : audioCurrentSec;
+    const wasPlaying = audioIsPlaying;
+    if (prevEl) prevEl.pause();
+    setActiveAudioTrack(nextTrack);
+    setAudioCurrentSec(resumeTime);
+    const nextEl = getActiveAudioEl(nextTrack);
+    if (nextEl) {
+      try {
+        nextEl.currentTime = resumeTime;
+        if (wasPlaying) {
+          void nextEl.play().catch(() => {});
+        }
+      } catch {
+        // ignore seek race
+      }
+    }
+  };
+
   const seekToTimestamp = (sec: number) => {
     if (!isPostMeeting) return;
     const safe = Math.max(0, Math.min(Math.max(1, note.durationSec || sec), sec));
     setShowAudioPlayer(true);
     setAudioCurrentSec(safe);
+    if (isHumanInterpretationSession) {
+      [origAudioElRef.current, interpAudioElRef.current].forEach((el) => {
+        if (el) {
+          try {
+            el.currentTime = safe;
+          } catch {
+            // ignore
+          }
+        }
+      });
+      const activeEl = getActiveAudioEl(activeAudioTrack);
+      if (activeEl) {
+        try {
+          void activeEl.play().catch(() => {});
+          setAudioIsPlaying(true);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
     if (audioElRef.current) {
       try {
         audioElRef.current.currentTime = safe;
@@ -1136,7 +1217,21 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     }
   };
 
-  const handleDownloadExport = (kind: 'transcript' | 'manual' | 'ai' | 'actions' | 'json') => {
+  const handleDownloadExport = (
+    kind: 'transcript' | 'manual' | 'ai' | 'actions' | 'json' | 'docx' | 'pdf' | 'srt'
+  ) => {
+    if (kind === 'docx') {
+      void downloadDocx(note, activeVersion);
+      return;
+    }
+    if (kind === 'pdf') {
+      exportPdfViaPrint(note, activeVersion);
+      return;
+    }
+    if (kind === 'srt') {
+      downloadSrt(note);
+      return;
+    }
     let content = '';
     let ext = 'md';
     if (kind === 'transcript') {
@@ -1323,38 +1418,24 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 </button>
 
                 <div className="my-1.5 border-t border-slate-100" />
-                <div className="px-3 py-1 text-[10px] font-medium text-slate-400">悬浮助手（可同时开启）</div>
+                <div className="px-3 py-1 text-[10px] font-medium text-slate-400">悬浮窗（默认隐藏字幕）</div>
                 <button
                   type="button"
                   onClick={() => {
-                    if (onToggleRecorderFloat) onToggleRecorderFloat(!showRecorderFloat);
-                    else onOpenFloating(floatingMode === 'controls' ? 'hidden' : 'controls');
-                    setShowSubtitleMenu(false);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center justify-between text-slate-700"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Mic className="w-3.5 h-3.5 text-slate-400" />
-                    录音悬浮助手
-                  </span>
-                  {(showRecorderFloat || floatingMode === 'controls') && (
-                    <Check className="w-3.5 h-3.5 text-[#2563EB]" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onToggleSubtitleFloat) onToggleSubtitleFloat(!showSubtitleFloat);
-                    else onOpenFloating(floatingMode === 'transcript' ? 'hidden' : 'transcript');
+                    const isOpen =
+                      Boolean(showRecorderFloat) || Boolean(showSubtitleFloat) || floatingMode !== 'hidden';
+                    if (onToggleRecorderFloat) onToggleRecorderFloat(!isOpen);
+                    if (onToggleSubtitleFloat) onToggleSubtitleFloat(false);
+                    onOpenFloating(isOpen ? 'hidden' : 'controls');
                     setShowSubtitleMenu(false);
                   }}
                   className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center justify-between text-slate-700"
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <PictureInPicture2 className="w-3.5 h-3.5 text-slate-400" />
-                    独立字幕浮窗
+                    悬浮窗（录音 + 可选字幕）
                   </span>
-                  {(showSubtitleFloat || floatingMode === 'transcript') && (
+                  {(showRecorderFloat || showSubtitleFloat || floatingMode !== 'hidden') && (
                     <Check className="w-3.5 h-3.5 text-[#2563EB]" />
                   )}
                 </button>
@@ -1407,92 +1488,143 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             )
           ))}
 
-          <button
-            type="button"
-            onClick={() => setShowShareModal(true)}
-            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1 transition-colors"
-            title={isPureTextNote ? '分享笔记' : '分享记录'}
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">分享</span>
-          </button>
+          {!isSharedItem && (
+            <button
+              type="button"
+              onClick={() => setShowShareModal(true)}
+              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1 transition-colors"
+              title={isPureTextNote ? '分享笔记' : '分享记录'}
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">分享</span>
+            </button>
+          )}
+          {isSharedItem && (
+            <span
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 border ${
+                isSharedReadOnly
+                  ? 'bg-slate-50 border-slate-200 text-slate-600'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+              }`}
+              title={isSharedReadOnly ? '仅查看权限' : '可编辑内容，不可删除原文件或修改共享权限'}
+            >
+              {isSharedReadOnly ? '共享 · 仅查看' : '共享 · 可编辑'}
+            </span>
+          )}
 
-          {isPureTextNote ? (
+          {(isPureTextNote || isPostMeeting) && (
             <div className="relative" ref={exportMenuRef}>
               <button
                 type="button"
                 onClick={() => setShowExportMenu((v) => !v)}
-                className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                className={
+                  isPureTextNote
+                    ? 'h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition-colors'
+                    : 'h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors'
+                }
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>导出</span>
-                <ChevronDown className="w-3 h-3 opacity-70" />
+                <ChevronDown className="w-3 h-3 opacity-80" />
               </button>
               {showExportMenu && (
-                <div className="absolute right-0 top-10 w-48 rounded-xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleDownloadExport('manual');
-                      setShowExportMenu(false);
-                    }}
-                    className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center justify-between gap-2"
-                  >
-                    <span>笔记正文 (.md)</span>
-                    <Download className="w-3.5 h-3.5 text-slate-400" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleDownloadExport('ai');
-                      setShowExportMenu(false);
-                    }}
-                    disabled={!activeVersion}
-                    className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center justify-between gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <span>AI 总结 (.md)</span>
-                    <Download className="w-3.5 h-3.5 text-slate-400" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleDownloadExport('actions');
-                      setShowExportMenu(false);
-                    }}
-                    disabled={note.actionItems.length === 0}
-                    className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center justify-between gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    <span>待办事项 (.md)</span>
-                    <Download className="w-3.5 h-3.5 text-slate-400" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleDownloadExport('json');
-                      setShowExportMenu(false);
-                    }}
-                    className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center justify-between gap-2"
-                  >
-                    <span>完整存档 (.json)</span>
-                    <Download className="w-3.5 h-3.5 text-slate-400" />
-                  </button>
+                <div className="absolute right-0 top-10 w-64 rounded-xl bg-white border border-slate-200/90 shadow-[0_14px_38px_rgba(15,23,42,0.12),0_2px_8px_rgba(15,23,42,0.05)] py-1.5 z-50 text-xs">
+                  <div className="px-3.5 pt-1 pb-1 text-[10px] font-medium text-slate-400">
+                    常用格式
+                  </div>
+                  {(isPureTextNote
+                    ? ([
+                        { id: 'docx', label: 'Word 文档 (.docx)', desc: '排版完整，可直接编辑与分发', disabled: false },
+                        { id: 'pdf', label: 'PDF 文档 (.pdf)', desc: '打印级排版，适合归档与发送', disabled: false },
+                      ] as const)
+                    : ([
+                        { id: 'docx', label: 'Word 文档 (.docx)', desc: '包含纪要、待办与完整转写', disabled: false },
+                        { id: 'pdf', label: 'PDF 文档 (.pdf)', desc: '打印级排版，适合归档与发送', disabled: false },
+                        {
+                          id: 'srt',
+                          label: 'SRT 字幕 (.srt)',
+                          desc: note.rawTranscript.length > 0 ? '标准时间轴字幕（含译文）' : '暂无可导出的转写内容',
+                          disabled: note.rawTranscript.length === 0,
+                        },
+                      ] as const)
+                  ).map((exp) => (
+                    <button
+                      key={exp.id}
+                      type="button"
+                      onClick={() => {
+                        handleDownloadExport(exp.id);
+                        setShowExportMenu(false);
+                      }}
+                      disabled={exp.disabled}
+                      className="w-full px-3.5 py-2 text-left hover:bg-[#F4F7FE] text-slate-800 flex items-center justify-between gap-3 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-900 truncate">{exp.label}</div>
+                        <div className="text-[10.5px] text-slate-400 truncate mt-0.5">{exp.desc}</div>
+                      </div>
+                      <Download className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                    </button>
+                  ))}
+
+                  <div className="my-1.5 border-t border-slate-100" />
+                  <div className="px-3.5 pb-1 text-[10px] font-medium text-slate-400">
+                    文本与存档
+                  </div>
+                  {(isPureTextNote
+                    ? ([
+                        { id: 'manual', label: '笔记正文 (.md)', desc: '纯文字编辑内容', disabled: false },
+                        {
+                          id: 'ai',
+                          label: 'AI 总结 (.md)',
+                          desc: activeVersion ? activeVersion.templateName : '请先生成 AI 总结',
+                          disabled: !activeVersion,
+                        },
+                        {
+                          id: 'actions',
+                          label: '待办事项 (.md)',
+                          desc: note.actionItems.length > 0 ? `共 ${note.actionItems.length} 条任务` : '暂无待办事项',
+                          disabled: note.actionItems.length === 0,
+                        },
+                        { id: 'json', label: '完整存档 (.json)', desc: '包含正文、元数据及历史版本', disabled: false },
+                      ] as const)
+                    : ([
+                        { id: 'transcript', label: '原始转写文本 (.txt)', desc: '保留时间戳与发言人标注', disabled: false },
+                        { id: 'manual', label: '人工笔记 (.md)', desc: '独立保存的个人记录内容', disabled: false },
+                        {
+                          id: 'ai',
+                          label: '当前 AI 纪要 (.md)',
+                          desc: activeVersion ? activeVersion.templateName : '请先生成 AI 纪要',
+                          disabled: !activeVersion,
+                        },
+                        {
+                          id: 'actions',
+                          label: '行动事项清单 (.md)',
+                          desc: note.actionItems.length > 0 ? `共 ${note.actionItems.length} 条任务` : '暂无行动事项',
+                          disabled: note.actionItems.length === 0,
+                        },
+                        { id: 'json', label: '完整结构化存档 (.json)', desc: '包含元数据、标记、引用及历史版本', disabled: false },
+                      ] as const)
+                  ).map((exp) => (
+                    <button
+                      key={exp.id}
+                      type="button"
+                      onClick={() => {
+                        handleDownloadExport(exp.id);
+                        setShowExportMenu(false);
+                      }}
+                      disabled={exp.disabled}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-50 text-slate-800 flex items-center justify-between gap-3 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-800 truncate">{exp.label}</div>
+                        <div className="text-[10.5px] text-slate-400 truncate mt-0.5">{exp.desc}</div>
+                      </div>
+                      <Download className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
-          ) : (
-            isPostMeeting && (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('ai-minutes');
-                  setAiSubTab('export');
-                }}
-                className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>导出</span>
-              </button>
-            )
           )}
         </div>
       </header>
@@ -1579,15 +1711,17 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             <input
               type="text"
               value={note.title}
-              onChange={(e) =>
+              readOnly={isSharedReadOnly}
+              onChange={(e) => {
+                if (isSharedReadOnly) return;
                 onUpdateNote(note.id, (prev) => ({
                   ...prev,
                   title: e.target.value,
                   titleManuallyEdited: true,
                   isDraft: false,
                   updatedAt: Date.now(),
-                }))
-              }
+                }));
+              }}
               placeholder={
                 isPureTextNote
                   ? '输入笔记标题...'
@@ -1626,6 +1760,21 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className={aiStatusInfo.colorClass}>{aiStatusInfo.label}</span>
+                {note.sourceUrl && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <a
+                      href={note.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#2563EB] hover:underline font-medium"
+                    >
+                      <Link2 className="w-3 h-3 shrink-0" />
+                      <span>原链接</span>
+                      <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                    </a>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -1715,24 +1864,33 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               </div>
             </>
           ) : isPostMeeting ? (
-            /* Post-Meeting Flat 5-Tab Bar: AI 纪要 | 转写与翻译 | 我的笔记 | 重点标记 | 思维导图 */
+            /* Post-Meeting Flat Unified Tab Bar: AI 纪要 | 转写与翻译 | 我的笔记 | 重点标记 | 思维导图 | (可选) 来源评论 */
             <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 border border-slate-200/70 overflow-x-auto max-w-full">
               {(
                 [
-                  { id: 'ai-minutes', label: 'AI 纪要', icon: Sparkles },
+                  { id: 'ai-minutes' as const, label: 'AI 纪要', icon: Sparkles },
                   {
-                    id: 'transcript',
+                    id: 'transcript' as const,
                     label: `转写与翻译${note.rawTranscript.length > 0 ? ` (${note.rawTranscript.length})` : ''}`,
                     icon: Quote,
                   },
-                  { id: 'notes', label: '我的笔记', icon: FileText },
+                  { id: 'notes' as const, label: '我的笔记', icon: FileText },
                   {
-                    id: 'highlights',
+                    id: 'highlights' as const,
                     label: `重点标记${note.highlights.length > 0 ? ` (${note.highlights.length})` : ''}`,
                     icon: Bookmark,
                   },
-                  { id: 'mindmap', label: '思维导图', icon: GitBranch },
-                ] as const
+                  { id: 'mindmap' as const, label: '思维导图', icon: GitBranch },
+                  ...(note.mediaComments && note.mediaComments.length > 0
+                    ? [
+                        {
+                          id: 'comments' as const,
+                          label: `来源评论 (${note.mediaComments.length})`,
+                          icon: MessageSquare,
+                        },
+                      ]
+                    : []),
+                ]
               ).map((tab) => {
                 const Icon = tab.icon;
                 const active = activeTab === tab.id;
@@ -1999,6 +2157,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                               targetLangs: prev.targetLangs || ['zh', 'en'],
                               updatedAt: Date.now(),
                             }));
+                            if (isRecording || isPaused) {
+                              showSelectionToast(`已切换为「${m.label}」，无需结束当前记录`);
+                            }
                           }}
                           className={`h-7 px-2 rounded-lg text-[11px] font-medium border transition-colors ${
                             translationMode === m.id
@@ -2026,6 +2187,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                             sourceLang: val,
                             updatedAt: Date.now(),
                           }));
+                          if (isRecording || isPaused) {
+                            showSelectionToast(`识别语言已切换为「${getRecordLangLabel(val)}」，无需结束当前记录`);
+                          }
                         }}
                         className="w-full h-8 px-2.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-800"
                       >
@@ -2863,33 +3027,121 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           </div>
         )}
 
-        {/* Collapsible Inline Original Audio Player Card (Post-Meeting Only) */}
+        {/* Collapsible Inline Audio Player Card (Post-Meeting Only; Dual-Track strictly hidden on normal records) */}
         {!isPureTextNote && isPostMeeting && (showAudioPlayer || audioIsPlaying) && (
-          <div className="rounded-xl border border-slate-200/80 bg-white px-4 py-3 space-y-2 shadow-2xs">
-            {note.localAudioUrl && (
-              <audio
-                ref={audioElRef}
-                src={note.localAudioUrl}
-                onTimeUpdate={(e) => setAudioCurrentSec(e.currentTarget.currentTime)}
-                onPlay={() => setAudioIsPlaying(true)}
-                onPause={() => setAudioIsPlaying(false)}
-                onEnded={() => setAudioIsPlaying(false)}
-                className="hidden"
-              />
+          <div className="rounded-xl border border-slate-200/80 bg-white px-4 py-3 space-y-2.5 shadow-2xs">
+            {isHumanInterpretationSession ? (
+              <>
+                {resolvedOriginalAudioUrl && (
+                  <audio
+                    ref={origAudioElRef}
+                    src={resolvedOriginalAudioUrl}
+                    onTimeUpdate={(e) => {
+                      if (activeAudioTrack === 'original') setAudioCurrentSec(e.currentTarget.currentTime);
+                    }}
+                    onPlay={() => {
+                      if (activeAudioTrack === 'original') setAudioIsPlaying(true);
+                    }}
+                    onPause={() => {
+                      if (activeAudioTrack === 'original') setAudioIsPlaying(false);
+                    }}
+                    onEnded={() => {
+                      if (activeAudioTrack === 'original') setAudioIsPlaying(false);
+                    }}
+                    className="hidden"
+                  />
+                )}
+                {resolvedInterpretedAudioUrl && (
+                  <audio
+                    ref={interpAudioElRef}
+                    src={resolvedInterpretedAudioUrl}
+                    onTimeUpdate={(e) => {
+                      if (activeAudioTrack === 'interpreted') setAudioCurrentSec(e.currentTarget.currentTime);
+                    }}
+                    onPlay={() => {
+                      if (activeAudioTrack === 'interpreted') setAudioIsPlaying(true);
+                    }}
+                    onPause={() => {
+                      if (activeAudioTrack === 'interpreted') setAudioIsPlaying(false);
+                    }}
+                    onEnded={() => {
+                      if (activeAudioTrack === 'interpreted') setAudioIsPlaying(false);
+                    }}
+                    className="hidden"
+                  />
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => switchAudioTrack('original')}
+                      className={`px-2.5 py-1 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                        activeAudioTrack === 'original'
+                          ? 'bg-white text-[#2563EB] shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
+                      发言人原声
+                      <span className="text-[10px] text-slate-400">
+                        {resolvedOriginalAudioUrl ? '已保存' : '时间轴'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchAudioTrack('interpreted')}
+                      className={`px-2.5 py-1 rounded-md font-medium transition-colors inline-flex items-center gap-1.5 ${
+                        activeAudioTrack === 'interpreted'
+                          ? 'bg-white text-emerald-700 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      人工同传译音
+                      <span className="text-[10px] text-slate-400">
+                        {resolvedInterpretedAudioUrl ? '已保存' : '未独立捕获'}
+                      </span>
+                    </button>
+                  </div>
+                  <span className="text-[10.5px] text-slate-400">
+                    {note.dualTrackNote ||
+                      (resolvedOriginalAudioUrl && resolvedInterpretedAudioUrl
+                        ? '双音轨已分别保存 · 点击时间戳同步定位'
+                        : '点击任意时间戳可同步定位双音轨')}
+                  </span>
+                </div>
+              </>
+            ) : (
+              note.localAudioUrl && (
+                <audio
+                  ref={audioElRef}
+                  src={note.localAudioUrl}
+                  onTimeUpdate={(e) => setAudioCurrentSec(e.currentTarget.currentTime)}
+                  onPlay={() => setAudioIsPlaying(true)}
+                  onPause={() => setAudioIsPlaying(false)}
+                  onEnded={() => setAudioIsPlaying(false)}
+                  className="hidden"
+                />
+              )
             )}
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => {
-                  if (audioElRef.current) {
-                    if (audioIsPlaying) audioElRef.current.pause();
-                    else void audioElRef.current.play().catch(() => {});
+                  const activeEl = getActiveAudioEl();
+                  if (activeEl) {
+                    if (audioIsPlaying) activeEl.pause();
+                    else void activeEl.play().catch(() => {});
                   } else {
                     setAudioIsPlaying((v) => !v);
                   }
                 }}
                 aria-label={audioIsPlaying ? '暂停播放' : '播放音频'}
-                className="w-8 h-8 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shrink-0 transition-colors"
+                className={`w-8 h-8 rounded-full text-white flex items-center justify-center shrink-0 transition-colors ${
+                  isHumanInterpretationSession && activeAudioTrack === 'interpreted'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
+                }`}
               >
                 {audioIsPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
               </button>
@@ -2915,7 +3167,11 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 max={Math.max(1, note.durationSec || 60)}
                 value={Math.min(audioCurrentSec, Math.max(1, note.durationSec || 60))}
                 onChange={(e) => seekToTimestamp(Number(e.target.value))}
-                className="flex-1 min-w-0 accent-[#2563EB] h-1.5 cursor-pointer"
+                className={`flex-1 min-w-0 h-1.5 cursor-pointer ${
+                  isHumanInterpretationSession && activeAudioTrack === 'interpreted'
+                    ? 'accent-emerald-600'
+                    : 'accent-[#2563EB]'
+                }`}
               />
               <span className="text-[11px] font-mono text-slate-600 tabular-nums shrink-0 whitespace-nowrap">
                 {formatClockMMSS(audioCurrentSec)} / {formatClockMMSS(note.durationSec || 0)}
@@ -2924,7 +3180,15 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
               <span className="inline-flex items-center gap-1.5 truncate">
                 <Headphones className="w-3 h-3 shrink-0" />
-                {note.localAudioUrl
+                {isHumanInterpretationSession
+                  ? activeAudioTrack === 'interpreted'
+                    ? resolvedInterpretedAudioUrl
+                      ? '正在回放人工同传译音轨 · 点击任意时间戳即可跳转定位'
+                      : '当前记录未捕获到独立译音文件（需译员/系统独立音轨权限），可切换「发言人原声」回放'
+                    : resolvedOriginalAudioUrl
+                    ? '正在回放发言人原声音轨 · 点击任意时间戳即可跳转定位'
+                    : '发言人原声时间轴预览 · 点击时间戳可定位'
+                  : note.localAudioUrl
                   ? '原始录音文件已就绪 · 点击任意时间戳即可跳转定位'
                   : note.durationSec > 0
                   ? `${note.micDeviceName || '会议录音轨'} · 当前为时间轴定位预览（点击时间戳可跳转）`
@@ -2934,6 +3198,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 type="button"
                 onClick={() => {
                   if (audioElRef.current) audioElRef.current.pause();
+                  if (origAudioElRef.current) origAudioElRef.current.pause();
+                  if (interpAudioElRef.current) interpAudioElRef.current.pause();
                   setAudioIsPlaying(false);
                   setShowAudioPlayer(false);
                 }}
@@ -2952,14 +3218,16 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               <textarea
                 ref={manualEditorRef}
                 value={note.manualNotes}
-                onChange={(e) =>
+                readOnly={isSharedReadOnly}
+                onChange={(e) => {
+                  if (isSharedReadOnly) return;
                   onUpdateNote(note.id, (prev) => ({
                     ...prev,
                     manualNotes: e.target.value,
                     recoverySavedAt: formatNowHHMM(),
                     updatedAt: Date.now(),
-                  }))
-                }
+                  }));
+                }}
                 placeholder={isPureTextNote ? '在这里开始书写你的文字笔记...' : '在这里记录你的笔记...'}
                 className={`w-full px-1 py-1 text-[15px] leading-[1.85] text-slate-800 bg-transparent border-none resize-none focus:outline-none placeholder:text-slate-400/80 ${
                   isPureTextNote ? 'min-h-[520px]' : 'min-h-[420px]'
@@ -2967,6 +3235,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               />
 
               {/* Subtle Formatting Strip — Revealed Only on Focus/Hover */}
+              {!isSharedReadOnly && (
               <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-400 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                 <div className="flex items-center gap-0.5">
                   <button
@@ -3009,6 +3278,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     : '自动保存 · 不覆盖人工笔记'}
                 </span>
               </div>
+              )}
             </div>
 
             {/* Highlights — Only Shown When Markers Exist (hidden in pure text mode) */}
@@ -3095,7 +3365,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     ))}
                   </div>
 
-                  {/* Post-Meeting Transcript Actions: Retranscribe & Retranslate */}
+                  {/* Post-Meeting Transcript Actions: Retranscribe & Retranslate (hidden for view-only shared users) */}
+                  {!isSharedReadOnly && (
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
@@ -3122,6 +3393,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                       {retranslatingAll ? '翻译中...' : '重新翻译'}
                     </button>
                   </div>
+                  )}
                 </div>
 
                 {(effectiveTranscriptSubTab === 'content' || effectiveTranscriptSubTab === 'diarization') && (
@@ -3578,13 +3850,15 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           </div>
                         )}
                         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button
-                            type="button"
-                            onClick={() => handleAddHighlight(seg)}
-                            className="px-2 py-0.5 rounded-full text-[10px] text-amber-700 hover:bg-amber-100"
-                          >
-                            标记
-                          </button>
+                          {!isSharedReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() => handleAddHighlight(seg)}
+                              className="px-2 py-0.5 rounded-full text-[10px] text-amber-700 hover:bg-amber-100"
+                            >
+                              标记
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -3598,23 +3872,27 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           >
                             问 AI
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => insertIntoManualNotes(`> [${seg.timeLabel}] ${seg.speaker}${isSelfMic ? '（我的麦克风）' : ''}: ${seg.sourceText}`)}
-                            className="px-2 py-0.5 rounded-full text-[10px] text-slate-600 hover:bg-white/80"
-                          >
-                            加入笔记
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingSegId(seg.id);
-                              setEditingSegText(seg.sourceText);
-                            }}
-                            className="px-2 py-0.5 rounded-full text-[10px] text-slate-600 hover:bg-white/80"
-                          >
-                            编辑
-                          </button>
+                          {!isSharedReadOnly && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => insertIntoManualNotes(`> [${seg.timeLabel}] ${seg.speaker}${isSelfMic ? '（我的麦克风）' : ''}: ${seg.sourceText}`)}
+                                className="px-2 py-0.5 rounded-full text-[10px] text-slate-600 hover:bg-white/80"
+                              >
+                                加入笔记
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSegId(seg.id);
+                                  setEditingSegText(seg.sourceText);
+                                }}
+                                className="px-2 py-0.5 rounded-full text-[10px] text-slate-600 hover:bg-white/80"
+                              >
+                                编辑
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -3731,6 +4009,40 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           );
                         }
 
+                        if (isHumanInterpretationSession && hasTranslation) {
+                          const isHumanTrans = Boolean(seg.isHumanInterpreted);
+                          return (
+                            <div className="space-y-1.5">
+                              <div className="flex items-start gap-2">
+                                <span className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200/80 text-[10px] font-medium text-slate-600">
+                                  发言原文
+                                </span>
+                                <p className="text-[14px] leading-relaxed text-slate-800">{seg.sourceText}</p>
+                              </div>
+                              <div className="flex items-start gap-2">
+                                <span
+                                  className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                                    isHumanTrans
+                                      ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
+                                      : 'bg-[#EEF4FF] border-blue-200/80 text-[#2563EB]'
+                                  }`}
+                                >
+                                  {isHumanTrans
+                                    ? `人工译文${seg.interpreterName ? ` · ${seg.interpreterName}` : ''}`
+                                    : 'AI 参考译文'}
+                                </span>
+                                <p
+                                  className={`text-[13.5px] leading-relaxed ${
+                                    isHumanTrans ? 'text-emerald-800 font-medium' : 'text-[#2563EB]'
+                                  }`}
+                                >
+                                  {fallbackTranslated || filteredTransEntries[0]?.[1]}
+                                </p>
+                              </div>
+                            </div>
+                          );
+                        }
+
                         return (
                           <>
                             <p className="text-[14px] leading-relaxed text-slate-800">{seg.sourceText}</p>
@@ -3810,8 +4122,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 </span>
               </div>
             )}
-            {/* Summary Template Toolbar (shown in meeting mode; pure text mode keeps it in the main toolbar) */}
-            {!isPureTextNote && (
+            {/* Summary Template Toolbar (hidden for view-only shared users) */}
+            {!isPureTextNote && !isSharedReadOnly && (
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
@@ -3890,7 +4202,6 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   : ([
                       { id: 'minutes', label: '智能纪要' },
                       { id: 'actions', label: `行动事项 (${note.actionItems.length})` },
-                      { id: 'export', label: '导出' },
                     ] as const)
                 ).map((sub) => (
                   <button
@@ -4185,46 +4496,6 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               </div>
             )}
 
-            {!isPureTextNote && aiSubTab === 'export' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                {(isPureTextNote
-                  ? ([
-                      { id: 'manual', label: '笔记正文 (.md)', desc: '纯文字编辑内容' },
-                      {
-                        id: 'ai',
-                        label: '当前 AI 总结 (.md)',
-                        desc: activeVersion ? activeVersion.templateName : '请先生成 AI 总结',
-                      },
-                      { id: 'actions', label: '待办事项清单 (.md)', desc: `共 ${note.actionItems.length} 条任务` },
-                      { id: 'json', label: '完整结构化存档 (.json)', desc: '包含正文、元数据及历史版本' },
-                    ] as const)
-                  : ([
-                      { id: 'transcript', label: '原始转写文本 (.txt)', desc: '保留时间戳与发言人标注' },
-                      { id: 'manual', label: '人工笔记 (.md)', desc: '独立保存的个人记录内容' },
-                      {
-                        id: 'ai',
-                        label: '当前 AI 纪要 (.md)',
-                        desc: activeVersion ? activeVersion.templateName : '请先生成 AI 纪要',
-                      },
-                      { id: 'actions', label: '行动事项清单 (.md)', desc: `共 ${note.actionItems.length} 条任务` },
-                      { id: 'json', label: '完整结构化存档 (.json)', desc: '包含元数据、标记、引用及历史版本' },
-                    ] as const)
-                ).map((exp) => (
-                  <button
-                    key={exp.id}
-                    type="button"
-                    onClick={() => handleDownloadExport(exp.id)}
-                    className="text-left p-4 rounded-2xl border border-slate-200/80 hover:border-slate-400 bg-white flex items-center justify-between gap-3 transition-colors"
-                  >
-                    <div>
-                      <div className="font-semibold text-slate-900">{exp.label}</div>
-                      <div className="text-slate-500 mt-0.5">{exp.desc}</div>
-                    </div>
-                    <Download className="w-4 h-4 text-slate-400 shrink-0" />
-                  </button>
-                ))}
-              </div>
-            )}
               </>
             )}
           </div>
@@ -4324,6 +4595,49 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Conditional TAB: Source Comments (for imported link/YouTube comment files) */}
+        {activeTab === 'comments' && note.mediaComments && note.mediaComments.length > 0 && (
+          <div className="pt-2 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-700">
+                已导入来源评论 · 共 {note.mediaComments.length} 条
+              </div>
+              {note.sourceUrl && (
+                <a
+                  href={note.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-medium text-[#2563EB] hover:underline inline-flex items-center gap-1"
+                >
+                  <span>查看原视频</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+              {note.mediaComments.map((c) => (
+                <div key={c.id} className="p-4 flex items-start gap-3">
+                  <div
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-white shrink-0 bg-slate-500"
+                    style={c.avatarColor ? { backgroundColor: c.avatarColor } : undefined}
+                  >
+                    {(c.author || '?').slice(0, 1).toUpperCase()}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap">
+                      <span className="font-semibold text-slate-800">{c.author}</span>
+                      {c.publishedAt && <span>{c.publishedAt}</span>}
+                    </div>
+                    <p className="text-[13.5px] leading-relaxed text-slate-700 whitespace-pre-wrap">
+                      {c.text}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </main>
@@ -4884,34 +5198,43 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             </div>
             <div className="flex items-center gap-2">
               <input
-                type="email"
+                type="text"
                 value={shareEmail}
                 onChange={(e) => setShareEmail(e.target.value)}
-                placeholder="输入成员邮箱..."
-                className="flex-1 h-9 px-3 border border-slate-200 rounded-xl focus:outline-none focus:border-slate-400"
+                placeholder="输入邮箱、手机号或 VAMX 账号..."
+                className="flex-1 h-9 px-3 border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB]"
               />
               <select
                 value={sharePerm}
-                onChange={(e) => setSharePerm(e.target.value as typeof sharePerm)}
+                onChange={(e) => setSharePerm(e.target.value as 'view' | 'edit')}
                 className="h-9 px-2 border border-slate-200 rounded-xl bg-slate-50"
               >
                 <option value="view">仅查看</option>
-                <option value="comment">可评论</option>
                 <option value="edit">可编辑</option>
               </select>
               <button
                 type="button"
                 onClick={() => {
-                  const mail = shareEmail.trim();
-                  if (!mail) return;
+                  const target = shareEmail.trim();
+                  if (!target) return;
+                  const accountType: 'email' | 'phone' | 'vamx' = target.includes('@')
+                    ? 'email'
+                    : /^[\d+\-\s]{6,}$/.test(target)
+                    ? 'phone'
+                    : 'vamx';
+                  const typeLabel =
+                    accountType === 'email' ? '邮箱' : accountType === 'phone' ? '手机号' : 'VAMX 账号';
+                  const displayName =
+                    accountType === 'email' ? target.split('@')[0] : target;
                   onUpdateNote(note.id, (prev) => ({
                     ...prev,
                     sharedMembers: [
                       ...prev.sharedMembers,
                       {
                         id: `mem-${Date.now()}`,
-                        name: mail.split('@')[0],
-                        email: mail,
+                        name: displayName,
+                        email: target,
+                        accountType,
                         permission: sharePerm,
                         addedAt: formatNowFull(),
                       },
@@ -4919,25 +5242,74 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     updatedAt: Date.now(),
                   }));
                   setShareEmail('');
+                  showSelectionToast(
+                    `已向「${displayName}」（${typeLabel}）发送共享邀请（${
+                      sharePerm === 'edit' ? '可编辑' : '仅查看'
+                    }），对方将在消息通知及「与我共享」中收到`
+                  );
                 }}
-                className="h-9 px-3.5 rounded-xl bg-[#2563EB] text-white font-semibold"
+                className="h-9 px-3.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold shrink-0"
               >
                 邀请
               </button>
             </div>
+            <p className="text-[11px] text-slate-400">
+              仅支持「仅查看」与「可编辑」两种权限；可编辑成员不能删除原文件或修改共享权限。
+            </p>
             <div className="space-y-1.5 max-h-48 overflow-y-auto">
               {note.sharedMembers.length === 0 ? (
                 <p className="text-slate-400 py-3 text-center">当前仅自己可见</p>
               ) : (
-                note.sharedMembers.map((m, idx) => (
-                  <div key={idx} className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50">
-                    <div>
-                      <div className="font-medium text-slate-800">{m.name}</div>
-                      <div className="text-[10px] text-slate-400">{m.email}</div>
+                note.sharedMembers.map((m) => (
+                  <div key={m.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50">
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-800 truncate">{m.name}</div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {m.email}
+                        {m.accountType
+                          ? ` · ${
+                              m.accountType === 'email'
+                                ? '邮箱'
+                                : m.accountType === 'phone'
+                                ? '手机号'
+                                : 'VAMX 账号'
+                            }`
+                          : ''}
+                      </div>
                     </div>
-                    <span className="text-[11px] text-slate-500">
-                      {m.permission === 'edit' ? '可编辑' : m.permission === 'comment' ? '可评论' : '仅查看'}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <select
+                        value={m.permission === 'edit' ? 'edit' : 'view'}
+                        onChange={(e) => {
+                          const nextPerm = e.target.value as 'view' | 'edit';
+                          onUpdateNote(note.id, (prev) => ({
+                            ...prev,
+                            sharedMembers: prev.sharedMembers.map((x) =>
+                              x.id === m.id ? { ...x, permission: nextPerm } : x
+                            ),
+                            updatedAt: Date.now(),
+                          }));
+                        }}
+                        className="h-7 px-1.5 rounded-lg border border-slate-200 bg-white text-[11px] text-slate-700"
+                      >
+                        <option value="view">仅查看</option>
+                        <option value="edit">可编辑</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateNote(note.id, (prev) => ({
+                            ...prev,
+                            sharedMembers: prev.sharedMembers.filter((x) => x.id !== m.id),
+                            updatedAt: Date.now(),
+                          }))
+                        }
+                        aria-label={`移除${m.name}`}
+                        className="p-1 text-slate-400 hover:text-rose-600"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))
               )}

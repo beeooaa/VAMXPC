@@ -1,7 +1,19 @@
-import React, { useState } from 'react';
-import { Check, Crown, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  Clock,
+  Crown,
+  Info,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import pricingHeroBg from '../assets/images/pricing_hero_banner_1798531620341.jpg';
 import { BillingConfig, BillingCycle, PlanTier, QuotaState } from '../types/vamx';
-import { DEFAULT_BILLING_CONFIG, formatPriceCny } from '../utils/billingEngine';
+import {
+  DEFAULT_BILLING_CONFIG,
+  computeBucketSummary,
+  formatPriceCny,
+} from '../utils/billingEngine';
 import { QuickRechargeModal } from './QuickRechargeModal';
 
 export const MINUTE_PACKS = DEFAULT_BILLING_CONFIG.topupPacks.map((p) => ({
@@ -288,7 +300,30 @@ export const PricingView: React.FC<PricingViewProps> = ({
 }) => {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const [showTopupModal, setShowTopupModal] = useState(false);
+  const [infoModal, setInfoModal] = useState<'minutes' | 'validity' | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+
+  useEffect(() => {
+    if (!infoModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInfoModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [infoModal]);
+
+  const summary = useMemo(
+    () => computeBucketSummary(quota, billingConfig),
+    [quota, billingConfig]
+  );
+
+  const currentTierTitle =
+    quota.planTier === 'pro'
+      ? quota.billingCycle === 'yearly'
+        ? '专业年度版'
+        : '专业月度版'
+      : '免费版';
 
   const yearlySaving = Math.max(
     0,
@@ -297,6 +332,14 @@ export const PricingView: React.FC<PricingViewProps> = ({
   const minPackPrice = Math.min(...billingConfig.topupPacks.map((p) => p.priceCny));
   const minPackMin = Math.min(...billingConfig.topupPacks.map((p) => p.minutes));
   const maxPackMin = Math.max(...billingConfig.topupPacks.map((p) => p.minutes));
+  const bestPackUnitPerHour = Math.min(
+    ...billingConfig.topupPacks.map((p) => (p.priceCny / Math.max(1, p.minutes)) * 60)
+  );
+  const proMonthlyPerHour =
+    (billingConfig.proMonthlyPriceCny / Math.max(1, billingConfig.proMonthlyMin)) * 60;
+  const proYearlyMonthlyAvg = billingConfig.proYearlyPriceCny / 12;
+  const proYearlyPerHour =
+    (billingConfig.proYearlyPriceCny / Math.max(1, billingConfig.proMonthlyMin * 12)) * 60;
   const m = billingConfig.multipliers;
 
   const notify = (msg: string) => {
@@ -308,44 +351,67 @@ export const PricingView: React.FC<PricingViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F7F9FC] flex flex-col">
-      {/* Soft Pastel Diagonal Light-Streak Hero Band */}
-      <div className="relative overflow-hidden pt-16 pb-40 px-6 bg-[linear-gradient(115deg,#F2F9F6_0%,#EEF4FF_36%,#F6F5FF_62%,#EAF2FF_100%)]">
+      {/* Atmospheric Frosted-Glass Hero Band */}
+      <div className="relative overflow-hidden pt-16 pb-40 px-6 bg-[linear-gradient(125deg,#F2F7FF_0%,#EEF4FF_42%,#F7F9FC_100%)]">
+        {!heroImgFailed && (
+          <img
+            src={pricingHeroBg}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroImgFailed(true)}
+            className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-75"
+          />
+        )}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 left-[10%] w-[520px] h-[260px] -rotate-[12deg] bg-white/55 blur-3xl rounded-full"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-12 right-[12%] w-[480px] h-[240px] rotate-[10deg] bg-[#DCEAFE]/60 blur-3xl rounded-full"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-[720px] h-[160px] bg-gradient-to-t from-[#F7F9FC] to-transparent"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/35 via-white/15 to-[#F7F9FC]"
         />
 
         <div className="relative max-w-2xl mx-auto text-center space-y-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 border border-blue-200/70 text-[11px] font-medium text-[#2563EB]">
-            <ShieldCheck className="w-3.5 h-3.5" />
+          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB]">
+            <ShieldCheck className="w-4 h-4" />
             <span>全功能开放 · 仅按统一 AI 服务分钟与购买价格区分</span>
           </div>
-          <h1 className="text-[28px] sm:text-[34px] font-bold text-[#0F172A] tracking-tight leading-tight">
+          <h1 className="text-[30px] sm:text-[36px] font-bold text-[#0F172A] tracking-tight leading-tight">
             选择最合适的方案
           </h1>
-          <p className="text-sm sm:text-[15px] text-slate-500">
+          <p className="text-sm sm:text-[15px] text-slate-600 max-w-xl mx-auto leading-relaxed">
             免费版与付费会员均享有全部已上线功能；需要更多服务分钟时按需充值或订阅
           </p>
-          {onOpenMyPlan && (
-            <div className="pt-1">
+          <div className="pt-1 flex justify-center">
+            {onOpenMyPlan ? (
               <button
                 type="button"
                 onClick={onOpenMyPlan}
-                className="h-9 px-4 rounded-full bg-white/85 hover:bg-white border border-slate-200/90 shadow-2xs text-xs font-medium text-slate-700 hover:text-[#2563EB] inline-flex items-center gap-1.5 transition-colors"
+                className="h-9 px-4 rounded-xl bg-white/90 hover:bg-white border border-slate-200/90 shadow-xs text-xs font-medium text-slate-700 hover:text-[#2563EB] inline-flex items-center gap-2 transition-colors tabular-nums"
               >
                 <Crown className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>我的套餐 · 查看余额、等效时长与明细</span>
+                <span>当前套餐：{currentTierTitle}</span>
+                <span className="text-slate-300">·</span>
+                <span className="text-slate-500">
+                  剩余{' '}
+                  <strong className="font-mono font-semibold text-[#0F172A]">
+                    {summary.totalAvailableMin.toLocaleString()}
+                  </strong>{' '}
+                  分钟
+                </span>
               </button>
-            </div>
-          )}
+            ) : (
+              <div className="h-9 px-4 rounded-xl bg-white/90 border border-slate-200/90 shadow-xs text-xs font-medium text-slate-700 inline-flex items-center gap-2 tabular-nums">
+                <Crown className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>当前套餐：{currentTierTitle}</span>
+                <span className="text-slate-300">·</span>
+                <span className="text-slate-500">
+                  剩余{' '}
+                  <strong className="font-mono font-semibold text-[#0F172A]">
+                    {summary.totalAvailableMin.toLocaleString()}
+                  </strong>{' '}
+                  分钟
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -369,11 +435,16 @@ export const PricingView: React.FC<PricingViewProps> = ({
                 <SilverDiamondEmblem />
               </div>
 
-              <div className="pt-9 flex items-baseline gap-1 min-h-[76px]">
-                <span className="text-[36px] font-bold text-[#2563EB] tracking-tight tabular-nums leading-none">
-                  ¥0
-                </span>
-                <span className="text-sm text-slate-500">/月</span>
+              <div className="pt-8 space-y-2 min-h-[104px]">
+                <div className="flex items-baseline gap-1">
+                  <span className="text-[36px] font-bold text-[#0F172A] tracking-tight tabular-nums leading-none">
+                    ¥0
+                  </span>
+                  <span className="text-sm text-slate-500">/月</span>
+                </div>
+                <div className="text-xs text-slate-400 tabular-nums">
+                  自然月自动刷新 {billingConfig.freeMonthlyMin.toLocaleString()} 分钟
+                </div>
               </div>
 
               <button
@@ -411,12 +482,12 @@ export const PricingView: React.FC<PricingViewProps> = ({
                 <BlueDiamondEmblem />
               </div>
 
-              <div className="space-y-3 min-h-[76px]">
-                <div className="inline-flex items-center p-0.5 rounded-full bg-slate-100 border border-slate-200/70">
+              <div className="space-y-2.5 min-h-[104px]">
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200/70">
                   <button
                     type="button"
                     onClick={() => setBillingCycle('monthly')}
-                    className={`h-7 px-3.5 rounded-full text-xs font-medium transition-all ${
+                    className={`h-7 px-3.5 rounded-lg text-xs font-medium transition-all ${
                       billingCycle === 'monthly'
                         ? 'bg-white text-[#2563EB] shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
@@ -427,7 +498,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setBillingCycle('yearly')}
-                    className={`h-7 px-3.5 rounded-full text-xs font-medium transition-all whitespace-nowrap ${
+                    className={`h-7 px-3.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
                       billingCycle === 'yearly'
                         ? 'bg-white text-[#2563EB] shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
@@ -446,6 +517,11 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   <span className="text-sm text-slate-500">
                     {billingCycle === 'monthly' ? '/月' : '/年'}
                   </span>
+                </div>
+                <div className="text-xs text-slate-500 tabular-nums">
+                  {billingCycle === 'monthly'
+                    ? `约 ¥${proMonthlyPerHour.toFixed(2)} / 小时转写`
+                    : `折合 ¥${proYearlyMonthlyAvg.toFixed(1)}/月 · 约 ¥${proYearlyPerHour.toFixed(2)} / 小时转写`}
                 </div>
               </div>
 
@@ -491,11 +567,16 @@ export const PricingView: React.FC<PricingViewProps> = ({
                 <GoldHexEmblem />
               </div>
 
-              <div className="pt-9 flex items-baseline gap-1 min-h-[76px]">
-                <span className="text-[36px] font-bold text-[#2563EB] tracking-tight tabular-nums leading-none">
-                  {formatPriceCny(minPackPrice)}
-                </span>
-                <span className="text-sm text-slate-500">起/次</span>
+              <div className="pt-8 space-y-2 min-h-[104px]">
+                <div className="flex items-baseline gap-1">
+                  <span className="text-[36px] font-bold text-[#0F172A] tracking-tight tabular-nums leading-none">
+                    {formatPriceCny(minPackPrice)}
+                  </span>
+                  <span className="text-sm text-slate-500">起/次</span>
+                </div>
+                <div className="text-xs text-amber-700/90 tabular-nums">
+                  大包低至 ¥{bestPackUnitPerHour.toFixed(2)} / 小时转写
+                </div>
               </div>
 
               <button
@@ -523,52 +604,166 @@ export const PricingView: React.FC<PricingViewProps> = ({
           </section>
         </div>
 
-        {/* Unified AI Service Minute Billing Rules Table (driven by BillingConfig!) */}
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_6px_24px_rgba(15,23,42,0.03)] p-6 sm:p-7 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-[#0F172A]">统一 AI 服务分钟扣费规则</h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                所有计费功能共用一个 AI 服务分钟账户，优先消耗最早到期额度，永久额度最后使用
-              </p>
-            </div>
-            <span className="text-[11px] font-mono text-slate-400 bg-slate-50 px-2 py-1 rounded-md border border-slate-200/70">
-              配置版本 {billingConfig.version}
-            </span>
+        {/* Bottom Compact Explanation Entries */}
+        <div className="pt-2 flex flex-col items-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setInfoModal('minutes')}
+              className="inline-flex items-center gap-1.5 text-slate-600 hover:text-[#2563EB] font-medium transition-colors"
+            >
+              <Info className="w-3.5 h-3.5 text-slate-400" />
+              <span>AI服务分钟说明</span>
+            </button>
+            <span className="text-slate-300 hidden sm:inline">·</span>
+            <button
+              type="button"
+              onClick={() => setInfoModal('validity')}
+              className="inline-flex items-center gap-1.5 text-slate-600 hover:text-[#2563EB] font-medium transition-colors"
+            >
+              <Clock className="w-3.5 h-3.5 text-slate-400" />
+              <span>额度及有效期说明</span>
+            </button>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-slate-200/70 space-y-1">
-              <div className="text-slate-500">AI 语音转写</div>
-              <div className="text-base font-bold text-[#0F172A] tabular-nums">{m.transcription}x 扣费</div>
-              <div className="text-[11px] text-slate-400">含首次 AI 总结与思维导图</div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-slate-200/70 space-y-1">
-              <div className="text-slate-500">实时文字翻译</div>
-              <div className="text-base font-bold text-[#0F172A] tabular-nums">{m.realtimeText}x 扣费</div>
-              <div className="text-[11px] text-slate-400">每运行 1 分钟扣 {m.realtimeText} 分钟</div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#F8FAFC] border border-slate-200/70 space-y-1">
-              <div className="text-slate-500">实时语音翻译</div>
-              <div className="text-base font-bold text-[#0F172A] tabular-nums">{m.realtimeVoice}x 扣费</div>
-              <div className="text-[11px] text-slate-400">含实时语音合成播报</div>
-            </div>
-            <div className="p-3.5 rounded-xl bg-[#EEF4FF]/60 border border-blue-200/70 space-y-1">
-              <div className="text-[#2563EB] font-medium">会议同声传译</div>
-              <div className="text-base font-bold text-[#2563EB] tabular-nums">{m.interpretation}x / 分钟</div>
-              <div className="text-[11px] text-slate-500">按实际开启时长计费，不按人数/语言数叠加</div>
-            </div>
-          </div>
-
-          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1">
-            <span>· 模板选择、自定义模板、历史查看/编辑/复制/导出免费</span>
-            <span>· 切换同传语言不额外扣费，暂停或结束即停</span>
-            <span>· Ask VAMX 与重复生成总结全开放（不额外扣时长）</span>
-          </div>
-        </section>
-
-        <p className="text-center text-xs text-slate-400">{billingConfig.note}</p>
+          <p className="text-center text-xs text-slate-400">{billingConfig.note}</p>
+        </div>
       </div>
+
+      {/* Info Explanation Modal */}
+      {infoModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setInfoModal(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pricing-info-modal-title"
+        >
+          <div
+            className="w-full max-w-lg bg-white rounded-2xl border border-slate-200/80 shadow-[0_24px_64px_rgba(15,23,42,0.16)] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                {infoModal === 'minutes' ? (
+                  <Info className="w-4 h-4 text-[#2563EB]" />
+                ) : (
+                  <Clock className="w-4 h-4 text-[#2563EB]" />
+                )}
+                <h2
+                  id="pricing-info-modal-title"
+                  className="text-sm font-bold text-[#0F172A]"
+                >
+                  {infoModal === 'minutes' ? 'AI服务分钟说明' : '额度及有效期说明'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInfoModal(null)}
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 inline-flex items-center justify-center transition-colors"
+                aria-label="关闭"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs text-slate-600 leading-relaxed">
+              {infoModal === 'minutes' ? (
+                <>
+                  <p className="text-slate-500">
+                    VAMX 实行全功能开放模式，所有计费能力共用一个 AI 服务分钟账户，不同功能的扣费倍率如下：
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 overflow-hidden">
+                    {[
+                      {
+                        label: 'AI 语音转写',
+                        note: '含首次 AI 总结与思维导图',
+                        rate: `${m.transcription}x`,
+                      },
+                      {
+                        label: '实时文字翻译',
+                        note: `每运行 1 分钟扣 ${m.realtimeText} 分钟`,
+                        rate: `${m.realtimeText}x`,
+                      },
+                      {
+                        label: '实时语音翻译',
+                        note: '含实时语音合成播报',
+                        rate: `${m.realtimeVoice}x`,
+                      },
+                      {
+                        label: '会议同声传译',
+                        note: '按实际开启时长计费，不按人数/语言数叠加',
+                        rate: `${m.interpretation}x`,
+                      },
+                    ].map((item) => (
+                      <div
+                        key={item.label}
+                        className="px-4 py-3 flex items-center justify-between gap-4 bg-white"
+                      >
+                        <div>
+                          <div className="font-semibold text-[#0F172A]">{item.label}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{item.note}</div>
+                        </div>
+                        <span className="font-mono font-bold text-[#2563EB] tabular-nums shrink-0">
+                          {item.rate} / 分钟
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="space-y-1.5 text-[11px] text-slate-500 pt-1">
+                    <p>· 模板选择、自定义模板、历史查看/编辑/复制/导出免费</p>
+                    <p>· 切换同传语言不额外扣费，暂停或结束即停止计时</p>
+                    <p>· Ask VAMX 与重复生成总结全开放，不额外扣减服务分钟</p>
+                    <p>· 任务失败不扣费，系统自动重试不会重复计费</p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/80 overflow-hidden">
+                    {[
+                      {
+                        title: '免费版月度额度',
+                        desc: `每月自动刷新 ${billingConfig.freeMonthlyMin.toLocaleString()} 分钟，当月自然月内有效，未用完部分不结转至下月。`,
+                      },
+                      {
+                        title: '专业版月度额度',
+                        desc: `每月发放 ${billingConfig.proMonthlyMin.toLocaleString()} 分钟（年付按月发放），不与免费额度叠加，当期订阅月内有效，未用不结转。`,
+                      },
+                      {
+                        title: '分钟充值包',
+                        desc: `到账起 ${billingConfig.topupValidityMonths} 个月有效，支持多次购买累加；不受会员到期影响，会员恢复免费版后仍可继续使用。`,
+                      },
+                      {
+                        title: '邀请奖励额度',
+                        desc: '通过专属邀请活动获得的奖励分钟永久有效，与充值包及会员额度相互独立保留。',
+                      },
+                    ].map((row) => (
+                      <div key={row.title} className="px-4 py-3 bg-white space-y-1">
+                        <div className="font-semibold text-[#0F172A]">{row.title}</div>
+                        <p className="text-[11px] text-slate-500 leading-relaxed">{row.desc}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="space-y-1.5 text-[11px] text-slate-500 pt-1">
+                    <p>· 扣减优先级：优先消耗最早到期的额度包，永久奖励额度最后使用</p>
+                    <p>· 订阅专业版立即生效，不会清除您已有的充值包与邀请奖励余额</p>
+                    <p className="font-mono text-slate-400">配置版本 {billingConfig.version}</p>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 bg-slate-50/70 border-t border-slate-100 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setInfoModal(null)}
+                className="h-9 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors"
+              >
+                我知道了
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <QuickRechargeModal
         isOpen={showTopupModal}

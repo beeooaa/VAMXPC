@@ -10,6 +10,34 @@ export interface AudioCaptureCallbacks {
     disconnected?: boolean;
   }) => void;
   onAudioBlob?: (blobUrl: string) => void;
+  onDualTrackBlobs?: (result: {
+    originalBlobUrl?: string;
+    interpretedBlobUrl?: string;
+    status: 'both' | 'original-only' | 'unavailable';
+    note: string;
+  }) => void;
+}
+
+export function detectDesktopRuntime(): 'desktop' | 'web' {
+  if (typeof window === 'undefined') return 'web';
+  const win = window as unknown as {
+    electronAPI?: unknown;
+    vamxDesktop?: unknown;
+    __TAURI__?: unknown;
+  };
+  if (win.vamxDesktop || win.electronAPI || win.__TAURI__) return 'desktop';
+  if (typeof navigator !== 'undefined' && /Electron|Tauri/i.test(navigator.userAgent)) {
+    return 'desktop';
+  }
+  return 'web';
+}
+
+function getPreferredAudioMimeType(): string | undefined {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return undefined;
+  }
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m));
 }
 
 export class MeetingAudioCaptureEngine {
@@ -18,13 +46,22 @@ export class MeetingAudioCaptureEngine {
   private micStream: MediaStream | null = null;
   private sysStream: MediaStream | null = null;
   private mediaRecorder: MediaRecorder | null = null;
+  private originalRecorder: MediaRecorder | null = null;
+  private interpretedRecorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
+  private originalChunks: Blob[] = [];
+  private interpretedChunks: Blob[] = [];
+  private dualTrackEnabled = false;
   private rafId: number | null = null;
   private paused = false;
   private callbacks: AudioCaptureCallbacks | null = null;
   private lowSignalFrames = 0;
 
-  async start(mode: AudioSourceMode, callbacks: AudioCaptureCallbacks): Promise<{
+  async start(
+    mode: AudioSourceMode,
+    callbacks: AudioCaptureCallbacks,
+    options?: { dualTrack?: boolean }
+  ): Promise<{
     ok: boolean;
     micDeviceName: string;
     systemAudioActive: boolean;
@@ -35,6 +72,9 @@ export class MeetingAudioCaptureEngine {
     this.callbacks = callbacks;
     this.paused = false;
     this.chunks = [];
+    this.originalChunks = [];
+    this.interpretedChunks = [];
+    this.dualTrackEnabled = Boolean(options?.dualTrack);
     this.lowSignalFrames = 0;
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices) {
@@ -50,9 +90,11 @@ export class MeetingAudioCaptureEngine {
     let systemAudioActive = false;
     let warning: string | undefined;
 
+    const isDesktop = detectDesktopRuntime() === 'desktop';
     try {
       const wantMic = mode === 'auto' || mode === 'mic' || mode === 'mic+system' || mode === 'hardware';
-      const wantSystem = mode === 'system' || mode === 'mic+system';
+      // Default to capturing both computer system audio and microphone whenever possible
+      const wantSystem = mode === 'system' || mode === 'mic+system' || mode === 'auto';
 
       if (wantMic) {
         try {
@@ -106,8 +148,15 @@ export class MeetingAudioCaptureEngine {
             video: true,
             audio: true,
           });
-          // Stop video track immediately if we only need audio
-          displayStream.getVideoTracks().forEach((vt) => vt.stop());
+          // Never retain screen video when only recording audio: stop and detach all video tracks immediately
+          displayStream.getVideoTracks().forEach((vt) => {
+            vt.stop();
+            try {
+              displayStream.removeTrack(vt);
+            } catch {
+              // ignore
+            }
+          });
           const sysAudioTracks = displayStream.getAudioTracks();
           if (sysAudioTracks.length > 0) {
             this.sysStream = new MediaStream(sysAudioTracks);
@@ -121,7 +170,9 @@ export class MeetingAudioCaptureEngine {
               });
             });
           } else {
-            warning = '所选窗口未包含音频轨，请在系统弹窗中勾选「共享音频」以仅采集会议声音（不录制画面）。';
+            warning = isDesktop
+              ? '未检测到系统音频输入，请检查桌面端系统音频授权（仅采集声音，不录制屏幕画面）。'
+              : '所选标签页/窗口未包含音频轨，请在浏览器弹窗中勾选「共享音频」（仅采集声音，不录制画面）。';
           }
         } catch {
           if (!this.micStream) {
@@ -129,10 +180,14 @@ export class MeetingAudioCaptureEngine {
               ok: false,
               micDeviceName: '不可用',
               systemAudioActive: false,
-              error: '未能获取会议软件音频权限。你仍可切换为「仅麦克风」继续记录；桌面端授权仅用于采集声音，不会录制屏幕画面。',
+              error: isDesktop
+                ? '未能获取系统音频权限。桌面端完成一次授权后可免重复弹窗；也可先使用「仅麦克风」继续记录。'
+                : '未能获取会议系统音频权限。你仍可切换为「仅麦克风」继续记录；浏览器授权仅用于采集声音，不会录制屏幕画面。',
             };
           }
-          warning = '系统音频未开启，当前仅使用麦克风记录（如需采集对方声音，可在音频设置中重新开启）。';
+          warning = isDesktop
+            ? '系统音频未开启，当前仅使用麦克风记录；完成桌面端系统授权后可避免重复弹窗。'
+            : '系统音频未开启，当前仅使用麦克风记录（按浏览器要求需手动勾选共享音频，不会录制屏幕画面）。';
         }
       } else if (wantSystem && !this.micStream) {
         return {
@@ -166,16 +221,43 @@ export class MeetingAudioCaptureEngine {
         sysSrc.connect(destination);
       }
 
-      // Real local recording via MediaRecorder
+      // Real local audio-only recording via MediaRecorder (never records screen video)
       try {
         if (typeof MediaRecorder !== 'undefined') {
-          this.mediaRecorder = new MediaRecorder(destination.stream);
+          const audioMime = getPreferredAudioMimeType();
+          const recorderOpts = audioMime ? { mimeType: audioMime } : undefined;
+          this.mediaRecorder = recorderOpts
+            ? new MediaRecorder(destination.stream, recorderOpts)
+            : new MediaRecorder(destination.stream);
           this.mediaRecorder.ondataavailable = (ev) => {
             if (ev.data && ev.data.size > 0) {
               this.chunks.push(ev.data);
             }
           };
           this.mediaRecorder.start(1000);
+
+          if (this.dualTrackEnabled) {
+            if (this.micStream && this.micStream.getAudioTracks().length > 0) {
+              this.originalRecorder = recorderOpts
+                ? new MediaRecorder(this.micStream, recorderOpts)
+                : new MediaRecorder(this.micStream);
+              this.originalRecorder.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) this.originalChunks.push(ev.data);
+              };
+              this.originalRecorder.start(1000);
+            }
+            if (this.sysStream && this.sysStream.getAudioTracks().length > 0) {
+              this.interpretedRecorder = recorderOpts
+                ? new MediaRecorder(this.sysStream, recorderOpts)
+                : new MediaRecorder(this.sysStream);
+              this.interpretedRecorder.ondataavailable = (ev) => {
+                if (ev.data && ev.data.size > 0) this.interpretedChunks.push(ev.data);
+              };
+              this.interpretedRecorder.start(1000);
+            } else if (!warning) {
+              warning = '当前仅获取到发言人原声轨；如需独立保存人工同传译音轨，请在音频采集时授权系统/译员独立音轨。';
+            }
+          }
         }
       } catch {
         // MediaRecorder optional fallback for unsupported codecs
@@ -267,25 +349,29 @@ export class MeetingAudioCaptureEngine {
 
   pause() {
     this.paused = true;
-    if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
-      try {
-        this.mediaRecorder.pause();
-      } catch {
-        // ignore
+    [this.mediaRecorder, this.originalRecorder, this.interpretedRecorder].forEach((rec) => {
+      if (rec && rec.state === 'recording') {
+        try {
+          rec.pause();
+        } catch {
+          // ignore
+        }
       }
-    }
+    });
     this.callbacks?.onLevel(0, new Array(8).fill(4));
   }
 
   resume() {
     this.paused = false;
-    if (this.mediaRecorder && this.mediaRecorder.state === 'paused') {
-      try {
-        this.mediaRecorder.resume();
-      } catch {
-        // ignore
+    [this.mediaRecorder, this.originalRecorder, this.interpretedRecorder].forEach((rec) => {
+      if (rec && rec.state === 'paused') {
+        try {
+          rec.resume();
+        } catch {
+          // ignore
+        }
       }
-    }
+    });
   }
 
   stop(): string | null {
@@ -294,13 +380,17 @@ export class MeetingAudioCaptureEngine {
       this.rafId = null;
     }
     let blobUrl: string | null = null;
-    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
-      try {
-        this.mediaRecorder.stop();
-      } catch {
-        // ignore
+    let originalBlobUrl: string | undefined;
+    let interpretedBlobUrl: string | undefined;
+    [this.mediaRecorder, this.originalRecorder, this.interpretedRecorder].forEach((rec) => {
+      if (rec && rec.state !== 'inactive') {
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
       }
-    }
+    });
     if (this.chunks.length > 0) {
       try {
         const blob = new Blob(this.chunks, { type: 'audio/webm' });
@@ -310,8 +400,49 @@ export class MeetingAudioCaptureEngine {
         // ignore
       }
     }
+    if (this.dualTrackEnabled) {
+      if (this.originalChunks.length > 0) {
+        try {
+          originalBlobUrl = URL.createObjectURL(new Blob(this.originalChunks, { type: 'audio/webm' }));
+        } catch {
+          // ignore
+        }
+      }
+      if (this.interpretedChunks.length > 0) {
+        try {
+          interpretedBlobUrl = URL.createObjectURL(new Blob(this.interpretedChunks, { type: 'audio/webm' }));
+        } catch {
+          // ignore
+        }
+      }
+      const status: 'both' | 'original-only' | 'unavailable' =
+        originalBlobUrl && interpretedBlobUrl
+          ? 'both'
+          : originalBlobUrl || interpretedBlobUrl
+          ? 'original-only'
+          : 'unavailable';
+      const note =
+        status === 'both'
+          ? '已分别保存发言人原声音轨与人工同传译音轨'
+          : originalBlobUrl
+          ? '仅获取到发言人原声轨；未能获取独立人工译音轨（可能缺少系统/译员音轨权限）'
+          : interpretedBlobUrl
+          ? '仅获取到人工同传译音轨；未能获取独立发言人原声轨'
+          : '当前浏览器环境未能保存独立音轨';
+      this.callbacks?.onDualTrackBlobs?.({
+        originalBlobUrl,
+        interpretedBlobUrl,
+        status,
+        note,
+      });
+    }
     this.mediaRecorder = null;
+    this.originalRecorder = null;
+    this.interpretedRecorder = null;
     this.chunks = [];
+    this.originalChunks = [];
+    this.interpretedChunks = [];
+    this.dualTrackEnabled = false;
 
     this.micStream?.getTracks().forEach((t) => t.stop());
     this.sysStream?.getTracks().forEach((t) => t.stop());

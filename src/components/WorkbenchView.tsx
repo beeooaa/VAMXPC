@@ -69,7 +69,7 @@ import { QuickRechargeModal } from './QuickRechargeModal';
 
 interface WorkbenchViewProps {
   rooms: InterpretationRoom[];
-  activeActorContext: 'org-a-host' | 'org-b-admin' | 'guest';
+  activeActorContext: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest';
   selectedRoomId: string;
   onSelectRoom: (id: string) => void;
   onUpdateRoom: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;
@@ -273,7 +273,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const [editName, setEditName] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editDefaultSubLang, setEditDefaultSubLang] = useState<string>('en');
-  const [editLangMode, setEditLangMode] = useState<'fixed' | 'multilingual' | 'bilingual'>('fixed');
+  const [editLangMode, setEditLangMode] = useState<
+    'transcribe-only' | 'fixed' | 'multilingual' | 'bilingual'
+  >('fixed');
   const [editFixedInputLang, setEditFixedInputLang] = useState<string>('en');
   const [editMultiLangs, setEditMultiLangs] = useState<string[]>(['zh', 'en', 'vi']);
   const [editBilingualA, setEditBilingualA] = useState<string>('zh');
@@ -1514,7 +1516,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 
     const nextName = editName.trim() || room.name;
     const nextActiveSub =
-      !effectiveHumanInterp && editLangMode === 'bilingual'
+      !effectiveHumanInterp && editLangMode === 'transcribe-only'
+        ? editFixedInputLang
+        : !effectiveHumanInterp && editLangMode === 'bilingual'
         ? editBilingualB
         : editDefaultSubLang || room.activeSubtitleLang || room.targetLang;
     const cleanPwd = pwdDraft.replace(/\D/g, '').slice(0, 4);
@@ -1528,13 +1532,17 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       notes: editNotes.trim(),
       sourceLang: effectiveHumanInterp
         ? prev.sourceLang
-        : editLangMode === 'fixed'
+        : editLangMode === 'transcribe-only' || editLangMode === 'fixed'
         ? toLang(editFixedInputLang, prev.sourceLang)
         : editLangMode === 'bilingual'
         ? toLang(editBilingualA, 'zh')
         : toLang(editMultiLangs[0] || 'zh', 'zh'),
       targetLang: effectiveHumanInterp ? prev.targetLang : toLang(nextActiveSub, 'en'),
       inputLanguageMode: effectiveHumanInterp ? 'fixed' : editLangMode,
+      aiVoiceBroadcastEnabled:
+        !effectiveHumanInterp && editLangMode === 'transcribe-only'
+          ? false
+          : prev.aiVoiceBroadcastEnabled,
       bilingualPair:
         !effectiveHumanInterp && editLangMode === 'bilingual'
           ? [editBilingualA, editBilingualB]
@@ -1543,7 +1551,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       subtitleLanguages: SUBTITLE_LANGUAGE_CATALOG.map((l) => l.code),
       supportedSpeakerLanguages: effectiveHumanInterp
         ? [prev.sourceLang]
-        : editLangMode === 'fixed'
+        : editLangMode === 'transcribe-only' || editLangMode === 'fixed'
         ? [editFixedInputLang]
         : editLangMode === 'bilingual'
         ? [editBilingualA, editBilingualB]
@@ -1561,15 +1569,26 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     } else {
       void handleSwitchSubtitleLang(nextActiveSub);
       setVoiceSpeechLang(
-        editLangMode === 'fixed' ? editFixedInputLang : editMultiLangs[0] || 'zh'
+        editLangMode === 'transcribe-only' || editLangMode === 'fixed'
+          ? editFixedInputLang
+          : editMultiLangs[0] || 'zh'
       );
     }
 
     setShowEditModal(false);
+    const modeAuditLabel = effectiveHumanInterp
+      ? '人工同传'
+      : editLangMode === 'transcribe-only'
+      ? '仅转写'
+      : editLangMode === 'fixed'
+      ? '固定语言翻译'
+      : editLangMode === 'bilingual'
+      ? '双语言互转'
+      : '多语言翻译';
     onRecordAudit(
       '建房与配置',
       nextName,
-      `更新会议配置：${effectiveHumanInterp ? '人工同传' : editLangMode} 模式，默认字幕 ${nextActiveSub}`
+      `更新会议配置：${modeAuditLabel} 模式，默认字幕 ${nextActiveSub}`
     );
     if (pwdChanged) {
       onRecordAudit(
@@ -3984,12 +4003,13 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       <div className="p-4 rounded-xl border border-slate-200 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-slate-900">翻译语言模式</span>
-                          <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px]">
+                          <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px] flex-wrap">
                             {(
                               [
-                                { id: 'fixed', label: '确定语种' },
-                                { id: 'multilingual', label: '多语言' },
+                                { id: 'transcribe-only', label: '仅转写' },
+                                { id: 'fixed', label: '固定语言翻译' },
                                 { id: 'bilingual', label: '双语言互转' },
+                                { id: 'multilingual', label: '多语言翻译' },
                               ] as const
                             ).map((tab) => (
                               <button
@@ -4007,6 +4027,30 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                             ))}
                           </div>
                         </div>
+
+                        {editLangMode === 'transcribe-only' && (
+                          <div className="space-y-2">
+                            <div className="max-w-xs">
+                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                发言识别语言
+                              </label>
+                              <select
+                                value={editFixedInputLang}
+                                onChange={(e) => setEditFixedInputLang(e.target.value)}
+                                className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600 cursor-pointer"
+                              >
+                                {SUBTITLE_LANGUAGE_CATALOG.map((lang) => (
+                                  <option key={lang.code} value={lang.code}>
+                                    {getCatalogLangLabel(lang.code, locale)}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                              仅识别并保留原文转写，不生成译文字幕与 AI 语音播报。已生成的历史原文和译文不会被清除。
+                            </p>
+                          </div>
+                        )}
 
                         {editLangMode === 'fixed' && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -4047,9 +4091,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 
                         {editLangMode === 'multilingual' && (
                           <div className="space-y-2.5">
-                            <div className="flex items-center justify-between text-[11px]">
+                            <div className="flex items-center justify-between text-[11px] gap-2 flex-wrap">
                               <span className="font-medium text-slate-700">
-                                会议语言（多选）：已选 {editMultiLangs.length} 种
+                                会议语言（多选，数量以服务能力为准）：已选 {editMultiLangs.length} 种
                               </span>
                               <span className="text-slate-500">输出语言由听众端决定</span>
                             </div>
@@ -4438,7 +4482,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                                   onClick={() => handleSetMemberRole(m.id, 'none')}
                                   className="h-7 px-2.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:border-rose-200 hover:text-rose-700 rounded-md whitespace-nowrap"
                                 >
-                                  取消角色
+                                  {m.role === '发言人' ? '收回发言权' : '取消角色'}
                                 </button>
                               </>
                             ) : m.role !== '主持人' ? (

@@ -289,6 +289,7 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({
                         onClick={() => {
                           if (rec.kind === 'note') onOpenNote(rec.id);
                           else if (rec.kind === 'room') onOpenWorkbenchArchive(rec.id);
+                          else if (rec.rawMedia && onOpenMediaInAiNotes) onOpenMediaInAiNotes(rec.rawMedia);
                           else if (onOpenMediaItem) onOpenMediaItem(rec.id);
                           else onOpenMediaAssistant();
                         }}
@@ -311,7 +312,7 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({
                             </span>
                             {rec.kind === 'media' && linkedNoteIds?.[rec.id] && (
                               <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                已关联AI笔记
+                                已同步
                               </span>
                             )}
                           </div>
@@ -327,25 +328,14 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({
                         </div>
                       </button>
 
-                      {rec.kind === 'media' && rec.rawMedia && (
+                      {rec.kind === 'media' && rec.rawMedia && onOpenMediaInAiNotes && (
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {onOpenMediaInAiNotes && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenMediaInAiNotes(rec.rawMedia!)}
-                              className="h-7 px-2.5 rounded-lg bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] text-[11px] font-medium whitespace-nowrap transition-colors"
-                            >
-                              {linkedNoteIds?.[rec.id] ? '打开AI笔记' : '用 AI 笔记打开'}
-                            </button>
-                          )}
                           <button
                             type="button"
-                            onClick={() =>
-                              onOpenMediaItem ? onOpenMediaItem(rec.id) : onOpenMediaAssistant()
-                            }
-                            className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-[11px] font-medium whitespace-nowrap transition-colors"
+                            onClick={() => onOpenMediaInAiNotes(rec.rawMedia!)}
+                            className="h-7 px-2.5 rounded-lg bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] text-[11px] font-medium whitespace-nowrap transition-colors"
                           >
-                            音视频详情
+                            打开详情
                           </button>
                         </div>
                       )}

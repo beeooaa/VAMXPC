@@ -68,8 +68,8 @@ interface VamxSidebarProps {
   selectedMediaFolderId?: string;
   onSelectMediaFolder?: (folderId: string) => void;
   onAddMediaFolder?: (name: string, meta?: { description?: string; icon?: string }) => void;
-  activeActorContext: 'org-a-host' | 'org-b-admin' | 'guest';
-  onChangeActorContext: (ctx: 'org-a-host' | 'org-b-admin' | 'guest') => void;
+  activeActorContext: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest';
+  onChangeActorContext: (ctx: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest') => void;
   currentOrgId: OrgId;
   quota: QuotaState;
   billingConfig?: BillingConfig;
@@ -224,19 +224,31 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
     setMobileOpen(false);
   };
 
-  // Guest minimal bar
-  if (activeActorContext === 'guest') {
+  // Guest / Interpreter minimal bar
+  if (activeActorContext === 'guest' || activeActorContext === 'interpreter') {
+    const isInterpreterView = activeActorContext === 'interpreter';
     return (
       <header className="sticky top-0 z-30 h-12 bg-white/95 backdrop-blur-xs border-b border-slate-200/80 px-5 flex items-center justify-between">
-        <img
-          src="/assets/aistudio/image_2b016d2a.png"
-          alt="VAMX"
-          className="h-6 w-auto object-contain select-none"
-        />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="/assets/aistudio/image_2b016d2a.png"
+            alt="VAMX"
+            className="h-6 w-auto object-contain select-none"
+          />
+          <span
+            className={`text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${
+              isInterpreterView
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                : 'bg-slate-100 text-slate-600 border-slate-200/80'
+            }`}
+          >
+            {isInterpreterView ? '翻译员视角' : '听众视角'}
+          </span>
+        </div>
         <button
           type="button"
           onClick={() => onChangeActorContext('org-a-host')}
-          className="h-8 px-3 text-xs font-medium text-[#2563EB] bg-[#EEF4FF] hover:bg-blue-100/80 rounded-lg transition-colors"
+          className="h-8 px-3 text-xs font-medium text-[#2563EB] bg-[#EEF4FF] hover:bg-blue-100/80 rounded-lg transition-colors shrink-0"
         >
           返回主持人工作台
         </button>
@@ -967,7 +979,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 </button>
 
                 <p className="text-[10.5px] text-slate-400 leading-relaxed">
-                  不发送会前日程提醒；桌面客户端在检测到腾讯会议、Zoom、Teams、飞书等音视频会议或麦克风占用时，右上角自动询问是否启用 VAMX 记笔记（绝不自动启动录音）。
+                  桌面客户端检测到腾讯会议、Zoom、Teams、飞书等会议活动时自动弹出提醒（正在录音时不重复提醒，点击后进入统一记录页且不自动启动录音）。网页端暂不强制检测其他软件。
                 </p>
               </div>
             )}
@@ -1392,6 +1404,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 [
                   { id: 'org-a-host', label: t.header.actorOrgA },
                   { id: 'org-b-admin', label: t.header.actorOrgB },
+                  { id: 'interpreter', label: t.header.actorInterpreter },
                   { id: 'guest', label: t.header.actorGuest },
                 ] as const
               ).map((opt) => (

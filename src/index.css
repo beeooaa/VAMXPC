@@ -59,6 +59,65 @@
   }
 }
 
+@keyframes vamx-wave {
+  0%, 100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes vamx-ring {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes vamx-float-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vamx-pill-down {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.vamx-wave-bar {
+  transform-origin: center;
+  animation: vamx-wave 1.15s ease-in-out infinite;
+}
+
+.vamx-status-ring {
+  animation: vamx-ring 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.vamx-float-in {
+  animation: vamx-float-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vamx-pill-down {
+  animation: vamx-pill-down 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

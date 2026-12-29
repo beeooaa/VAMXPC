@@ -20,6 +20,7 @@ import {
 import { MeetingNoteRecord } from '../../types/meetingNotes';
 import { InterpretationRoom, UtteranceSegment } from '../../types/vamx';
 import { getRecordLangLabel } from '../../utils/meetingDraft';
+import { buildRoomJoinUrl, QrCodeDisplay } from '../QrCodeDisplay';
 import {
   approveSpeakerRequestInRoom,
   endRemoteSpeakerInRoom,
@@ -105,31 +106,13 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
   if (!isOpen) return null;
 
   const joinUrl = linkedRoom
-    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/?join=${encodeURIComponent(
-        linkedRoom.inviteCode
-      )}&room=${encodeURIComponent(linkedRoom.id)}`
-    : '';
-
-  const qrImgUrl = joinUrl
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=10&data=${encodeURIComponent(
-        joinUrl
-      )}`
+    ? buildRoomJoinUrl(linkedRoom.inviteCode, linkedRoom.id)
     : '';
 
   const handleCopy = (key: string, value: string) => {
     navigator.clipboard?.writeText(value).catch(() => {});
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1500);
-  };
-
-  const handleDownloadQr = () => {
-    if (!qrImgUrl) return;
-    const a = document.createElement('a');
-    a.href = qrImgUrl;
-    a.download = `${(note.title || 'VAMX_协作会议').replace(/\s+/g, '_')}_二维码.png`;
-    a.target = '_blank';
-    a.rel = 'noreferrer';
-    a.click();
   };
 
   const isClosedEntry = Boolean(linkedRoom?.status === '已结束' || linkedRoom?.entryOpen === false);
@@ -534,19 +517,30 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                   </div>
                 )}
 
-                {linkedRoom.status !== '已结束' && qrImgUrl && (
-                  <div className="flex items-center gap-3 pt-1">
-                    <img
-                      src={qrImgUrl}
-                      alt="参会二维码"
-                      className="w-24 h-24 rounded-xl border border-slate-200 bg-white p-1 shrink-0"
-                    />
-                    <div className="flex-1 min-w-0 space-y-2">
-                      <div className="text-[11px] text-slate-500">
-                        入会码：
-                        <span className="font-mono font-semibold text-slate-900 ml-1">
-                          {linkedRoom.inviteCode}
-                        </span>
+                {linkedRoom.status !== '已结束' && joinUrl && (
+                  <div className="flex items-start gap-3 pt-1">
+                    <div className="shrink-0">
+                      <QrCodeDisplay
+                        value={joinUrl}
+                        size={104}
+                        downloadFilename={`${(note.title || 'VAMX_协作会议').replace(/\s+/g, '_')}_二维码.png`}
+                        downloadLabel="保存二维码"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0 space-y-2 pt-0.5">
+                      <div className="space-y-1 text-[11px] text-slate-600">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500">入场码</span>
+                          <span className="font-mono font-semibold text-slate-900">
+                            {linkedRoom.inviteCode}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-500">访问密码</span>
+                          <span className="font-mono font-semibold text-slate-900">
+                            {linkedRoom.viewerPassword || '未设置（免密）'}
+                          </span>
+                        </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         <button
@@ -571,16 +565,22 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                           ) : (
                             <Copy className="w-3 h-3" />
                           )}
-                          复制入会码
+                          复制入场码
                         </button>
-                        <button
-                          type="button"
-                          onClick={handleDownloadQr}
-                          className="h-7 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1 font-medium"
-                        >
-                          <Download className="w-3 h-3" />
-                          保存二维码
-                        </button>
+                        {linkedRoom.viewerPassword && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy('pwd', linkedRoom.viewerPassword || '')}
+                            className="h-7 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1 font-medium"
+                          >
+                            {copiedKey === 'pwd' ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Lock className="w-3 h-3" />
+                            )}
+                            复制密码
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -783,7 +783,51 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                           <div className="text-[11px] text-slate-400">{p.role}</div>
                         </div>
                         {p.role !== '主持人' && (
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                            {p.role === '听众' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateRoom(linkedRoom.id, (prev) => ({
+                                    ...prev,
+                                    activeSpeakerId: p.id,
+                                    members: (prev.members || []).map((x) =>
+                                      x.id === p.id ? { ...x, role: '发言人' as const, micReady: true } : x
+                                    ),
+                                    updatedAt: Date.now(),
+                                  }))
+                                }
+                                className="h-6 px-2 rounded bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] text-[10.5px] font-medium whitespace-nowrap"
+                              >
+                                分配发言权
+                              </button>
+                            )}
+                            {p.role === '发言人' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateRoom(linkedRoom.id, (prev) => ({
+                                    ...prev,
+                                    activeSpeakerId:
+                                      prev.activeSpeakerId === p.id
+                                        ? prev.members.find((x) => x.role === '主持人')?.id || ''
+                                        : prev.activeSpeakerId,
+                                    members: (prev.members || []).map((x) =>
+                                      x.id === p.id ? { ...x, role: '听众' as const, micReady: false } : x
+                                    ),
+                                    speakerRequests: (prev.speakerRequests || []).map((r) =>
+                                      r.memberId === p.id && r.status === 'approved'
+                                        ? { ...r, status: 'ended' as const }
+                                        : r
+                                    ),
+                                    updatedAt: Date.now(),
+                                  }))
+                                }
+                                className="h-6 px-2 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80 text-[10.5px] font-medium whitespace-nowrap"
+                              >
+                                收回发言权
+                              </button>
+                            )}
                             <select
                               value={p.role}
                               onChange={(e) => {
@@ -813,8 +857,8 @@ export const RecordCollaborationDrawer: React.FC<RecordCollaborationDrawerProps>
                               className="h-6 px-1.5 rounded border border-slate-200 bg-slate-50 text-[11px]"
                             >
                               <option value="发言人">发言人</option>
-                              <option value="主译员">主译员</option>
-                              <option value="替补译员">替补译员</option>
+                              <option value="主译员">人工译员（主）</option>
+                              <option value="替补译员">人工译员（替补）</option>
                               <option value="听众">听众</option>
                             </select>
                             <button

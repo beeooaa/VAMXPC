@@ -57,10 +57,11 @@ export function getSpeechLocaleForLang(code: string): string {
   return SUBTITLE_LANGUAGE_CATALOG.find((l) => l.code === code)?.speechLocale || 'zh-CN';
 }
 
-export type NormalizedRoomLangMode = 'fixed' | 'multilingual' | 'bilingual';
+export type NormalizedRoomLangMode = 'transcribe-only' | 'fixed' | 'multilingual' | 'bilingual';
 
 export function normalizeRoomLanguageMode(room: InterpretationRoom): NormalizedRoomLangMode {
   if (room.humanInterpretationEnabled) return 'fixed';
+  if (room.inputLanguageMode === 'transcribe-only') return 'transcribe-only';
   if (room.inputLanguageMode === 'bilingual') return 'bilingual';
   if (room.inputLanguageMode === 'multilingual' || room.inputLanguageMode === 'auto') {
     return 'multilingual';
@@ -114,6 +115,10 @@ export function formatRoomLanguageSummary(
   uiLocale: 'zh' | 'en' | 'vi' = 'zh'
 ): string {
   const mode = normalizeRoomLanguageMode(room);
+  if (mode === 'transcribe-only') {
+    const src = getRoomFixedInputLang(room);
+    return `仅转写(${getCatalogLangLabel(src, uiLocale)})`;
+  }
   if (mode === 'bilingual') {
     const [a, b] = getRoomBilingualPair(room);
     return `${getCatalogLangLabel(a, uiLocale)} ↔ ${getCatalogLangLabel(b, uiLocale)}`;

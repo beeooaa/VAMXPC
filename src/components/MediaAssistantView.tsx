@@ -50,7 +50,6 @@ import { MediaFolder, MediaTranscriptItem } from '../types/vamx';
 import { isBlankMeetingRecord } from '../utils/meetingDraft';
 import { FolderIcon } from './FolderIcon';
 import {
-  MediaDetailWorkspace,
   PlatformGlyph,
   detectMediaPlatform,
 } from './MediaDetailWorkspace';
@@ -280,7 +279,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const [importFileName, setImportFileName] = useState('跨国项目周例会录音.mp3');
   const [importUrl, setImportUrl] = useState('');
   const [importDurationSec, setImportDurationSec] = useState<number>(325);
-  const [importFolderId, setImportFolderId] = useState<string>('folder-product');
+  const [importFolderId, setImportFolderId] = useState<string>('folder-all');
   const [importLinkLang, setImportLinkLang] = useState<string>('auto');
   const [importDiarize, setImportDiarize] = useState<boolean>(true);
   const [importDownloadComments, setImportDownloadComments] = useState<boolean>(false);
@@ -381,11 +380,16 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
   useEffect(() => {
     if (initialSelectedItemId) {
-      setActiveDetailId(initialSelectedItemId);
-      setDetailTab('transcript');
+      const target = items.find((it) => it.id === initialSelectedItemId);
+      if (target && onOpenInAiNotes) {
+        onOpenInAiNotes(target);
+      } else {
+        setActiveDetailId(initialSelectedItemId);
+        setDetailTab('transcript');
+      }
       onConsumeInitialItem?.();
     }
-  }, [initialSelectedItemId, onConsumeInitialItem]);
+  }, [initialSelectedItemId, items, onOpenInAiNotes, onConsumeInitialItem]);
 
   useEffect(() => {
     if (pendingImportType) {
@@ -440,10 +444,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       'folder-all': visibleItems.length + unifiedMeetingOnlyNotes.length,
     };
     visibleItems.forEach((it) => {
-      map[it.folderId] = (map[it.folderId] || 0) + 1;
+      if (it.folderId && it.folderId !== 'folder-all') {
+        map[it.folderId] = (map[it.folderId] || 0) + 1;
+      }
     });
     unifiedMeetingOnlyNotes.forEach((n) => {
-      map[n.folderId] = (map[n.folderId] || 0) + 1;
+      if (n.folderId && n.folderId !== 'folder-all') {
+        map[n.folderId] = (map[n.folderId] || 0) + 1;
+      }
     });
     return map;
   }, [visibleItems, unifiedMeetingOnlyNotes]);
@@ -763,7 +771,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     setRecMinimized(false);
     setImportError(null);
     setImportModalType(type);
-    setImportFolderId(selectedFolderId === 'folder-all' ? 'folder-product' : selectedFolderId);
+    setImportFolderId(selectedFolderId || 'folder-all');
     if (type === 'local') {
       setImportFileName('');
       setImportUrl('');
@@ -1019,28 +1027,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
   return (
     <div className="min-h-screen flex flex-col relative bg-[#F7F9FC]">
-      {/* Either spacious 2-Pane Detail Workspace OR Grid/List Overview */}
-      {activeItem && resolvedDetail ? (
-        <MediaDetailWorkspace
-          item={activeItem}
-          folders={folders}
-          items={filteredItems}
-          templates={templates}
-          resolvedDetail={resolvedDetail}
-          folderName={folderNameMap[activeItem.folderId] || selectedFolder?.name || '全部文件'}
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          onBack={() => setActiveDetailId(null)}
-          onSelectItem={(id) => setActiveDetailId(id)}
-          onUpdateItem={onUpdateMediaItem}
-          onCreateCustomTemplate={(tpl) => onCreateCustomTemplate?.(tpl)}
-          onUpdateCustomTemplate={onUpdateCustomTemplate}
-          onDeleteCustomTemplate={onDeleteCustomTemplate}
-          onOpenInAiNotes={onOpenInAiNotes}
-          onStartAiRecordingInFolder={onStartAiRecordingInFolder}
-          isLinked={Boolean(linkedNoteIds?.[activeItem.id] || activeItem.linkedNoteId)}
-        />
-      ) : (
+      {/* Unified Grid/List Overview — clicking any file opens the single unified MeetingDetailView */}
+      {true && (
         /* Overview Grid / List Mode */
         <main className="flex-1 flex flex-col min-w-0">
           {/* Clean Top Bar */}
@@ -1658,7 +1646,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                             >
                               <FileText className="w-3.5 h-3.5 text-slate-400" />
-                              打开 AI 笔记
+                              打开详情
                             </button>
                           )}
                           {entry.kind === 'media' && (
@@ -1734,7 +1722,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               <>
                                 <span className="text-slate-300 shrink-0">·</span>
                                 <span className="truncate min-w-0">
-                                  {folderNameMap[note.folderId] || '会议记录'}
+                                  {note.folderId === 'folder-all'
+                                    ? '未归类'
+                                    : folderNameMap[note.folderId] || '未归类'}
                                 </span>
                               </>
                             ) : (
@@ -1808,8 +1798,12 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   <div
                     key={entryKey}
                     onClick={() => {
-                      setActiveDetailId(item.id);
-                      setDetailTab('transcript');
+                      if (onOpenInAiNotes) {
+                        onOpenInAiNotes(item);
+                      } else {
+                        setActiveDetailId(item.id);
+                        setDetailTab('transcript');
+                      }
                     }}
                     className={`relative text-left bg-white rounded-xl border p-4 flex flex-col justify-between gap-3 transition-shadow duration-150 h-[216px] cursor-pointer group ${
                       isMenuOpen ? 'z-30' : ''
@@ -1838,7 +1832,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             <>
                               <span className="text-slate-300 shrink-0">·</span>
                               <span className="truncate min-w-0">
-                                {folderNameMap[item.folderId] || '全部'}
+                                {item.folderId === 'folder-all'
+                                  ? '未归类'
+                                  : folderNameMap[item.folderId] || '未归类'}
                               </span>
                             </>
                           ) : (
@@ -1988,7 +1984,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 className="w-full px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                               >
                                 <FileText className="w-3.5 h-3.5 text-slate-400" />
-                                打开 AI 笔记
+                                打开详情
                               </button>
                             )}
                             {entry.kind === 'media' && onAskInVamx && (
@@ -2073,7 +2069,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               </div>
                               {selectedFolder?.id === 'folder-all' && (
                                 <div className="text-[11px] text-slate-400">
-                                  {folderNameMap[note.folderId] || '会议记录'}
+                                  {note.folderId === 'folder-all'
+                                    ? '未归类'
+                                    : folderNameMap[note.folderId] || '未归类'}
                                 </div>
                               )}
                             </div>
@@ -2133,8 +2131,12 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         key={entryKey}
                         onClick={() => {
                           if (renamingId === item.id) return;
-                          setActiveDetailId(item.id);
-                          setDetailTab('transcript');
+                          if (onOpenInAiNotes) {
+                            onOpenInAiNotes(item);
+                          } else {
+                            setActiveDetailId(item.id);
+                            setDetailTab('transcript');
+                          }
                         }}
                         className={`cursor-pointer group ${
                           isSelected ? 'bg-[#EEF4FF]/50' : 'hover:bg-slate-50/80'
@@ -2192,7 +2194,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               {(selectedFolder?.id === 'folder-all' || displayMeta.rawFileHint) && (
                                 <div className="text-[11px] text-slate-400 flex items-center gap-1.5 truncate max-w-[560px]">
                                   {selectedFolder?.id === 'folder-all' && (
-                                    <span>{folderNameMap[item.folderId] || '全部'}</span>
+                                    <span>
+                                      {item.folderId === 'folder-all'
+                                        ? '未归类'
+                                        : folderNameMap[item.folderId] || '未归类'}
+                                    </span>
                                   )}
                                   {selectedFolder?.id === 'folder-all' && displayMeta.rawFileHint && (
                                     <span className="text-slate-300">·</span>

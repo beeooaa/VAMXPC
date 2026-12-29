@@ -61,6 +61,7 @@ interface AudienceExperienceViewProps {
   requestedJoinCode?: string | null;
   requestedSpeakerName?: string | null;
   previewAsSpeaker?: boolean;
+  previewAsInterpreter?: boolean;
   joinNotFoundCode?: string | null;
   onRetryJoinLookup?: (code: string) => Promise<boolean> | void;
 }
@@ -103,6 +104,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   requestedJoinCode = null,
   requestedSpeakerName = null,
   previewAsSpeaker = false,
+  previewAsInterpreter = false,
   joinNotFoundCode = null,
   onRetryJoinLookup,
 }) => {
@@ -193,6 +195,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   const [remoteSpeechText, setRemoteSpeechText] = useState('');
   const [remoteMicError, setRemoteMicError] = useState<string | null>(null);
   const [isSendingRemoteUtterance, setIsSendingRemoteUtterance] = useState(false);
+  const [interpreterMicOn, setInterpreterMicOn] = useState(false);
   const remoteSpeechRecRef = useRef<{ start: () => void; stop: () => void } | null>(null);
   const remoteMediaStreamRef = useRef<MediaStream | null>(null);
   const remoteMicContinueRef = useRef(false);
@@ -624,15 +627,65 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       (req.status === 'pending' || req.status === 'approved')
   );
 
+  const currentGuestMember = currentGuestId
+    ? room.members.find((m) => m.id === currentGuestId)
+    : undefined;
+  const currentParticipantRole: RoleType =
+    currentGuestMember?.role ||
+    (previewAsInterpreter ? '主译员' : previewAsSpeaker ? '发言人' : '听众');
+  const isInterpreterParticipant =
+    currentParticipantRole === '主译员' || currentParticipantRole === '替补译员';
+  const isPrimaryInterpreterParticipant = currentParticipantRole === '主译员';
+  const isHostParticipant = currentParticipantRole === '主持人';
+
   const isApprovedSpeaker =
-    previewAsSpeaker ||
-    (Boolean(currentGuestId) && room.activeSpeakerId === currentGuestId) ||
-    myActiveSpeakRequest?.status === 'approved' ||
-    Boolean(
-      requestedSpeakerName &&
-        room.members.some((m) => m.name === requestedSpeakerName && m.role === '发言人')
-    );
-  const isPendingSpeakRequest = !isApprovedSpeaker && myActiveSpeakRequest?.status === 'pending';
+    !isInterpreterParticipant &&
+    (previewAsSpeaker ||
+      currentParticipantRole === '发言人' ||
+      (Boolean(currentGuestId) && room.activeSpeakerId === currentGuestId) ||
+      myActiveSpeakRequest?.status === 'approved' ||
+      Boolean(
+        requestedSpeakerName &&
+          room.members.some((m) => m.name === requestedSpeakerName && m.role === '发言人')
+      ));
+  const isPendingSpeakRequest =
+    !isInterpreterParticipant && !isApprovedSpeaker && myActiveSpeakRequest?.status === 'pending';
+
+  // Interpreters default to listening to speaker original audio
+  useEffect(() => {
+    if (isInterpreterParticipant) {
+      setListenMode('original');
+    } else if (room.humanInterpretationEnabled) {
+      setListenMode('interpreted');
+    } else if (room.aiVoiceBroadcastEnabled) {
+      setListenMode('interpreted');
+    } else {
+      setListenMode('original');
+    }
+  }, [room.id, room.humanInterpretationEnabled, room.aiVoiceBroadcastEnabled, isInterpreterParticipant]);
+
+  const handleToggleInterpreterMic = () => {
+    if (!isPrimaryInterpreterParticipant) return;
+    if (room.status === '已结束' || room.status === '可审阅' || room.status === '已发布') {
+      setRecoveryLog('会议已结束，无法开启译员麦克风');
+      return;
+    }
+    const next = !interpreterMicOn;
+    setInterpreterMicOn(next);
+    if (next) {
+      audioEngine.playTestTone('interpreter', 0.16);
+      setRecoveryLog('译员麦克风已开启，正在向听众广播人工同传译音');
+    } else {
+      audioEngine.stopAllTones();
+      setRecoveryLog('译员麦克风已关闭');
+    }
+    onUpdateRoom(room.id, (prev) => ({
+      ...prev,
+      members: prev.members.map((m) =>
+        m.id === currentGuestId ? { ...m, micReady: next } : m
+      ),
+    }));
+  };
 
   const handleRequestToSpeak = () => {
     if (!isJoined || isPendingSpeakRequest || isApprovedSpeaker) return;
@@ -1201,7 +1254,25 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               {statusName(room.status)}
             </span>
             <span aria-hidden="true">·</span>
-            <span>{isApprovedSpeaker ? '已获发言权' : '只读收听'}</span>
+            <span
+              className={
+                isInterpreterParticipant
+                  ? 'text-emerald-700 font-medium'
+                  : isApprovedSpeaker
+                  ? 'text-[#2563EB] font-medium'
+                  : ''
+              }
+            >
+              {isHostParticipant
+                ? '主持人'
+                : isPrimaryInterpreterParticipant
+                ? '人工译员（主）'
+                : currentParticipantRole === '替补译员'
+                ? '人工译员（替补）'
+                : isApprovedSpeaker
+                ? '发言人'
+                : '听众'}
+            </span>
           </div>
         </div>
 
@@ -1408,65 +1479,53 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
             </div>
 
             {room.humanInterpretationEnabled ? (
-              <>
-                <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100/80 rounded-lg">
-                  {[
-                    { id: 'interpreted', label: `${t.audience.modeInterpreted} (${room.targetLang})` },
-                    { id: 'original', label: `${t.audience.modeOriginal} (${room.sourceLang})` },
-                    { id: 'mixed', label: t.audience.modeMixed },
-                  ].map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleModeSwitch(m.id as ListenMode)}
-                      className={`h-8 text-xs font-medium rounded-md transition-colors truncate px-1.5 ${
-                        listenMode === m.id
-                          ? 'bg-white text-[#2563EB] shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                {listenMode === 'mixed' ? (
-                  <div className="grid grid-cols-2 gap-4 pt-1">
-                    <div>
-                      <div className="flex justify-between text-[11px] text-slate-500 mb-1">
-                        <span>{t.audience.origVol}</span>
-                        <span className="font-mono">{originalVolume}%</span>
+              isInterpreterParticipant ? (
+                <div className="space-y-2.5">
+                  <div className="px-3 py-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-emerald-900">
+                        {isPrimaryInterpreterParticipant ? '译员席 · 发言人原声监听中' : '替补译员 · 监听待命中'}
                       </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={originalVolume}
-                        onChange={(e) => setOriginalVolume(Number(e.target.value))}
-                        className="w-full accent-[#2563EB]"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-[11px] text-slate-500 mb-1">
-                        <span>{t.audience.interpVol}</span>
-                        <span className="font-mono">{interpretedVolume}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={interpretedVolume}
-                        onChange={(e) => setInterpretedVolume(Number(e.target.value))}
-                        className="w-full accent-[#2563EB]"
-                      />
+                      <p className="text-[11px] text-emerald-700/90 mt-0.5">
+                        无需反复申请发言；您可直接开关麦克风广播人工译音，同时查看原文与 AI 参考译文。
+                      </p>
                     </div>
                   </div>
-                ) : (
-                  <div className="pt-1">
+                  <div className="flex items-center gap-2">
+                    {isPrimaryInterpreterParticipant ? (
+                      <button
+                        type="button"
+                        onClick={handleToggleInterpreterMic}
+                        className={`flex-1 h-10 px-4 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-2 transition-colors ${
+                          interpreterMicOn
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                        }`}
+                      >
+                        {interpreterMicOn ? (
+                          <>
+                            <Mic className="w-4 h-4 animate-pulse" />
+                            译员麦克风已开启 · 点击关闭
+                          </>
+                        ) : (
+                          <>
+                            <MicOff className="w-4 h-4" />
+                            译员麦克风已关闭 · 点击开启
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <div className="flex-1 h-10 px-3 text-xs font-medium rounded-lg bg-slate-100 text-slate-500 inline-flex items-center justify-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5" />
+                        仅主译员可开麦广播，等待主持人交接
+                      </div>
+                    )}
+                  </div>
+                  <div>
                     <div className="flex justify-between text-[11px] text-slate-500 mb-1">
                       <span className="inline-flex items-center gap-1">
                         <Volume2 className="w-3.5 h-3.5 text-slate-400" />
-                        收听音量（{listenMode === 'interpreted' ? '译音轨' : '原声轨'}）
+                        收听音量（发言人原声）
                       </span>
                       <span className="font-mono">{masterVolume}%</span>
                     </div>
@@ -1479,14 +1538,88 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                       className="w-full accent-[#2563EB]"
                     />
                   </div>
-                )}
-              </>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100/80 rounded-lg">
+                    {[
+                      { id: 'interpreted', label: `人工同传译音 (${room.targetLang})` },
+                      { id: 'original', label: `发言人原声 (${room.sourceLang})` },
+                      { id: 'mixed', label: '原声+译音混听' },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => handleModeSwitch(m.id as ListenMode)}
+                        className={`h-8 text-xs font-medium rounded-md transition-colors truncate px-1.5 ${
+                          listenMode === m.id
+                            ? 'bg-white text-[#2563EB] shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {listenMode === 'mixed' ? (
+                    <div className="grid grid-cols-2 gap-4 pt-1">
+                      <div>
+                        <div className="flex justify-between text-[11px] text-slate-500 mb-1">
+                          <span>发言人原声音量</span>
+                          <span className="font-mono">{originalVolume}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={originalVolume}
+                          onChange={(e) => setOriginalVolume(Number(e.target.value))}
+                          className="w-full accent-[#2563EB]"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[11px] text-slate-500 mb-1">
+                          <span>人工同传译音音量</span>
+                          <span className="font-mono">{interpretedVolume}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={interpretedVolume}
+                          onChange={(e) => setInterpretedVolume(Number(e.target.value))}
+                          className="w-full accent-emerald-600"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pt-1">
+                      <div className="flex justify-between text-[11px] text-slate-500 mb-1">
+                        <span className="inline-flex items-center gap-1">
+                          <Volume2 className="w-3.5 h-3.5 text-slate-400" />
+                          收听音量（{listenMode === 'interpreted' ? '人工同传译音' : '发言人原声'}）
+                        </span>
+                        <span className="font-mono">{masterVolume}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={masterVolume}
+                        onChange={(e) => setMasterVolume(Number(e.target.value))}
+                        className="w-full accent-[#2563EB]"
+                      />
+                    </div>
+                  )}
+                </>
+              )
             ) : room.aiVoiceBroadcastEnabled ? (
               <div className="space-y-2">
                 <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100/80 rounded-lg">
                   {[
-                    { id: 'interpreted', label: `AI 译音广播 (${activeAudienceSubLabel})` },
-                    { id: 'original', label: `会议原声 (${room.sourceLang})` },
+                    { id: 'interpreted', label: `AI 语音播报 (${activeAudienceSubLabel})` },
+                    { id: 'original', label: `发言人原声 (${room.sourceLang})` },
                   ].map((m) => (
                     <button
                       key={m.id}
@@ -1506,7 +1639,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                   <div className="flex justify-between text-[11px] text-slate-500 mb-1">
                     <span className="inline-flex items-center gap-1">
                       <Volume2 className="w-3.5 h-3.5 text-slate-400" />
-                      收听音量（{listenMode === 'interpreted' ? 'AI 译音广播' : '会议原声'}）
+                      收听音量（{listenMode === 'interpreted' ? 'AI 语音播报' : '发言人原声'}）
                     </span>
                     <span className="font-mono">{masterVolume}%</span>
                   </div>
@@ -1523,14 +1656,16 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
             ) : (
               <div className="space-y-2">
                 <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between text-[11px] text-slate-600">
-                  <span>AI 字幕翻译 · 会议原声直出</span>
-                  <span className="text-slate-400">未开启译音广播</span>
+                  <span>当前收听：发言人原声</span>
+                  <span className="text-slate-400">
+                    {roomLangMode === 'transcribe-only' ? '仅转写模式' : '未开启译音播报服务'}
+                  </span>
                 </div>
                 <div>
                   <div className="flex justify-between text-[11px] text-slate-500 mb-1">
                     <span className="inline-flex items-center gap-1">
                       <Volume2 className="w-3.5 h-3.5 text-slate-400" />
-                      收听音量
+                      发言人原声音量
                     </span>
                     <span className="font-mono">{masterVolume}%</span>
                   </div>
@@ -1546,8 +1681,8 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               </div>
             )}
 
-            {/* Remote Speaking Request & Approved Mic Control (PRD V1.2 P0) */}
-            {isJoined && (
+            {/* Remote Speaking Request & Approved Mic Control (hidden for interpreters who control mic directly) */}
+            {isJoined && !isInterpreterParticipant && (
               <div
                 className={`p-3.5 rounded-xl border space-y-2.5 ${
                   isApprovedSpeaker
@@ -1782,42 +1917,80 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                 <div className="divide-y divide-slate-100 max-h-[280px] overflow-y-auto pr-1">
                   {room.utterances
                     .filter((u) => showDrafts || u.status === 'confirmed')
-                    .map((u) => (
-                      <div key={u.id} className="py-3 space-y-1">
-                        <div className="text-[11px] font-mono text-slate-400">
-                          {u.timeLabel} ·{' '}
-                          {selectedAudienceSubLang === '__mutual__' && u.targetLang
-                            ? getCatalogLangLabel(u.targetLang, locale)
-                            : activeAudienceSubLabel}
+                    .map((u) => {
+                      const isHumanUtt = Boolean(
+                        room.humanInterpretationEnabled &&
+                          u.interpreterName &&
+                          !u.interpreterName.includes('AI') &&
+                          u.interpreterName !== '待指派'
+                      );
+                      return (
+                      <div key={u.id} className="py-3 space-y-1.5">
+                        <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 flex-wrap">
+                          <span>{u.timeLabel}</span>
+                          <span>·</span>
+                          <span>{u.speakerRole}</span>
+                          <span>·</span>
+                          <span>
+                            {selectedAudienceSubLang === '__mutual__' && u.targetLang
+                              ? getCatalogLangLabel(u.targetLang, locale)
+                              : activeAudienceSubLabel}
+                          </span>
                         </div>
                         {(captionMode === 'bilingual' || captionMode === 'source') && (
-                          <p
-                            className={`text-slate-500 ${
-                              captionFontSize === 'lg'
-                                ? 'text-base'
-                                : captionFontSize === 'sm'
-                                ? 'text-xs'
-                                : 'text-sm'
-                            }`}
-                          >
-                            {u.sourceText}
-                          </p>
+                          <div className="flex items-start gap-1.5">
+                            {room.humanInterpretationEnabled && (
+                              <span className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">
+                                发言原文
+                              </span>
+                            )}
+                            <p
+                              className={`text-slate-600 ${
+                                captionFontSize === 'lg'
+                                  ? 'text-base'
+                                  : captionFontSize === 'sm'
+                                  ? 'text-xs'
+                                  : 'text-sm'
+                              }`}
+                            >
+                              {u.sourceText}
+                            </p>
+                          </div>
                         )}
-                        {(captionMode === 'bilingual' || captionMode === 'target') && (
-                          <p
-                            className={`font-medium text-slate-900 ${
-                              captionFontSize === 'lg'
-                                ? 'text-lg'
-                                : captionFontSize === 'sm'
-                                ? 'text-xs'
-                                : 'text-sm'
-                            }`}
-                          >
-                            {getAudienceUttTranslation(u)}
-                          </p>
-                        )}
+                        {(captionMode === 'bilingual' || captionMode === 'target') &&
+                          roomLangMode !== 'transcribe-only' && (
+                            <div className="flex items-start gap-1.5">
+                              {room.humanInterpretationEnabled && (
+                                <span
+                                  className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                                    isInterpreterParticipant || !isHumanUtt
+                                      ? 'bg-[#EEF4FF] border-blue-200/80 text-[#2563EB]'
+                                      : 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
+                                  }`}
+                                >
+                                  {isInterpreterParticipant || !isHumanUtt ? 'AI 参考译文' : '人工译文'}
+                                </span>
+                              )}
+                              <p
+                                className={`font-medium ${
+                                  room.humanInterpretationEnabled && !isInterpreterParticipant && isHumanUtt
+                                    ? 'text-emerald-800'
+                                    : 'text-slate-900'
+                                } ${
+                                  captionFontSize === 'lg'
+                                    ? 'text-lg'
+                                    : captionFontSize === 'sm'
+                                    ? 'text-xs'
+                                    : 'text-sm'
+                                }`}
+                              >
+                                {getAudienceUttTranslation(u)}
+                              </p>
+                            </div>
+                          )}
                       </div>
-                    ))}
+                      );
+                    })}
                 </div>
               </div>
             )}
@@ -1941,19 +2114,52 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               <option value="lg">超大投屏</option>
             </select>
 
-            <button
-              type="button"
-              onClick={handlePlayToggle}
-              className={`h-8 px-3 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 transition-colors ${
-                playbackState === 'playing'
-                  ? 'bg-blue-600/20 border-blue-500/60 text-blue-300'
-                  : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-              }`}
-              title="切换会议声音播报"
-            >
-              <Volume2 className="w-3.5 h-3.5" />
-              <span>{playbackState === 'playing' ? '停止声音' : '收听声音'}</span>
-            </button>
+            {room.aiVoiceBroadcastEnabled ? (
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-900 border border-slate-700 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleModeSwitch('original');
+                    if (playbackState !== 'playing') handlePlayToggle();
+                  }}
+                  className={`h-7 px-2.5 rounded-md font-medium transition-colors ${
+                    playbackState === 'playing' && listenMode === 'original'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  发言人原声
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleModeSwitch('interpreted');
+                    if (playbackState !== 'playing') handlePlayToggle();
+                  }}
+                  className={`h-7 px-2.5 rounded-md font-medium transition-colors ${
+                    playbackState === 'playing' && listenMode === 'interpreted'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  AI 语音播报
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handlePlayToggle}
+                className={`h-8 px-3 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 transition-colors ${
+                  playbackState === 'playing'
+                    ? 'bg-blue-600/20 border-blue-500/60 text-blue-300'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                }`}
+                title="收听发言人原声"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>{playbackState === 'playing' ? '停止原声' : '收听发言人原声'}</span>
+              </button>
+            )}
 
             {isJoined && !isSpeakerView && !isPendingSpeakRequest && (
               <button

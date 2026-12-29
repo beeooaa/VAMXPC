@@ -337,6 +337,7 @@ export interface RecordingTrack {
   segments: RecordingSegment[];
   handoverAtSec?: number;
   handoverLabel?: string;
+  audioUrl?: string;
 }
 
 export interface MinutesConclusion {
@@ -427,7 +428,7 @@ export interface InterpretationRoom {
   speakerSeatLimit?: number;
   speakerInvites?: SpeakerInvite[];
   speakerRequests?: SpeakerRequest[];
-  inputLanguageMode?: 'fixed' | 'auto' | 'multilingual' | 'bilingual';
+  inputLanguageMode?: 'transcribe-only' | 'fixed' | 'auto' | 'multilingual' | 'bilingual';
   bilingualPair?: [string, string];
   outputDecidedByAudience?: boolean;
   viewerPassword?: string;

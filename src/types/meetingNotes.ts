@@ -42,6 +42,9 @@ export interface MeetingTranscriptSegment {
   isEdited?: boolean;
   isHighlight?: boolean;
   noteRef?: string;
+  /** True when the translation comes from a human interpreter rather than AI */
+  isHumanInterpreted?: boolean;
+  interpreterName?: string;
 }
 
 export interface MeetingHighlightMark {
@@ -157,7 +160,8 @@ export interface MeetingSharedMember {
   id: string;
   name: string;
   email: string;
-  permission: 'view' | 'comment' | 'edit';
+  accountType?: 'email' | 'phone' | 'vamx';
+  permission: 'view' | 'edit';
   addedAt: string;
 }
 
@@ -217,12 +221,28 @@ export interface MeetingNoteRecord {
   crmDraft?: CrmFollowUpDraft;
   sharedWithMe?: boolean;
   sharedOwner?: string;
+  sharedPermission?: 'view' | 'edit';
   sharedMembers: MeetingSharedMember[];
   shareUrl?: string;
   shareRevoked?: boolean;
   localAudioUrl?: string;
   hasLocalAudio?: boolean;
+  originalAudioUrl?: string;
+  interpretedAudioUrl?: string;
+  dualTrackStatus?: 'both' | 'original-only' | 'unavailable';
+  dualTrackNote?: string;
+  humanInterpretationEnabled?: boolean;
   linkedMediaId?: string;
+  sourceUrl?: string;
+  mediaComments?: Array<{
+    id: string;
+    author: string;
+    avatarUrl?: string;
+    avatarColor?: string;
+    publishedAt: string;
+    dateGroup: string;
+    text: string;
+  }>;
   recoverySavedAt?: string;
   statusNote?: string;
 }

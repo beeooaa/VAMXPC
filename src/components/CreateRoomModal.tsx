@@ -44,7 +44,9 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
     locale === 'en' ? 'Cross-Border Sync Meeting' : '跨境团队多语沟通会'
   );
   const [humanInterpEnabled, setHumanInterpEnabled] = useState(false);
-  const [inputMode, setInputMode] = useState<'fixed' | 'multilingual' | 'bilingual'>('fixed');
+  const [inputMode, setInputMode] = useState<
+    'transcribe-only' | 'fixed' | 'multilingual' | 'bilingual'
+  >('fixed');
   const [fixedInputLang, setFixedInputLang] = useState<string>('en');
   const [defaultSubtitleLang, setDefaultSubtitleLang] = useState<string>('zh');
   const [selectedMultiLangs, setSelectedMultiLangs] = useState<string[]>(['zh', 'en', 'vi']);
@@ -105,6 +107,8 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
 
   const primaryTarget: LangCode = humanInterpEnabled
     ? selectedPair.tgt
+    : inputMode === 'transcribe-only'
+    ? toLangCode(fixedInputLang, 'zh')
     : inputMode === 'fixed'
     ? toLangCode(defaultSubtitleLang, 'zh')
     : inputMode === 'bilingual'
@@ -113,7 +117,7 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
 
   const primarySource: LangCode = humanInterpEnabled
     ? selectedPair.src
-    : inputMode === 'fixed'
+    : inputMode === 'transcribe-only' || inputMode === 'fixed'
     ? toLangCode(fixedInputLang, primaryTarget === 'zh' ? 'en' : 'zh')
     : inputMode === 'bilingual'
     ? toLangCode(bilingualLangA, 'zh')
@@ -172,6 +176,8 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
     const allCatalogCodes = SUBTITLE_LANGUAGE_CATALOG.map((l) => l.code);
     const activeTarget = humanInterpEnabled
       ? selectedPair.tgt
+      : inputMode === 'transcribe-only'
+      ? fixedInputLang
       : inputMode === 'fixed'
       ? defaultSubtitleLang
       : inputMode === 'bilingual'
@@ -281,12 +287,13 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
       entryOpen: true,
       audienceCaptionsEnabled: humanInterpEnabled ? allowAudienceCaptions : true,
       aiEnabled: true,
+      aiVoiceBroadcastEnabled: inputMode === 'transcribe-only' ? false : undefined,
       aiFaultSimulated: false,
       humanInterpretationEnabled: humanInterpEnabled,
       subtitleLanguages: allCatalogCodes,
       supportedSpeakerLanguages: humanInterpEnabled
         ? [selectedPair.src]
-        : inputMode === 'fixed'
+        : inputMode === 'transcribe-only' || inputMode === 'fixed'
         ? [fixedInputLang]
         : inputMode === 'bilingual'
         ? [bilingualLangA, bilingualLangB]
@@ -558,51 +565,60 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
               <div className="p-4 rounded-xl border border-slate-200/90 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-900">翻译语言配置</span>
-                  <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInputMode('fixed');
-                        setFormError(null);
-                      }}
-                      className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                        inputMode === 'fixed'
-                          ? 'bg-white text-[#2563EB] shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      确定语种
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInputMode('multilingual');
-                        setFormError(null);
-                      }}
-                      className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                        inputMode === 'multilingual'
-                          ? 'bg-white text-[#2563EB] shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      多语言
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInputMode('bilingual');
-                        setFormError(null);
-                      }}
-                      className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                        inputMode === 'bilingual'
-                          ? 'bg-white text-[#2563EB] shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      双语言互转
-                    </button>
+                  <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-[11px] flex-wrap">
+                    {(
+                      [
+                        { id: 'transcribe-only', label: '仅转写' },
+                        { id: 'fixed', label: '固定语言翻译' },
+                        { id: 'bilingual', label: '双语言互转' },
+                        { id: 'multilingual', label: '多语言翻译' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setInputMode(tab.id);
+                          setFormError(null);
+                        }}
+                        className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                          inputMode === tab.id
+                            ? 'bg-white text-[#2563EB] shadow-xs'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
+
+                {inputMode === 'transcribe-only' && (
+                  <div className="space-y-2">
+                    <div className="max-w-xs">
+                      <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                        发言识别语言
+                      </label>
+                      <select
+                        value={fixedInputLang}
+                        onChange={(e) => {
+                          setFixedInputLang(e.target.value);
+                          setFormError(null);
+                        }}
+                        className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600 cursor-pointer"
+                      >
+                        {SUBTITLE_LANGUAGE_CATALOG.map((lang) => (
+                          <option key={lang.code} value={lang.code}>
+                            {getCatalogLangLabel(lang.code, locale)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      仅实时识别并展示「{getCatalogLangLabel(fixedInputLang, locale)}」原文转写，不生成译文字幕或 AI 语音播报。
+                    </p>
+                  </div>
+                )}
 
                 {inputMode === 'fixed' && (
                   <div className="space-y-2.5">
@@ -663,9 +679,9 @@ export const CreateRoomModal: React.FC<CreateRoomModalProps> = ({
                 {inputMode === 'multilingual' && (
                   <div className="space-y-3">
                     <div>
-                      <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
                         <label className="text-[11px] font-medium text-slate-700">
-                          会议语言（多选，勾选会议中可能发言的语种）
+                          会议语言（多选，实际支持数量以当前服务能力为准）
                         </label>
                         <span className="text-[11px] text-[#2563EB] font-medium">
                           已选 {selectedMultiLangs.length} 种

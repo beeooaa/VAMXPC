@@ -90,7 +90,7 @@ function isPendingValue(val: string | undefined): boolean {
 
 export interface RoomArchiveDetailProps {
   room: InterpretationRoom;
-  activeActorContext: 'org-a-host' | 'org-b-admin' | 'guest';
+  activeActorContext: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest';
   onUpdateRoom: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;
   onMoveToTrash: (room: InterpretationRoom) => void;
   onRecordAudit: (
@@ -98,6 +98,7 @@ export interface RoomArchiveDetailProps {
     roomName: string,
     detail: string
   ) => void;
+  onOpenInUnifiedDetail?: (room: InterpretationRoom) => void;
 }
 
 export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
@@ -106,6 +107,7 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
   onUpdateRoom,
   onMoveToTrash,
   onRecordAudit,
+  onOpenInUnifiedDetail,
 }) => {
   const { locale, t, langName } = useI18n();
 
@@ -117,6 +119,13 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
   );
   const [highlightedUtteranceId, setHighlightedUtteranceId] = useState<string | null>(null);
   const playbackTimerRef = useRef<number | null>(null);
+  const origAudioElRef = useRef<HTMLAudioElement | null>(null);
+  const interpAudioElRef = useRef<HTMLAudioElement | null>(null);
+  const origTrackUrl = room.tracks.original?.audioUrl;
+  const interpTrackUrl = room.tracks.interpreted?.audioUrl;
+  const hasRealOrigAudio = Boolean(origTrackUrl);
+  const hasRealInterpAudio = Boolean(room.humanInterpretationEnabled && interpTrackUrl);
+  const hasAnyRealAudio = hasRealOrigAudio || hasRealInterpAudio;
 
   const [transcriptFilter, setTranscriptFilter] = useState<'all' | 'issues'>('all');
   const [transcriptDisplayMode, setTranscriptDisplayMode] = useState<'bilingual' | 'source' | 'target'>('bilingual');
@@ -140,11 +149,65 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
   const [actionDraft, setActionDraft] = useState({ task: '', owner: '', deadline: '' });
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
+  const pauseRealAudioElements = () => {
+    if (origAudioElRef.current) {
+      origAudioElRef.current.pause();
+    }
+    if (interpAudioElRef.current) {
+      interpAudioElRef.current.pause();
+    }
+  };
+
+  const applyRealAudioVolumesAndSync = (
+    mode: ListenMode,
+    timeSec: number,
+    shouldPlay: boolean
+  ) => {
+    const origEl = origAudioElRef.current;
+    const interpEl = interpAudioElRef.current;
+    const targetOrigVol =
+      mode === 'original' ? 1 : mode === 'mixed' ? 0.45 : 0;
+    const targetInterpVol =
+      mode === 'interpreted' ? 1 : mode === 'mixed' ? 0.95 : 0;
+
+    if (origEl && origTrackUrl) {
+      origEl.volume = targetOrigVol;
+      if (Math.abs(origEl.currentTime - timeSec) > 0.35) {
+        try {
+          origEl.currentTime = timeSec;
+        } catch {
+          // metadata not ready yet
+        }
+      }
+      if (shouldPlay && targetOrigVol > 0) {
+        void origEl.play().catch(() => {});
+      } else {
+        origEl.pause();
+      }
+    }
+    if (interpEl && interpTrackUrl) {
+      interpEl.volume = targetInterpVol;
+      if (Math.abs(interpEl.currentTime - timeSec) > 0.35) {
+        try {
+          interpEl.currentTime = timeSec;
+        } catch {
+          // metadata not ready yet
+        }
+      }
+      if (shouldPlay && targetInterpVol > 0) {
+        void interpEl.play().catch(() => {});
+      } else {
+        interpEl.pause();
+      }
+    }
+  };
+
   const stopPlaybackEngine = (nextState: PlaybackState = 'paused') => {
     if (playbackTimerRef.current !== null) {
       window.clearInterval(playbackTimerRef.current);
       playbackTimerRef.current = null;
     }
+    pauseRealAudioElements();
     audioEngine.stopAllTones();
     setPlaybackState(nextState);
   };
@@ -154,6 +217,7 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
       if (playbackTimerRef.current !== null) {
         window.clearInterval(playbackTimerRef.current);
       }
+      pauseRealAudioElements();
       audioEngine.stopAllTones();
     };
   }, []);
@@ -206,13 +270,28 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
         <Lock className="w-8 h-8 text-rose-600 mx-auto" />
         <h2 className="text-base font-bold text-slate-900">{t.archive.deniedTitle}</h2>
         <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
-          {activeActorContext === 'guest' ? t.archive.deniedGuestDesc : t.archive.deniedOrgBDesc}
+          {activeActorContext === 'guest' || activeActorContext === 'interpreter'
+            ? t.archive.deniedGuestDesc
+            : t.archive.deniedOrgBDesc}
         </p>
       </div>
     );
   }
 
   const triggerSampleAtTime = (sec: number, uttId?: string) => {
+    if (hasAnyRealAudio) {
+      const wantRealPlay =
+        (activeTrackMode === 'original' && hasRealOrigAudio) ||
+        (activeTrackMode === 'interpreted' && hasRealInterpAudio) ||
+        (activeTrackMode === 'mixed' && (hasRealOrigAudio || hasRealInterpAudio));
+      if (wantRealPlay) {
+        audioEngine.stopAllTones();
+        applyRealAudioVolumesAndSync(activeTrackMode, sec, true);
+        return;
+      }
+    }
+
+    pauseRealAudioElements();
     const nearestUtt =
       (uttId ? room.utterances.find((u) => u.id === uttId) : undefined) ||
       room.utterances.find((u) => u.timestampSec >= sec) ||
@@ -245,6 +324,17 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
   const handleTrackModeChange = (mode: ListenMode) => {
     setActiveTrackMode(mode);
     if (playbackState === 'playing') {
+      if (
+        hasAnyRealAudio &&
+        ((mode === 'original' && hasRealOrigAudio) ||
+          (mode === 'interpreted' && hasRealInterpAudio) ||
+          (mode === 'mixed' && (hasRealOrigAudio || hasRealInterpAudio)))
+      ) {
+        audioEngine.stopAllTones();
+        applyRealAudioVolumesAndSync(mode, playerTimeSec, true);
+        return;
+      }
+      pauseRealAudioElements();
       const nearestUtt =
         room.utterances.find((u) => u.timestampSec >= playerTimeSec) || room.utterances[0];
       audioEngine.playDualTrackSample(
@@ -598,6 +688,19 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
               {t.archive.confirmArchiveBtn}
             </button>
           )}
+          {onOpenInUnifiedDetail && (
+            <button
+              type="button"
+              onClick={() => {
+                stopPlaybackEngine('ready');
+                onOpenInUnifiedDetail(room);
+              }}
+              className="h-8 px-3 text-xs font-medium text-[#2563EB] bg-[#EEF4FF] border border-blue-200/80 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              打开统一详情
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowAccessShareModal(true)}
@@ -769,12 +872,39 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                 </div>
               </div>
 
+              {hasRealOrigAudio && (
+                <audio ref={origAudioElRef} src={origTrackUrl} preload="metadata" className="hidden" />
+              )}
+              {hasRealInterpAudio && (
+                <audio ref={interpAudioElRef} src={interpTrackUrl} preload="metadata" className="hidden" />
+              )}
+
               {room.humanInterpretationEnabled ? (
-                <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg self-start">
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg self-start flex-wrap">
                   {[
-                    { id: 'original', label: t.archive.modeOriginal },
-                    { id: 'interpreted', label: t.archive.modeInterpreted },
-                    { id: 'mixed', label: t.archive.modeMixed },
+                    { id: 'interpreted', label: '人工同传译音' },
+                    { id: 'original', label: '发言人原声' },
+                    { id: 'mixed', label: '原声+译音混听' },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleTrackModeChange(m.id as ListenMode)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        activeTrackMode === m.id
+                          ? 'bg-white text-[#2563EB] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              ) : room.aiVoiceBroadcastEnabled ? (
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 rounded-lg self-start flex-wrap">
+                  {[
+                    { id: 'interpreted', label: 'AI 语音播报' },
+                    { id: 'original', label: '发言人原声' },
                   ].map((m) => (
                     <button
                       key={m.id}
@@ -793,7 +923,7 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
               ) : (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs font-medium text-slate-600 self-start whitespace-nowrap">
                   <Volume2 className="w-3.5 h-3.5 text-[#2563EB]" />
-                  <span>原声回放</span>
+                  <span>发言人原声</span>
                 </div>
               )}
             </div>
@@ -807,6 +937,13 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                 onChange={(e) => {
                   const nextSec = Number(e.target.value);
                   setPlayerTimeSec(nextSec);
+                  if (hasAnyRealAudio) {
+                    applyRealAudioVolumesAndSync(
+                      activeTrackMode,
+                      nextSec,
+                      playbackState === 'playing'
+                    );
+                  }
                   if (playbackState === 'ended' && nextSec < getRoomDurationSec(room)) {
                     setPlaybackState('paused');
                   }
@@ -1098,7 +1235,7 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                   >
                     {transcriptDisplayMode !== 'target' && (
                       <div className="space-y-1.5">
-                        <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                        <div className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap">
                           <button
                             type="button"
                             onClick={() => jumpToTimestamp(u.timestampSec, u.id)}
@@ -1109,8 +1246,16 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                           </button>
                           <span aria-hidden="true">·</span>
                           <span>{u.speakerRole}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>原文 · {detectedSrcLabel}</span>
+                          {room.humanInterpretationEnabled ? (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-medium text-[10px]">
+                              发言原文 · {detectedSrcLabel}
+                            </span>
+                          ) : (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>原文 · {detectedSrcLabel}</span>
+                            </>
+                          )}
                         </div>
                         <p className="text-sm text-slate-900 leading-relaxed">{u.sourceText}</p>
                       </div>
@@ -1119,8 +1264,22 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                     {transcriptDisplayMode !== 'source' && (
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2 text-[11px]">
-                            <span className="text-slate-400">{u.interpreterName}</span>
+                          <div className="flex items-center gap-2 text-[11px] flex-wrap">
+                            {room.humanInterpretationEnabled ? (
+                              u.interpreterName &&
+                              !u.interpreterName.includes('AI') &&
+                              u.interpreterName !== '待指派' ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/80 text-emerald-700 font-medium text-[10px]">
+                                  人工译文 · {u.interpreterName}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200/80 text-[#2563EB] font-medium text-[10px]">
+                                  AI 参考译文
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-slate-400">{u.interpreterName}</span>
+                            )}
                             {issueKind === 'missing' && (
                               <span className="text-rose-700 font-medium inline-flex items-center gap-1">
                                 · <AlertTriangle className="w-3 h-3" />
@@ -2053,7 +2212,7 @@ export const TrashManagerPanel: React.FC<TrashManagerPanelProps> = ({
 
 export interface ArchiveAndMinutesViewProps {
   rooms: InterpretationRoom[];
-  activeActorContext: 'org-a-host' | 'org-b-admin' | 'guest';
+  activeActorContext: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest';
   selectedRoomId?: string;
   onSelectRoom?: (id: string) => void;
   onUpdateRoom: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;
@@ -2063,6 +2222,7 @@ export interface ArchiveAndMinutesViewProps {
     roomName: string,
     detail: string
   ) => void;
+  onOpenInUnifiedDetail?: (room: InterpretationRoom) => void;
 }
 
 export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
@@ -2073,6 +2233,7 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
   onUpdateRoom,
   onDeletePermanent,
   onRecordAudit,
+  onOpenInUnifiedDetail,
 }) => {
   const { locale, t } = useI18n();
 
@@ -2153,7 +2314,9 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
           <Lock className="w-8 h-8 text-rose-600 mx-auto" />
           <h2 className="text-lg font-bold text-slate-900">{t.archive.deniedTitle}</h2>
           <p className="text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
-            {activeActorContext === 'guest' ? t.archive.deniedGuestDesc : t.archive.deniedOrgBDesc}
+            {activeActorContext === 'guest' || activeActorContext === 'interpreter'
+              ? t.archive.deniedGuestDesc
+              : t.archive.deniedOrgBDesc}
           </p>
         </div>
       </div>
@@ -2457,6 +2620,7 @@ export const ArchiveAndMinutesView: React.FC<ArchiveAndMinutesViewProps> = ({
                     onRecordAudit('回收站与删除', targetRoom.name, 'Moved meeting to 7-day trash.');
                   }}
                   onRecordAudit={onRecordAudit}
+                  onOpenInUnifiedDetail={onOpenInUnifiedDetail}
                 />
               </>
             )}

@@ -13,6 +13,7 @@ import {
   WidthType,
 } from 'docx';
 import { GeneratedNoteVersion, MeetingNoteRecord } from '../types/meetingNotes';
+import { InterpretationRoom, RoomMember, SpeakerRequest } from '../types/vamx';
 import { formatClockMMSS } from './meetingAudioCapture';
 
 const CJK_FONT = 'Microsoft YaHei';
@@ -33,7 +34,92 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+}
+
+const MIME_EXT_MAP: Array<[RegExp, string]> = [
+  [/audio\/webm|video\/webm/i, 'webm'],
+  [/audio\/mp4|audio\/x-m4a|audio\/m4a/i, 'm4a'],
+  [/video\/mp4/i, 'mp4'],
+  [/audio\/mpeg|audio\/mp3/i, 'mp3'],
+  [/audio\/wav|audio\/x-wav|audio\/wave/i, 'wav'],
+  [/audio\/ogg|application\/ogg/i, 'ogg'],
+  [/audio\/aac/i, 'aac'],
+  [/audio\/flac/i, 'flac'],
+];
+
+function inferAudioExtension(mime?: string, url?: string): string {
+  if (mime) {
+    const matched = MIME_EXT_MAP.find(([re]) => re.test(mime));
+    if (matched) return matched[1];
+  }
+  if (url && !url.startsWith('blob:')) {
+    const cleanPath = url.split('?')[0].split('#')[0];
+    const extMatch = cleanPath.match(/\.([a-z0-9]{2,5})$/i);
+    if (extMatch) {
+      const ext = extMatch[1].toLowerCase();
+      if (['webm', 'm4a', 'mp4', 'mp3', 'wav', 'ogg', 'aac', 'flac', 'mov'].includes(ext)) {
+        return ext;
+      }
+    }
+  }
+  return 'webm';
+}
+
+export function getAudioFormatLabel(url?: string): string {
+  if (!url) return 'AUDIO';
+  if (url.startsWith('blob:')) return '原声';
+  return inferAudioExtension(undefined, url).toUpperCase();
+}
+
+export function downloadTextArtifact(
+  content: string,
+  title: string,
+  suffix: string,
+  ext: string,
+  mime = 'text/plain;charset=utf-8'
+): void {
+  triggerBlobDownload(new Blob([content], { type: mime }), safeFilename(title, suffix, ext));
+}
+
+export async function downloadAudioFile(
+  url: string,
+  title: string,
+  suffix = 'audio'
+): Promise<{ ok: boolean; ext?: string }> {
+  if (!url) return { ok: false };
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('fetch failed');
+    const blob = await resp.blob();
+    const ext = inferAudioExtension(blob.type, url);
+    triggerBlobDownload(blob, safeFilename(title, suffix, ext));
+    return { ok: true, ext };
+  } catch {
+    if (url.startsWith('blob:')) {
+      const ext = inferAudioExtension(undefined, url);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeFilename(title, suffix, ext);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return { ok: true, ext };
+    }
+    try {
+      const ext = inferAudioExtension(undefined, url);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeFilename(title, suffix, ext);
+      a.rel = 'noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return { ok: true, ext };
+    } catch {
+      return { ok: false };
+    }
+  }
 }
 
 function formatSrtTime(totalSeconds: number): string {
@@ -706,3 +792,599 @@ export function exportPdfViaPrint(
     cleanup();
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Role-separated dataset: Speakers · Interpreters · Audience                */
+/* -------------------------------------------------------------------------- */
+
+export interface RoleParticipantSummary {
+  id: string;
+  name: string;
+  role: string;
+  online?: boolean;
+  micReady?: boolean;
+  network?: string;
+  device?: string;
+  email?: string;
+  permission?: 'view' | 'edit';
+  speechCount?: number;
+}
+
+export interface SpeakerUtteranceItem {
+  utteranceId: string;
+  timestampSec: number;
+  timeLabel: string;
+  speaker: string;
+  sourceLang: string;
+  sourceText: string;
+  terminologyMatched: string[];
+  isHighlight?: boolean;
+}
+
+export interface InterpreterUtteranceItem {
+  utteranceId: string;
+  timestampSec: number;
+  timeLabel: string;
+  interpreterName: string;
+  isHumanInterpreted: boolean;
+  targetLang: string;
+  text: string;
+  draftText?: string;
+  translationsByLang?: Record<string, string>;
+  sourceSpeaker: string;
+  sourceExcerpt: string;
+  status: string;
+  latencyMs?: number;
+}
+
+export interface AudienceRequestItem {
+  id: string;
+  memberId?: string;
+  requesterName: string;
+  requestedAt: string;
+  network: string;
+  status: SpeakerRequest['status'];
+}
+
+export interface RoleSpeechDataset {
+  schemaVersion: '1.0';
+  exportedAt: string;
+  meeting: {
+    id: string;
+    title: string;
+    status: string;
+    sourceLang: string;
+    targetLang: string;
+    humanInterpretationEnabled: boolean;
+    accessPolicy?: string;
+    maxSeats?: number;
+    activeAudienceCount: number;
+    createdAt?: string;
+    startedAt?: string;
+    endedAt?: string;
+  };
+  speakers: {
+    summary: {
+      memberCount: number;
+      utteranceCount: number;
+    };
+    members: RoleParticipantSummary[];
+    utterances: SpeakerUtteranceItem[];
+  };
+  interpreters: {
+    summary: {
+      memberCount: number;
+      humanTranslationCount: number;
+      aiTranslationCount: number;
+    };
+    members: RoleParticipantSummary[];
+    utterances: InterpreterUtteranceItem[];
+  };
+  audience: {
+    summary: {
+      listedMemberCount: number;
+      activeCount: number;
+      maxSeats?: number;
+      accessPolicy?: string;
+      speakerRequestCount: number;
+    };
+    members: RoleParticipantSummary[];
+    speakerRequests: AudienceRequestItem[];
+  };
+  timeline: Array<{
+    utteranceId: string;
+    timestampSec: number;
+    timeLabel: string;
+    speaker: string;
+    sourceText: string;
+    interpreterName: string;
+    isHumanInterpreted: boolean;
+    translatedText: string;
+  }>;
+}
+
+function isHumanInterpreterName(name?: string): boolean {
+  const clean = (name || '').trim();
+  if (!clean) return false;
+  if (/AI/i.test(clean)) return false;
+  if (clean.includes('待指派') || clean.includes('未指派')) return false;
+  return true;
+}
+
+function mapRoomMember(member: RoomMember, speechCount?: number): RoleParticipantSummary {
+  return {
+    id: member.id,
+    name: member.name,
+    role: member.role,
+    online: member.online,
+    micReady: member.micReady,
+    network: member.network,
+    device: member.device,
+    ...(typeof speechCount === 'number' ? { speechCount } : {}),
+  };
+}
+
+export function buildRoomRoleDataset(room: InterpretationRoom): RoleSpeechDataset {
+  const speakerCountMap = new Map<string, number>();
+  const interpreterCountMap = new Map<string, number>();
+
+  const speakerUtterances: SpeakerUtteranceItem[] = room.utterances.map((u) => {
+    speakerCountMap.set(u.speakerRole, (speakerCountMap.get(u.speakerRole) || 0) + 1);
+    return {
+      utteranceId: u.id,
+      timestampSec: u.timestampSec,
+      timeLabel: u.timeLabel,
+      speaker: u.speakerRole,
+      sourceLang: u.detectedSourceLang || room.sourceLang,
+      sourceText: u.sourceText,
+      terminologyMatched: u.terminologyMatched || [],
+    };
+  });
+
+  const interpreterUtterances: InterpreterUtteranceItem[] = room.utterances
+    .map((u) => {
+      const text = (u.confirmedTranslation || u.draftTranslation || '').trim();
+      const human = isHumanInterpreterName(u.interpreterName);
+      if (text) {
+        interpreterCountMap.set(
+          u.interpreterName || (human ? '人工译员' : 'AI 字幕引擎'),
+          (interpreterCountMap.get(u.interpreterName || (human ? '人工译员' : 'AI 字幕引擎')) || 0) + 1
+        );
+      }
+      return {
+        utteranceId: u.id,
+        timestampSec: u.timestampSec,
+        timeLabel: u.timeLabel,
+        interpreterName: u.interpreterName || (human ? '人工译员' : 'AI 字幕引擎'),
+        isHumanInterpreted: human,
+        targetLang: u.targetLang || room.activeSubtitleLang || room.targetLang,
+        text,
+        draftText:
+          u.draftTranslation && u.draftTranslation !== u.confirmedTranslation
+            ? u.draftTranslation
+            : undefined,
+        translationsByLang: u.translationsByLang,
+        sourceSpeaker: u.speakerRole,
+        sourceExcerpt: u.sourceText.slice(0, 80),
+        status: u.status,
+        latencyMs: u.latencyMs,
+      };
+    })
+    .filter((item) => item.text.length > 0 || item.status === 'failed');
+
+  const speakerMembers = room.members
+    .filter((m) => m.role === '主持人' || m.role === '发言人')
+    .map((m) => mapRoomMember(m, speakerCountMap.get(m.name) || 0));
+
+  const interpreterMembers = room.members
+    .filter((m) => m.role === '主译员' || m.role === '替补译员')
+    .map((m) => mapRoomMember(m, interpreterCountMap.get(m.name) || 0));
+
+  const audienceMembers = room.members
+    .filter((m) => m.role === '听众')
+    .map((m) => mapRoomMember(m));
+
+  const speakerRequests: AudienceRequestItem[] = (room.speakerRequests || []).map((req) => ({
+    id: req.id,
+    memberId: req.memberId,
+    requesterName: req.requesterName,
+    requestedAt: req.requestedAt,
+    network: req.network,
+    status: req.status,
+  }));
+
+  const humanTranslationCount = interpreterUtterances.filter((u) => u.isHumanInterpreted).length;
+  const aiTranslationCount = interpreterUtterances.filter((u) => !u.isHumanInterpreted).length;
+
+  return {
+    schemaVersion: '1.0',
+    exportedAt: new Date().toISOString(),
+    meeting: {
+      id: room.id,
+      title: room.name,
+      status: room.status,
+      sourceLang: room.sourceLang,
+      targetLang: room.activeSubtitleLang || room.targetLang,
+      humanInterpretationEnabled: Boolean(room.humanInterpretationEnabled),
+      accessPolicy: room.accessPolicy,
+      maxSeats: room.maxSeats,
+      activeAudienceCount: room.activeAudienceCount,
+      createdAt: room.createdAt,
+      startedAt: room.startedAt,
+      endedAt: room.endedAt,
+    },
+    speakers: {
+      summary: {
+        memberCount: speakerMembers.length,
+        utteranceCount: speakerUtterances.length,
+      },
+      members: speakerMembers,
+      utterances: speakerUtterances,
+    },
+    interpreters: {
+      summary: {
+        memberCount: interpreterMembers.length,
+        humanTranslationCount,
+        aiTranslationCount,
+      },
+      members: interpreterMembers,
+      utterances: interpreterUtterances,
+    },
+    audience: {
+      summary: {
+        listedMemberCount: audienceMembers.length,
+        activeCount: room.activeAudienceCount,
+        maxSeats: room.maxSeats,
+        accessPolicy: room.accessPolicy,
+        speakerRequestCount: speakerRequests.length,
+      },
+      members: audienceMembers,
+      speakerRequests,
+    },
+    timeline: room.utterances.map((u) => ({
+      utteranceId: u.id,
+      timestampSec: u.timestampSec,
+      timeLabel: u.timeLabel,
+      speaker: u.speakerRole,
+      sourceText: u.sourceText,
+      interpreterName: u.interpreterName || 'AI 字幕引擎',
+      isHumanInterpreted: isHumanInterpreterName(u.interpreterName),
+      translatedText: u.confirmedTranslation || u.draftTranslation || '',
+    })),
+  };
+}
+
+export function buildNoteRoleDataset(
+  note: MeetingNoteRecord,
+  linkedRoom?: InterpretationRoom | null
+): RoleSpeechDataset {
+  if (linkedRoom && (linkedRoom.utterances.length > 0 || linkedRoom.members.length > 0)) {
+    const base = buildRoomRoleDataset(linkedRoom);
+    if (base.speakers.utterances.length === 0 && note.rawTranscript.length > 0) {
+      const noteSpeakers: SpeakerUtteranceItem[] = note.rawTranscript.map((s) => ({
+        utteranceId: s.id,
+        timestampSec: s.timestampSec,
+        timeLabel: s.timeLabel,
+        speaker: s.speaker,
+        sourceLang: s.lang || note.sourceLang,
+        sourceText: s.sourceText,
+        terminologyMatched: [],
+        isHighlight: s.isHighlight,
+      }));
+      const noteInterpreters: InterpreterUtteranceItem[] = note.rawTranscript
+        .filter((s) => Boolean(s.translatedText && s.translatedText.trim()))
+        .map((s) => {
+          const human = Boolean(s.isHumanInterpreted || isHumanInterpreterName(s.interpreterName));
+          return {
+            utteranceId: s.id,
+            timestampSec: s.timestampSec,
+            timeLabel: s.timeLabel,
+            interpreterName: s.interpreterName || (human ? '人工译员' : 'AI 字幕引擎'),
+            isHumanInterpreted: human,
+            targetLang: note.targetLang,
+            text: s.translatedText || '',
+            translationsByLang: s.translations,
+            sourceSpeaker: s.speaker,
+            sourceExcerpt: s.sourceText.slice(0, 80),
+            status: 'confirmed',
+          };
+        });
+      return {
+        ...base,
+        meeting: {
+          ...base.meeting,
+          title: note.title || base.meeting.title,
+        },
+        speakers: {
+          ...base.speakers,
+          summary: {
+            memberCount: base.speakers.members.length,
+            utteranceCount: noteSpeakers.length,
+          },
+          utterances: noteSpeakers,
+        },
+        interpreters: {
+          ...base.interpreters,
+          summary: {
+            memberCount: base.interpreters.members.length,
+            humanTranslationCount: noteInterpreters.filter((u) => u.isHumanInterpreted).length,
+            aiTranslationCount: noteInterpreters.filter((u) => !u.isHumanInterpreted).length,
+          },
+          utterances: noteInterpreters,
+        },
+        timeline: note.rawTranscript.map((s) => ({
+          utteranceId: s.id,
+          timestampSec: s.timestampSec,
+          timeLabel: s.timeLabel,
+          speaker: s.speaker,
+          sourceText: s.sourceText,
+          interpreterName: s.interpreterName || (s.isHumanInterpreted ? '人工译员' : 'AI 字幕引擎'),
+          isHumanInterpreted: Boolean(s.isHumanInterpreted || isHumanInterpreterName(s.interpreterName)),
+          translatedText: s.translatedText || '',
+        })),
+      };
+    }
+    return {
+      ...base,
+      meeting: {
+        ...base.meeting,
+        title: note.title || base.meeting.title,
+      },
+    };
+  }
+
+  const speakerCounts = new Map<string, number>();
+  const interpreterCounts = new Map<string, number>();
+
+  const speakerUtterances: SpeakerUtteranceItem[] = note.rawTranscript.map((s) => {
+    speakerCounts.set(s.speaker, (speakerCounts.get(s.speaker) || 0) + 1);
+    return {
+      utteranceId: s.id,
+      timestampSec: s.timestampSec,
+      timeLabel: s.timeLabel,
+      speaker: s.speaker,
+      sourceLang: s.lang || note.sourceLang,
+      sourceText: s.sourceText,
+      terminologyMatched: [],
+      isHighlight: s.isHighlight,
+    };
+  });
+
+  const interpreterUtterances: InterpreterUtteranceItem[] = note.rawTranscript
+    .filter((s) => Boolean(s.translatedText && s.translatedText.trim()))
+    .map((s) => {
+      const human = Boolean(s.isHumanInterpreted || isHumanInterpreterName(s.interpreterName));
+      const name = s.interpreterName || (human ? '人工译员' : 'AI 字幕引擎');
+      interpreterCounts.set(name, (interpreterCounts.get(name) || 0) + 1);
+      return {
+        utteranceId: s.id,
+        timestampSec: s.timestampSec,
+        timeLabel: s.timeLabel,
+        interpreterName: name,
+        isHumanInterpreted: human,
+        targetLang: note.targetLang,
+        text: s.translatedText || '',
+        translationsByLang: s.translations,
+        sourceSpeaker: s.speaker,
+        sourceExcerpt: s.sourceText.slice(0, 80),
+        status: 'confirmed',
+      };
+    });
+
+  const speakerMembers: RoleParticipantSummary[] = Array.from(speakerCounts.entries()).map(
+    ([name, count], idx) => ({
+      id: `sp-${idx + 1}`,
+      name,
+      role: '发言人',
+      speechCount: count,
+    })
+  );
+
+  const interpreterMembers: RoleParticipantSummary[] = Array.from(interpreterCounts.entries()).map(
+    ([name, count], idx) => ({
+      id: `int-${idx + 1}`,
+      name,
+      role: isHumanInterpreterName(name) ? '主译员' : 'AI 字幕引擎',
+      speechCount: count,
+    })
+  );
+
+  const audienceMembers: RoleParticipantSummary[] = (note.sharedMembers || []).map((m) => ({
+    id: m.id,
+    name: m.name,
+    role: '听众/共享成员',
+    email: m.email,
+    permission: m.permission,
+  }));
+
+  return {
+    schemaVersion: '1.0',
+    exportedAt: new Date().toISOString(),
+    meeting: {
+      id: note.id,
+      title: note.title,
+      status: note.recordingState,
+      sourceLang: note.sourceLang,
+      targetLang: note.targetLang,
+      humanInterpretationEnabled: Boolean(note.humanInterpretationEnabled),
+      activeAudienceCount: audienceMembers.length,
+      createdAt: note.createdAt,
+    },
+    speakers: {
+      summary: {
+        memberCount: speakerMembers.length,
+        utteranceCount: speakerUtterances.length,
+      },
+      members: speakerMembers,
+      utterances: speakerUtterances,
+    },
+    interpreters: {
+      summary: {
+        memberCount: interpreterMembers.length,
+        humanTranslationCount: interpreterUtterances.filter((u) => u.isHumanInterpreted).length,
+        aiTranslationCount: interpreterUtterances.filter((u) => !u.isHumanInterpreted).length,
+      },
+      members: interpreterMembers,
+      utterances: interpreterUtterances,
+    },
+    audience: {
+      summary: {
+        listedMemberCount: audienceMembers.length,
+        activeCount: audienceMembers.length,
+        speakerRequestCount: 0,
+      },
+      members: audienceMembers,
+      speakerRequests: [],
+    },
+    timeline: note.rawTranscript.map((s) => ({
+      utteranceId: s.id,
+      timestampSec: s.timestampSec,
+      timeLabel: s.timeLabel,
+      speaker: s.speaker,
+      sourceText: s.sourceText,
+      interpreterName: s.interpreterName || (s.isHumanInterpreted ? '人工译员' : 'AI 字幕引擎'),
+      isHumanInterpreted: Boolean(s.isHumanInterpreted || isHumanInterpreterName(s.interpreterName)),
+      translatedText: s.translatedText || '',
+    })),
+  };
+}
+
+const REQUEST_STATUS_LABEL: Record<SpeakerRequest['status'], string> = {
+  pending: '待批准',
+  approved: '已上麦发言',
+  rejected: '已拒绝',
+  ended: '已结束发言',
+};
+
+export function formatRoleDatasetMarkdown(dataset: RoleSpeechDataset): string {
+  const lines: string[] = [
+    `# ${dataset.meeting.title} · 角色发言与听众数据`,
+    '',
+    `- **会议状态**：${dataset.meeting.status}`,
+    `- **语言方向**：${dataset.meeting.sourceLang} → ${dataset.meeting.targetLang}`,
+    `- **同传模式**：${dataset.meeting.humanInterpretationEnabled ? '人工同传' : 'AI 字幕/翻译'}`,
+    `- **导出时间**：${dataset.exportedAt}`,
+    '',
+    `## 一、发言人发言（${dataset.speakers.summary.memberCount} 人 / ${dataset.speakers.summary.utteranceCount} 条）`,
+    '',
+  ];
+
+  if (dataset.speakers.members.length > 0) {
+    lines.push('### 发言人名单');
+    for (const m of dataset.speakers.members) {
+      const extra = [m.role, typeof m.speechCount === 'number' ? `${m.speechCount} 条发言` : '', m.device]
+        .filter(Boolean)
+        .join(' · ');
+      lines.push(`- **${m.name}**（${extra}）`);
+    }
+    lines.push('');
+  }
+
+  lines.push('### 发言明细');
+  if (dataset.speakers.utterances.length === 0) {
+    lines.push('- 暂无发言人记录');
+  } else {
+    for (const u of dataset.speakers.utterances) {
+      lines.push(`- \`[${u.timeLabel}]\` **${u.speaker}**：${u.sourceText}`);
+    }
+  }
+
+  lines.push(
+    '',
+    `## 二、翻译人发言与译文（人工 ${dataset.interpreters.summary.humanTranslationCount} 条 / AI ${dataset.interpreters.summary.aiTranslationCount} 条）`,
+    ''
+  );
+
+  if (dataset.interpreters.members.length > 0) {
+    lines.push('### 译员/翻译通道');
+    for (const m of dataset.interpreters.members) {
+      const extra = [m.role, typeof m.speechCount === 'number' ? `${m.speechCount} 条译文` : '', m.device]
+        .filter(Boolean)
+        .join(' · ');
+      lines.push(`- **${m.name}**（${extra}）`);
+    }
+    lines.push('');
+  }
+
+  lines.push('### 译文与同传发言明细');
+  if (dataset.interpreters.utterances.length === 0) {
+    lines.push('- 暂无翻译或同传发言记录');
+  } else {
+    for (const u of dataset.interpreters.utterances) {
+      const channelTag = u.isHumanInterpreted ? '人工同传' : 'AI 译文';
+      lines.push(
+        `- \`[${u.timeLabel}]\` **${u.interpreterName}**（${channelTag} · ${u.targetLang}）：${u.text || '（译文暂不可用）'}`
+      );
+      if (u.sourceExcerpt) {
+        lines.push(`  - 对应原文（${u.sourceSpeaker}）：${u.sourceExcerpt}`);
+      }
+    }
+  }
+
+  lines.push(
+    '',
+    `## 三、听众与举手申请明细（当前在线 ${dataset.audience.summary.activeCount}${
+      dataset.audience.summary.maxSeats ? ` / ${dataset.audience.summary.maxSeats}` : ''
+    } 人）`,
+    ''
+  );
+
+  if (dataset.audience.summary.accessPolicy) {
+    lines.push(`- **入场策略**：${dataset.audience.summary.accessPolicy}`);
+    lines.push('');
+  }
+
+  lines.push(`### 听众名单（已登记 ${dataset.audience.members.length} 人）`);
+  if (dataset.audience.members.length === 0) {
+    lines.push('- 暂无已登记听众明细');
+  } else {
+    for (const m of dataset.audience.members) {
+      const meta = [m.online === undefined ? '' : m.online ? '在线' : '离线', m.network, m.device, m.email]
+        .filter(Boolean)
+        .join(' · ');
+      lines.push(`- **${m.name}**${meta ? `（${meta}）` : ''}`);
+    }
+  }
+
+  if (dataset.audience.speakerRequests.length > 0) {
+    lines.push('', `### 听众申请发言记录（${dataset.audience.speakerRequests.length} 条）`);
+    for (const req of dataset.audience.speakerRequests) {
+      lines.push(
+        `- \`[${req.requestedAt}]\` **${req.requesterName}** · ${req.network} · ${
+          REQUEST_STATUS_LABEL[req.status] || req.status
+        }`
+      );
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
+export function downloadRoleDatasetJson(dataset: RoleSpeechDataset, title: string): void {
+  downloadTextArtifact(
+    JSON.stringify(dataset, null, 2),
+    title,
+    'roles_data',
+    'json',
+    'application/json;charset=utf-8'
+  );
+}
+
+export function downloadRoleDatasetMarkdown(dataset: RoleSpeechDataset, title: string): void {
+  downloadTextArtifact(
+    formatRoleDatasetMarkdown(dataset),
+    title,
+    'roles_report',
+    'md',
+    'text/markdown;charset=utf-8'
+  );
+}
+
+export function downloadRoomRoleDataJson(room: InterpretationRoom): void {
+  downloadRoleDatasetJson(buildRoomRoleDataset(room), room.name);
+}
+
+export function downloadRoomRoleDataMarkdown(room: InterpretationRoom): void {
+  downloadRoleDatasetMarkdown(buildRoomRoleDataset(room), room.name);
+}
+

@@ -38,6 +38,10 @@ import {
   UtteranceSegment,
 } from '../types/vamx';
 import { audioEngine } from '../utils/audioEngine';
+import {
+  downloadRoomRoleDataJson,
+  downloadRoomRoleDataMarkdown,
+} from '../utils/meetingExport';
 
 export type ArchiveStage = 'pending' | 'processing' | 'completed' | 'archived';
 type DetailTab = 'playback' | 'transcript' | 'members' | 'minutes';
@@ -515,10 +519,19 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
         })
         .join('\n');
     } else if (format === 'TXT') {
+      const speakers = room.members.filter((m) => m.role === '主持人' || m.role === '发言人');
+      const interpreters = room.members.filter((m) => m.role === '主译员' || m.role === '替补译员');
+      const audience = room.members.filter((m) => m.role === '听众');
       content = [
         `VAMX · ${room.name}`,
         `${langName(room.sourceLang)} -> ${langName(room.targetLang)}`,
         '',
+        '=== 发言人 / 译员 / 听众名单 ===',
+        `发言人/主持人 (${speakers.length}): ${speakers.map((m) => m.name).join('、') || '暂无'}`,
+        `人工译员 (${interpreters.length}): ${interpreters.map((m) => m.name).join('、') || 'AI 字幕模式'}`,
+        `听众 (在线 ${room.activeAudienceCount} / 已登记 ${audience.length}): ${audience.map((m) => m.name).join('、') || '暂无明细'}`,
+        '',
+        '=== 发言与译文记录 ===',
         ...room.utterances.map(
           (u) =>
             `[${u.timeLabel}] ${u.speakerRole}: ${u.sourceText}\n-> (${u.interpreterName}): ${
@@ -1883,6 +1896,30 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      downloadRoomRoleDataJson(room);
+                      onRecordAudit('导出与分享', room.name, `Exported role dataset JSON (${room.name}).`);
+                      setFeedbackBanner('已导出发言人/译员/听众结构化数据 (.json)');
+                    }}
+                    className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    角色数据 JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadRoomRoleDataMarkdown(room);
+                      onRecordAudit('导出与分享', room.name, `Exported role report MD (${room.name}).`);
+                      setFeedbackBanner('已导出发言人/译员/听众报告 (.md)');
+                    }}
+                    className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg inline-flex items-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    角色报告 MD
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       navigator.clipboard
                         ?.writeText(room.minutes?.shareUrl || '')
                         .catch(() => {});
@@ -1903,13 +1940,41 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
       {/* TAB 4: PARTICIPANTS */}
       {detailTab === 'members' && (
         <div className="p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">
-              参与成员与席位 ({room.members.length})
-            </h3>
-            <span className="text-xs text-slate-500">
-              {room.humanInterpretationEnabled ? '含人工同传席位' : 'AI 字幕会议模式'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                参与成员与席位 ({room.members.length})
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {room.humanInterpretationEnabled ? '含人工同传席位' : 'AI 字幕会议模式'} · 在线听众 {room.activeAudienceCount} / {room.maxSeats} 人
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  downloadRoomRoleDataJson(room);
+                  onRecordAudit('导出与分享', room.name, `Exported role dataset JSON (${room.name}).`);
+                  setFeedbackBanner('已导出发言人/译员/听众结构化数据 (.json)');
+                }}
+                className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg inline-flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                导出 JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  downloadRoomRoleDataMarkdown(room);
+                  onRecordAudit('导出与分享', room.name, `Exported role report MD (${room.name}).`);
+                  setFeedbackBanner('已导出发言人/译员/听众报告 (.md)');
+                }}
+                className="h-8 px-2.5 text-xs font-medium bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] rounded-lg inline-flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                导出角色报告
+              </button>
+            </div>
           </div>
 
           {room.members.length === 0 ? (

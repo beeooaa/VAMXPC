@@ -26,102 +26,6 @@ import {
   formatClockMMSS,
 } from '../../utils/meetingAudioCapture';
 
-/**
- * Top-center active recording status bar shown automatically whenever the user
- * leaves the currently recording / paused note detail page.
- * Styled in frosted light glass to match VAMX's calm editorial design language.
- */
-export const TopActiveRecordingPill: React.FC<{
-  meeting: MeetingNoteRecord;
-  audioBars: number[];
-  onReturn: () => void;
-  onPause: () => void;
-  onResume: () => void;
-  onEnd: () => void;
-}> = ({ meeting, audioBars, onReturn, onPause, onResume, onEnd }) => {
-  const isRecording = meeting.recordingState === 'recording';
-  return (
-    <div className="fixed top-3.5 left-1/2 z-40 max-w-[calc(100vw-2rem)] vamx-pill-down">
-      <div className="h-10 pl-3.5 pr-1.5 rounded-full bg-white/95 backdrop-blur-xl text-slate-900 border border-slate-200/90 shadow-[0_12px_36px_rgba(15,23,42,0.11),0_2px_8px_rgba(15,23,42,0.04)] flex items-center gap-2.5 text-xs">
-        <button
-          type="button"
-          onClick={onReturn}
-          className="flex items-center gap-2.5 min-w-0 hover:opacity-80 transition-opacity"
-          title="返回当前记录"
-        >
-          <span className="flex items-center gap-[2.5px] h-3.5 shrink-0">
-            {audioBars.slice(0, 4).map((h, i) => (
-              <span
-                key={i}
-                className={`w-[2.5px] rounded-full transition-all duration-100 ${
-                  isRecording ? 'bg-emerald-500 vamx-wave-bar' : 'bg-amber-400'
-                }`}
-                style={{
-                  height: `${isRecording ? Math.max(40, Math.min(100, h)) : 32}%`,
-                  animationDelay: isRecording ? `${i * 0.14}s` : undefined,
-                }}
-              />
-            ))}
-          </span>
-          <span className="font-semibold text-slate-900 truncate max-w-[140px] sm:max-w-[210px]">
-            {meeting.title}
-          </span>
-          <span className="text-[11.5px] font-mono font-medium text-slate-500 tabular-nums shrink-0">
-            {formatClockMMSS(meeting.durationSec)}
-          </span>
-          {!isRecording && (
-            <span className="text-[10.5px] font-medium text-amber-600 shrink-0 hidden sm:inline">
-              已暂停
-            </span>
-          )}
-        </button>
-
-        <div className="h-4 w-px bg-slate-200/90 shrink-0" />
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={isRecording ? onPause : onResume}
-            title={isRecording ? '暂停录音' : '继续录音'}
-            className={`h-7 px-2.5 rounded-full inline-flex items-center gap-1 font-medium transition-colors shrink-0 ${
-              isRecording
-                ? 'text-slate-700 hover:bg-slate-100'
-                : 'bg-[#EEF4FF] text-[#2563EB] hover:bg-blue-100'
-            }`}
-          >
-            {isRecording ? (
-              <Pause className="w-3 h-3 text-slate-600" />
-            ) : (
-              <Play className="w-3 h-3 fill-current" />
-            )}
-            <span className="text-[11px] hidden sm:inline">
-              {isRecording ? '暂停' : '继续'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onEnd}
-            title="结束录音"
-            className="h-7 px-2.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200/70 inline-flex items-center gap-1 font-medium transition-colors shrink-0"
-          >
-            <Square className="w-2.5 h-2.5 fill-current" />
-            <span className="text-[11px] hidden sm:inline">结束</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onReturn}
-            className="h-7 px-3 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors shadow-xs"
-          >
-            <span>返回记录</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 interface FloatingMeetingWidgetProps {
   meeting: MeetingNoteRecord | null;
   mode: FloatingWidgetMode;
@@ -353,8 +257,8 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
     window.setTimeout(() => setJustMarked(false), 1200);
   };
 
-  const startDrag = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+  const startDrag = (e: React.PointerEvent, allowButton = false) => {
+    if (!allowButton && (e.target as HTMLElement).closest('button')) return;
     didDragRef.current = false;
     draggingRef.current = {
       startX: e.clientX,
@@ -396,7 +300,7 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
   if (mode === 'collapsed') {
     return (
       <div
-        onPointerDown={startDrag}
+        onPointerDown={(e) => startDrag(e, true)}
         style={{
           left: `${Math.min(pos.x, Math.max(12, winW - 132))}px`,
           top: `${Math.min(pos.y, Math.max(68, winH - 64))}px`,
@@ -406,7 +310,9 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (!didDragRef.current) onChangeMode('controls');
+            const wasDragged = didDragRef.current;
+            didDragRef.current = false;
+            if (!wasDragged) onChangeMode('controls');
           }}
           title="点击展开录音悬浮窗（拖动可吸附边缘，最小化不影响录音）"
           className="group relative h-10 pl-2 pr-3 rounded-full bg-white/92 backdrop-blur-2xl ring-1 ring-slate-900/[0.07] shadow-[0_10px_30px_-4px_rgba(15,23,42,0.16),0_2px_6px_-1px_rgba(15,23,42,0.06)] hover:shadow-[0_14px_34px_-4px_rgba(37,99,235,0.22),0_4px_10px_-2px_rgba(15,23,42,0.08)] hover:ring-blue-500/20 flex items-center gap-2 hover:scale-[1.03] active:scale-[0.98] transition-all duration-200 cursor-grab active:cursor-grabbing"
@@ -543,14 +449,14 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
         onPointerDown={(e) => startResize('right', e)}
         onDoubleClick={resetPanelSize}
         title="拖动调整宽度（双击还原默认尺寸）"
-        className="absolute inset-y-3 right-0 w-1.5 cursor-ew-resize z-20 hover:bg-blue-400/20 transition-colors"
+        className="absolute top-3 bottom-5 right-0 w-1.5 cursor-ew-resize z-20 hover:bg-blue-400/20 transition-colors"
       />
       {/* Bottom Edge Resize Handle */}
       <div
         onPointerDown={(e) => startResize('bottom', e)}
         onDoubleClick={resetPanelSize}
         title="拖动调整高度（双击还原默认尺寸）"
-        className="absolute inset-x-3 bottom-0 h-1.5 cursor-ns-resize z-20 hover:bg-blue-400/20 transition-colors"
+        className="absolute left-3 right-5 bottom-0 h-1.5 cursor-ns-resize z-20 hover:bg-blue-400/20 transition-colors"
       />
       {/* Bottom-Left Corner Resize Handle */}
       <div
@@ -842,14 +748,18 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
       )}
 
       {/* Subtle Footer */}
-      <div className="relative px-3.5 pr-5 py-2 border-t border-slate-100 bg-white/80 flex items-center justify-between gap-2 shrink-0">
+      <div className="relative px-3.5 pr-6 py-1.5 border-t border-slate-100 bg-white/80 flex items-center justify-between gap-2 shrink-0">
         <span className="text-[10px] text-slate-400 truncate">
           {isDesktop ? '桌面端置顶 · 可拖拽边缘调整宽高' : '网页端浮窗 · 可拖拽边缘调整宽高'}
         </span>
         <button
           type="button"
-          onClick={onReturnToWorkspace}
-          className="text-[10.5px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onReturnToWorkspace();
+          }}
+          className="relative z-30 cursor-pointer px-2 py-1 -mr-1 rounded-md text-[10.5px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:bg-[#EEF4FF] active:bg-blue-100 inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors"
         >
           <span>返回记录</span>
           <ArrowUpRight className="w-2.5 h-2.5" />
@@ -860,7 +770,7 @@ export const FloatingMeetingWidget: React.FC<FloatingMeetingWidgetProps> = ({
           onPointerDown={(e) => startResize('bottom-right', e)}
           onDoubleClick={resetPanelSize}
           title="拖动调整宽高（双击还原默认尺寸）"
-          className="group absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-30 flex items-end justify-end p-1"
+          className="group absolute bottom-0 right-0 w-3.5 h-3.5 cursor-nwse-resize z-20 flex items-end justify-end p-0.5"
           aria-label="调整悬浮窗大小"
         >
           <svg

@@ -6,10 +6,7 @@ import { AudienceExperienceView } from './components/AudienceExperienceView';
 import { AuthPageView } from './components/AuthPageView';
 import { CreateRoomModal } from './components/CreateRoomModal';
 import { MediaAssistantView } from './components/MediaAssistantView';
-import {
-  FloatingMeetingWidget,
-  TopActiveRecordingPill,
-} from './components/meetingNotes/FloatingMeetingWidget';
+import { FloatingMeetingWidget } from './components/meetingNotes/FloatingMeetingWidget';
 import { DemoMeetingTutorial } from './components/meetingNotes/DemoMeetingTutorial';
 import { MeetingNotesModule } from './components/meetingNotes/MeetingNotesModule';
 import {
@@ -3010,39 +3007,32 @@ function VamxAppContent() {
       </div>
       </div>
 
-      {/* Top-center floating dark active recording pill when outside the live note editor */}
-      {activeRecordingNoteId &&
-        !(
+      {/* Persistent Desktop Floating Meeting Assistant (single unified window & minimized ball across entire app) */}
+      {(() => {
+        const isViewingActiveRecordingDetail =
+          Boolean(activeRecordingNoteId) &&
+          activeActorContext !== 'guest' &&
+          activeActorContext !== 'interpreter' &&
           activeSection === 'ai-notes' &&
           meetingSubSection === 'detail' &&
-          activeMeetingNoteId === activeRecordingNoteId
-        ) &&
-        (() => {
-          const liveRec = meetingNotes.find((n) => n.id === activeRecordingNoteId);
-          if (!liveRec) return null;
-          return (
-            <TopActiveRecordingPill
-              meeting={liveRec}
-              audioBars={audioBars}
-              onReturn={() => {
-                setActiveMeetingNoteId(liveRec.id);
-                setActiveSection('ai-notes');
-                setMeetingSubSection('detail');
-              }}
-              onPause={handlePauseMeetingRecording}
-              onResume={handleResumeMeetingRecording}
-              onEnd={handleEndMeetingRecording}
-            />
-          );
-        })()}
+          activeMeetingNoteId === activeRecordingNoteId;
 
-      {/* Persistent Desktop Floating Meeting Assistant (shared session across entire app!) */}
-      <FloatingMeetingWidget
-        meeting={meetingNotes.find((n) => n.id === (activeRecordingNoteId || activeMeetingNoteId)) || null}
-        mode={floatingMode}
-        showRecorderFloat={showRecorderFloat}
-        showSubtitleFloat={showSubtitleFloat}
-        audioBars={audioBars}
+        const effectiveFloatingMode: FloatingWidgetMode =
+          floatingMode === 'hidden' &&
+          !showRecorderFloat &&
+          !showSubtitleFloat &&
+          Boolean(activeRecordingNoteId) &&
+          !isViewingActiveRecordingDetail
+            ? 'collapsed'
+            : floatingMode;
+
+        return (
+          <FloatingMeetingWidget
+            meeting={meetingNotes.find((n) => n.id === (activeRecordingNoteId || activeMeetingNoteId)) || null}
+            mode={effectiveFloatingMode}
+            showRecorderFloat={showRecorderFloat}
+            showSubtitleFloat={showSubtitleFloat}
+            audioBars={audioBars}
         micPermission={micPermission}
         systemAudioActive={systemAudioActive}
         audioWarning={audioWarning}
@@ -3070,12 +3060,18 @@ function VamxAppContent() {
           setMeetingSubSection('ask');
         }}
         onReturnToWorkspace={() => {
-          const targetId = activeRecordingNoteId || activeMeetingNoteId;
-          if (targetId) {
-            setActiveMeetingNoteId(targetId);
-            setActiveSection('ai-notes');
-            setMeetingSubSection('detail');
+          if (activeActorContext === 'guest' || activeActorContext === 'interpreter') {
+            setActiveActorContext('org-a-host');
           }
+          const targetId = activeRecordingNoteId || activeMeetingNoteId;
+          setActiveSection('ai-notes');
+          if (targetId && meetingNotes.some((n) => n.id === targetId && !n.inTrash)) {
+            setActiveMeetingNoteId(targetId);
+            setMeetingSubSection('detail');
+          } else {
+            setMeetingSubSection('home');
+          }
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onCloseWidget={() => {
           setFloatingMode('hidden');
@@ -3083,6 +3079,8 @@ function VamxAppContent() {
           setShowSubtitleFloat(false);
         }}
       />
+        );
+      })()}
 
       {showDuplicateRecAlert && (() => {
         const ongoingNote =

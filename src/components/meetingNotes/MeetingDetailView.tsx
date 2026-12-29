@@ -96,9 +96,15 @@ import {
   TARGET_LANGUAGE_OPTIONS,
 } from '../../utils/meetingDraft';
 import {
+  buildNoteRoleDataset,
+  downloadAudioFile,
   downloadDocx,
+  downloadRoleDatasetJson,
+  downloadRoleDatasetMarkdown,
   downloadSrt,
+  downloadTextArtifact,
   exportPdfViaPrint,
+  getAudioFormatLabel,
 } from '../../utils/meetingExport';
 import { MindMapRenderer } from './MindMapRenderer';
 import { RecordCollaborationDrawer } from './RecordCollaborationDrawer';
@@ -1217,47 +1223,126 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     }
   };
 
-  const handleDownloadExport = (
-    kind: 'transcript' | 'manual' | 'ai' | 'actions' | 'json' | 'docx' | 'pdf' | 'srt'
+  const [exportingKind, setExportingKind] = useState<string | null>(null);
+
+  const handleDownloadExport = async (
+    kind:
+      | 'transcript'
+      | 'manual'
+      | 'ai'
+      | 'actions'
+      | 'json'
+      | 'docx'
+      | 'pdf'
+      | 'srt'
+      | 'audio-original'
+      | 'audio-interpreted'
+      | 'roles-json'
+      | 'roles-md'
   ) => {
-    if (kind === 'docx') {
-      void downloadDocx(note, activeVersion);
-      return;
+    setExportingKind(kind);
+    try {
+      if (kind === 'docx') {
+        await downloadDocx(note, activeVersion);
+        showSelectionToast('已开始下载 Word 文档');
+        return;
+      }
+      if (kind === 'pdf') {
+        exportPdfViaPrint(note, activeVersion);
+        showSelectionToast('已打开 PDF 打印导出');
+        return;
+      }
+      if (kind === 'srt') {
+        downloadSrt(note);
+        showSelectionToast('已开始下载 SRT 字幕');
+        return;
+      }
+      if (kind === 'audio-original') {
+        if (!resolvedOriginalAudioUrl) {
+          showSelectionToast('当前记录暂无可导出的音频原文件');
+          return;
+        }
+        const res = await downloadAudioFile(resolvedOriginalAudioUrl, note.title, 'audio');
+        showSelectionToast(
+          res.ok
+            ? `已开始下载音频原文件${res.ext ? ` (.${res.ext})` : ''}`
+            : '音频下载失败，请稍后重试'
+        );
+        return;
+      }
+      if (kind === 'audio-interpreted') {
+        if (!resolvedInterpretedAudioUrl) {
+          showSelectionToast('当前记录暂无人工同传音轨');
+          return;
+        }
+        const res = await downloadAudioFile(
+          resolvedInterpretedAudioUrl,
+          note.title,
+          'interpreted_audio'
+        );
+        showSelectionToast(
+          res.ok
+            ? `已开始下载人工同传音轨${res.ext ? ` (.${res.ext})` : ''}`
+            : '音轨下载失败，请稍后重试'
+        );
+        return;
+      }
+      if (kind === 'transcript') {
+        const content = note.rawTranscript
+          .map(
+            (s) =>
+              `[${s.timeLabel}] ${s.speaker}: ${s.sourceText}${
+                s.translatedText ? `\n  译文: ${s.translatedText}` : ''
+              }`
+          )
+          .join('\n\n');
+        downloadTextArtifact(content, note.title, 'transcript', 'txt');
+        showSelectionToast('已开始下载转写文本');
+        return;
+      }
+      if (kind === 'manual') {
+        downloadTextArtifact(note.manualNotes || '', note.title, 'notes', 'md', 'text/markdown;charset=utf-8');
+        showSelectionToast(isPureTextNote ? '已开始下载笔记正文' : '已开始下载人工笔记');
+        return;
+      }
+      if (kind === 'ai') {
+        const content =
+          activeVersion?.contentMarkdown || activeVersion?.summary || '暂无已生成的 AI 纪要版本';
+        downloadTextArtifact(content, note.title, 'summary', 'md', 'text/markdown;charset=utf-8');
+        showSelectionToast(isPureTextNote ? '已开始下载 AI 总结' : '已开始下载 AI 纪要');
+        return;
+      }
+      if (kind === 'actions') {
+        const content = note.actionItems
+          .map((a) => `- [${a.status}] ${a.task} | 负责人: ${a.owner} | 截止: ${a.deadline}`)
+          .join('\n');
+        downloadTextArtifact(content, note.title, 'actions', 'md', 'text/markdown;charset=utf-8');
+        showSelectionToast('已开始下载行动清单');
+        return;
+      }
+      if (kind === 'roles-json') {
+        downloadRoleDatasetJson(buildNoteRoleDataset(note, linkedRoom), note.title);
+        showSelectionToast('已开始下载发言人/译员/听众数据 (.json)');
+        return;
+      }
+      if (kind === 'roles-md') {
+        downloadRoleDatasetMarkdown(buildNoteRoleDataset(note, linkedRoom), note.title);
+        showSelectionToast('已开始下载角色发言报告 (.md)');
+        return;
+      }
+      downloadTextArtifact(
+        JSON.stringify(note, null, 2),
+        note.title,
+        'archive',
+        'json',
+        'application/json;charset=utf-8'
+      );
+      showSelectionToast('已开始下载完整存档');
+    } catch {
+      showSelectionToast('导出失败，请稍后重试');
+    } finally {
+      setExportingKind(null);
     }
-    if (kind === 'pdf') {
-      exportPdfViaPrint(note, activeVersion);
-      return;
-    }
-    if (kind === 'srt') {
-      downloadSrt(note);
-      return;
-    }
-    let content = '';
-    let ext = 'md';
-    if (kind === 'transcript') {
-      content = note.rawTranscript
-        .map((s) => `[${s.timeLabel}] ${s.speaker}: ${s.sourceText}${s.translatedText ? `\n  译文: ${s.translatedText}` : ''}`)
-        .join('\n\n');
-      ext = 'txt';
-    } else if (kind === 'manual') {
-      content = note.manualNotes;
-    } else if (kind === 'ai') {
-      content = activeVersion?.contentMarkdown || activeVersion?.summary || '暂无已生成的 AI 纪要版本';
-    } else if (kind === 'actions') {
-      content = note.actionItems
-        .map((a) => `- [${a.status}] ${a.task} | 负责人: ${a.owner} | 截止: ${a.deadline}`)
-        .join('\n');
-    } else {
-      content = JSON.stringify(note, null, 2);
-      ext = 'json';
-    }
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${note.title.replace(/\s+/g, '_')}_${kind}.${ext}`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const srcMeta = SOURCE_META[note.source];
@@ -1528,100 +1613,287 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 <ChevronDown className="w-3 h-3 opacity-80" />
               </button>
               {showExportMenu && (
-                <div className="absolute right-0 top-10 w-64 rounded-xl bg-white border border-slate-200/90 shadow-[0_14px_38px_rgba(15,23,42,0.12),0_2px_8px_rgba(15,23,42,0.05)] py-1.5 z-50 text-xs">
-                  <div className="px-3.5 pt-1 pb-1 text-[10px] font-medium text-slate-400">
-                    常用格式
+                <div className="absolute right-0 top-10 w-[308px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_18px_48px_-12px_rgba(15,23,42,0.16),0_2px_10px_rgba(15,23,42,0.05)] p-2 z-50 text-xs">
+                  {/* Primary Formats */}
+                  <div className="px-2 pt-1 pb-1.5 text-[10.5px] font-medium text-slate-400">
+                    文档与字幕
                   </div>
-                  {(isPureTextNote
-                    ? ([
-                        { id: 'docx', label: 'Word 文档 (.docx)', desc: '排版完整，可直接编辑与分发', disabled: false },
-                        { id: 'pdf', label: 'PDF 文档 (.pdf)', desc: '打印级排版，适合归档与发送', disabled: false },
-                      ] as const)
-                    : ([
-                        { id: 'docx', label: 'Word 文档 (.docx)', desc: '包含纪要、待办与完整转写', disabled: false },
-                        { id: 'pdf', label: 'PDF 文档 (.pdf)', desc: '打印级排版，适合归档与发送', disabled: false },
-                        {
-                          id: 'srt',
-                          label: 'SRT 字幕 (.srt)',
-                          desc: note.rawTranscript.length > 0 ? '标准时间轴字幕（含译文）' : '暂无可导出的转写内容',
-                          disabled: note.rawTranscript.length === 0,
-                        },
-                      ] as const)
-                  ).map((exp) => (
-                    <button
-                      key={exp.id}
-                      type="button"
-                      onClick={() => {
-                        handleDownloadExport(exp.id);
-                        setShowExportMenu(false);
-                      }}
-                      disabled={exp.disabled}
-                      className="w-full px-3.5 py-2 text-left hover:bg-[#F4F7FE] text-slate-800 flex items-center justify-between gap-3 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-900 truncate">{exp.label}</div>
-                        <div className="text-[10.5px] text-slate-400 truncate mt-0.5">{exp.desc}</div>
-                      </div>
-                      <Download className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                    </button>
-                  ))}
+                  <div className="space-y-0.5">
+                    {(isPureTextNote
+                      ? [
+                          {
+                            id: 'docx' as const,
+                            label: 'Word 文档',
+                            tag: 'DOCX',
+                            desc: '排版完整，可直接编辑与分发',
+                            iconBg: 'bg-[#EEF4FF] text-[#2563EB]',
+                            Icon: FileText,
+                            disabled: false,
+                          },
+                          {
+                            id: 'pdf' as const,
+                            label: 'PDF 文档',
+                            tag: 'PDF',
+                            desc: '打印级排版，适合归档与发送',
+                            iconBg: 'bg-rose-50 text-rose-500',
+                            Icon: FileText,
+                            disabled: false,
+                          },
+                        ]
+                      : [
+                          {
+                            id: 'docx' as const,
+                            label: 'Word 文档',
+                            tag: 'DOCX',
+                            desc: '包含纪要、待办与完整转写',
+                            iconBg: 'bg-[#EEF4FF] text-[#2563EB]',
+                            Icon: FileText,
+                            disabled: false,
+                          },
+                          {
+                            id: 'pdf' as const,
+                            label: 'PDF 文档',
+                            tag: 'PDF',
+                            desc: '打印级排版，适合归档与发送',
+                            iconBg: 'bg-rose-50 text-rose-500',
+                            Icon: FileText,
+                            disabled: false,
+                          },
+                          {
+                            id: 'srt' as const,
+                            label: 'SRT 字幕',
+                            tag: 'SRT',
+                            desc:
+                              note.rawTranscript.length > 0
+                                ? '标准时间轴字幕（含译文）'
+                                : '暂无可导出的转写内容',
+                            iconBg: 'bg-amber-50 text-amber-600',
+                            Icon: Subtitles,
+                            disabled: note.rawTranscript.length === 0,
+                          },
+                        ]
+                    ).map((exp) => {
+                      const ItemIcon = exp.Icon;
+                      return (
+                        <button
+                          key={exp.id}
+                          type="button"
+                          onClick={() => {
+                            void handleDownloadExport(exp.id);
+                            setShowExportMenu(false);
+                          }}
+                          disabled={exp.disabled || exportingKind === exp.id}
+                          className="w-full px-2 py-2 rounded-xl text-left hover:bg-slate-50 flex items-center gap-2.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed group"
+                        >
+                          <span
+                            className={`w-8 h-8 rounded-lg ${exp.iconBg} flex items-center justify-center shrink-0`}
+                          >
+                            <ItemIcon className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium text-slate-900 group-hover:text-[#2563EB] transition-colors truncate">
+                                {exp.label}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {exp.desc}
+                            </div>
+                          </div>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-mono text-[10px] font-medium shrink-0">
+                            {exp.tag}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                  <div className="my-1.5 border-t border-slate-100" />
-                  <div className="px-3.5 pb-1 text-[10px] font-medium text-slate-400">
+                  {/* Original Audio Track Section (Meeting Records Only) */}
+                  {!isPureTextNote && (
+                    <>
+                      <div className="my-2 border-t border-slate-100" />
+                      <div className="px-2 pb-1.5 text-[10.5px] font-medium text-slate-400">
+                        音频原文件
+                      </div>
+                      <div className="space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleDownloadExport('audio-original');
+                            setShowExportMenu(false);
+                          }}
+                          disabled={!resolvedOriginalAudioUrl || exportingKind === 'audio-original'}
+                          className="w-full px-2 py-2 rounded-xl text-left hover:bg-slate-50 flex items-center gap-2.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed group"
+                        >
+                          <span className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                            <FileAudio className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium text-slate-900 group-hover:text-emerald-700 transition-colors truncate">
+                              原声录音
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {resolvedOriginalAudioUrl
+                                ? '导出原始录制的完整音频文件'
+                                : '当前记录暂无可下载的音频文件'}
+                            </div>
+                          </div>
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-mono text-[10px] font-medium shrink-0">
+                            {resolvedOriginalAudioUrl
+                              ? getAudioFormatLabel(resolvedOriginalAudioUrl)
+                              : '无'}
+                          </span>
+                        </button>
+
+                        {isHumanInterpretationSession && resolvedInterpretedAudioUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleDownloadExport('audio-interpreted');
+                              setShowExportMenu(false);
+                            }}
+                            disabled={exportingKind === 'audio-interpreted'}
+                            className="w-full px-2 py-2 rounded-xl text-left hover:bg-slate-50 flex items-center gap-2.5 transition-colors disabled:opacity-45 disabled:cursor-not-allowed group"
+                          >
+                            <span className="w-8 h-8 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center shrink-0">
+                              <Headphones className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-medium text-slate-900 group-hover:text-teal-700 transition-colors truncate">
+                                人工同传音轨
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                                独立保存的同传译员音轨
+                              </div>
+                            </div>
+                            <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-mono text-[10px] font-medium shrink-0">
+                              {getAudioFormatLabel(resolvedInterpretedAudioUrl)}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {/* Compact Secondary Text & Archive Grid */}
+                  <div className="my-2 border-t border-slate-100" />
+                  <div className="px-2 pb-1.5 text-[10.5px] font-medium text-slate-400">
                     文本与存档
                   </div>
-                  {(isPureTextNote
-                    ? ([
-                        { id: 'manual', label: '笔记正文 (.md)', desc: '纯文字编辑内容', disabled: false },
-                        {
-                          id: 'ai',
-                          label: 'AI 总结 (.md)',
-                          desc: activeVersion ? activeVersion.templateName : '请先生成 AI 总结',
-                          disabled: !activeVersion,
-                        },
-                        {
-                          id: 'actions',
-                          label: '待办事项 (.md)',
-                          desc: note.actionItems.length > 0 ? `共 ${note.actionItems.length} 条任务` : '暂无待办事项',
-                          disabled: note.actionItems.length === 0,
-                        },
-                        { id: 'json', label: '完整存档 (.json)', desc: '包含正文、元数据及历史版本', disabled: false },
-                      ] as const)
-                    : ([
-                        { id: 'transcript', label: '原始转写文本 (.txt)', desc: '保留时间戳与发言人标注', disabled: false },
-                        { id: 'manual', label: '人工笔记 (.md)', desc: '独立保存的个人记录内容', disabled: false },
-                        {
-                          id: 'ai',
-                          label: '当前 AI 纪要 (.md)',
-                          desc: activeVersion ? activeVersion.templateName : '请先生成 AI 纪要',
-                          disabled: !activeVersion,
-                        },
-                        {
-                          id: 'actions',
-                          label: '行动事项清单 (.md)',
-                          desc: note.actionItems.length > 0 ? `共 ${note.actionItems.length} 条任务` : '暂无行动事项',
-                          disabled: note.actionItems.length === 0,
-                        },
-                        { id: 'json', label: '完整结构化存档 (.json)', desc: '包含元数据、标记、引用及历史版本', disabled: false },
-                      ] as const)
-                  ).map((exp) => (
+                  <div className="grid grid-cols-2 gap-1 px-0.5">
+                    {(isPureTextNote
+                      ? [
+                          {
+                            id: 'manual' as const,
+                            label: '笔记正文',
+                            ext: '.md',
+                            disabled: !note.manualNotes.trim(),
+                          },
+                          {
+                            id: 'ai' as const,
+                            label: 'AI 总结',
+                            ext: '.md',
+                            disabled: !activeVersion,
+                          },
+                          {
+                            id: 'actions' as const,
+                            label: `待办 (${note.actionItems.length})`,
+                            ext: '.md',
+                            disabled: note.actionItems.length === 0,
+                          },
+                        ]
+                      : [
+                          {
+                            id: 'transcript' as const,
+                            label: '转写文本',
+                            ext: '.txt',
+                            disabled: note.rawTranscript.length === 0,
+                          },
+                          {
+                            id: 'manual' as const,
+                            label: '人工笔记',
+                            ext: '.md',
+                            disabled: !note.manualNotes.trim(),
+                          },
+                          {
+                            id: 'ai' as const,
+                            label: 'AI 纪要',
+                            ext: '.md',
+                            disabled: !activeVersion,
+                          },
+                          {
+                            id: 'actions' as const,
+                            label: `行动 (${note.actionItems.length})`,
+                            ext: '.md',
+                            disabled: note.actionItems.length === 0,
+                          },
+                        ]
+                    ).map((exp) => (
+                      <button
+                        key={exp.id}
+                        type="button"
+                        onClick={() => {
+                          void handleDownloadExport(exp.id);
+                          setShowExportMenu(false);
+                        }}
+                        disabled={exp.disabled}
+                        className="h-8 px-2.5 rounded-lg bg-slate-50/80 hover:bg-slate-100 border border-slate-200/60 text-left flex items-center justify-between gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <span className="text-[11.5px] font-medium text-slate-700 truncate">
+                          {exp.label}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                          {exp.ext}
+                        </span>
+                      </button>
+                    ))}
+                    {!isPureTextNote && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleDownloadExport('roles-json');
+                            setShowExportMenu(false);
+                          }}
+                          className="h-8 px-2.5 rounded-lg bg-slate-50/80 hover:bg-slate-100 border border-slate-200/60 text-left flex items-center justify-between gap-1.5 transition-colors"
+                        >
+                          <span className="text-[11.5px] font-medium text-slate-700 truncate">
+                            发言/译员/听众
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400 shrink-0">.json</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleDownloadExport('roles-md');
+                            setShowExportMenu(false);
+                          }}
+                          className="h-8 px-2.5 rounded-lg bg-slate-50/80 hover:bg-slate-100 border border-slate-200/60 text-left flex items-center justify-between gap-1.5 transition-colors"
+                        >
+                          <span className="text-[11.5px] font-medium text-slate-700 truncate">
+                            角色发言报告
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400 shrink-0">.md</span>
+                        </button>
+                      </>
+                    )}
                     <button
-                      key={exp.id}
                       type="button"
                       onClick={() => {
-                        handleDownloadExport(exp.id);
+                        void handleDownloadExport('json');
                         setShowExportMenu(false);
                       }}
-                      disabled={exp.disabled}
-                      className="w-full px-3.5 py-2 text-left hover:bg-slate-50 text-slate-800 flex items-center justify-between gap-3 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                      className="col-span-2 h-8 px-2.5 rounded-lg bg-slate-50/80 hover:bg-slate-100 border border-slate-200/60 text-left flex items-center justify-between gap-2 transition-colors"
                     >
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-800 truncate">{exp.label}</div>
-                        <div className="text-[10.5px] text-slate-400 truncate mt-0.5">{exp.desc}</div>
-                      </div>
-                      <Download className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="text-[11.5px] font-medium text-slate-700 truncate">
+                        完整结构化存档
+                        <span className="text-[10.5px] text-slate-400 font-normal ml-1.5">
+                          含元数据与历史版本
+                        </span>
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-400 shrink-0">.json</span>
                     </button>
-                  ))}
+                  </div>
                 </div>
               )}
             </div>

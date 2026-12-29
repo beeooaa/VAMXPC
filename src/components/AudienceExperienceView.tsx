@@ -196,6 +196,9 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   const [remoteMicError, setRemoteMicError] = useState<string | null>(null);
   const [isSendingRemoteUtterance, setIsSendingRemoteUtterance] = useState(false);
   const [interpreterMicOn, setInterpreterMicOn] = useState(false);
+  const [interpreterMicError, setInterpreterMicError] = useState<string | null>(null);
+  const [interpreterMicBusy, setInterpreterMicBusy] = useState(false);
+  const interpreterMediaStreamRef = useRef<MediaStream | null>(null);
   const remoteSpeechRecRef = useRef<{ start: () => void; stop: () => void } | null>(null);
   const remoteMediaStreamRef = useRef<MediaStream | null>(null);
   const remoteMicContinueRef = useRef(false);
@@ -208,6 +211,14 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   const [sharePassword, setSharePassword] = useState('2026');
   const [shareUnlocked, setShareUnlocked] = useState(true);
   const [shareAutoTts, setShareAutoTts] = useState(false);
+
+  const stopInterpreterMicCapture = () => {
+    if (interpreterMediaStreamRef.current) {
+      interpreterMediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
+      interpreterMediaStreamRef.current = null;
+    }
+    setInterpreterMicOn(false);
+  };
 
   const stopRemoteMicCapture = () => {
     remoteMicContinueRef.current = false;
@@ -228,6 +239,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   useEffect(() => {
     return () => {
       stopRemoteMicCapture();
+      stopInterpreterMicCapture();
     };
   }, []);
 
@@ -651,10 +663,11 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   const isPendingSpeakRequest =
     !isInterpreterParticipant && !isApprovedSpeaker && myActiveSpeakRequest?.status === 'pending';
 
-  // Interpreters default to listening to speaker original audio
+  // Interpreters default to listening to speaker original audio & viewing bilingual source + AI reference
   useEffect(() => {
     if (isInterpreterParticipant) {
       setListenMode('original');
+      setCaptionMode('bilingual');
     } else if (room.humanInterpretationEnabled) {
       setListenMode('interpreted');
     } else if (room.aiVoiceBroadcastEnabled) {
@@ -664,31 +677,90 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     }
   }, [room.id, room.humanInterpretationEnabled, room.aiVoiceBroadcastEnabled, isInterpreterParticipant]);
 
-  const handleToggleInterpreterMic = () => {
-    if (!isPrimaryInterpreterParticipant) return;
+  const isUtteranceAiRefFailed = (u: UtteranceSegment): boolean => {
+    if (u.status === 'failed') return true;
+    const tr = (getAudienceUttTranslation(u) || '').trim();
+    if (!tr && u.sourceText.trim()) return true;
+    return /(翻译失败|暂不可用|网络异常)/.test(tr);
+  };
+
+  const hasAiRefTranslationIssue =
+    room.utterances.length > 0 &&
+    room.utterances.slice(-3).some((u) => isUtteranceAiRefFailed(u));
+
+  const handleToggleInterpreterMic = async () => {
+    if (!isPrimaryInterpreterParticipant || interpreterMicBusy) return;
     if (room.status === '已结束' || room.status === '可审阅' || room.status === '已发布') {
-      setRecoveryLog('会议已结束，无法开启译员麦克风');
+      setRecoveryLog('会议已结束，无法开启人工译音麦克风');
       return;
     }
-    const next = !interpreterMicOn;
-    setInterpreterMicOn(next);
-    if (next) {
-      audioEngine.playTestTone('interpreter', 0.16);
-      setRecoveryLog('译员麦克风已开启，正在向听众广播人工同传译音');
-    } else {
+    setInterpreterMicError(null);
+
+    if (interpreterMicOn) {
+      // Closing interpreter mic ONLY stops this interpreter's personal output; meeting continues unaffected
+      stopInterpreterMicCapture();
       audioEngine.stopAllTones();
-      setRecoveryLog('译员麦克风已关闭');
+      setRecoveryLog('已关闭个人人工译音输出，不影响整场会议与发言人原声');
+      onUpdateRoom(room.id, (prev) => ({
+        ...prev,
+        members: prev.members.map((m) =>
+          m.id === currentGuestId ? { ...m, micReady: false } : m
+        ),
+        tracks: {
+          ...prev.tracks,
+          interpreted: {
+            ...prev.tracks.interpreted,
+            label: `人工译音通道（待机）`,
+          },
+        },
+      }));
+      return;
     }
-    onUpdateRoom(room.id, (prev) => ({
-      ...prev,
-      members: prev.members.map((m) =>
-        m.id === currentGuestId ? { ...m, micReady: next } : m
-      ),
-    }));
+
+    setInterpreterMicBusy(true);
+    try {
+      // Capture into the independent human interpretation channel (never the ordinary speaker queue)
+      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        interpreterMediaStreamRef.current = stream;
+      }
+      setInterpreterMicOn(true);
+      audioEngine.playTestTone('interpreter', 0.14);
+      setRecoveryLog(`人工译音通道已开启，正在向 ${room.targetLang} 听众输出个人译音`);
+      onUpdateRoom(room.id, (prev) => ({
+        ...prev,
+        members: prev.members.map((m) =>
+          m.id === currentGuestId ? { ...m, micReady: true } : m
+        ),
+        tracks: {
+          ...prev.tracks,
+          interpreted: {
+            ...prev.tracks.interpreted,
+            label: `人工译音通道（输出中 · ${prev.targetLang}）`,
+          },
+        },
+      }));
+    } catch (err) {
+      const msg =
+        err instanceof DOMException && err.name === 'NotAllowedError'
+          ? '麦克风权限被拒绝，请在浏览器地址栏允许访问后重试'
+          : '无法访问麦克风设备，请检查连接状态（不影响收听原声）';
+      setInterpreterMicError(msg);
+      setInterpreterMicOn(false);
+      setRecoveryLog(msg);
+    } finally {
+      setInterpreterMicBusy(false);
+    }
   };
 
   const handleRequestToSpeak = () => {
-    if (!isJoined || isPendingSpeakRequest || isApprovedSpeaker) return;
+    if (!isJoined || isInterpreterParticipant || isPendingSpeakRequest || isApprovedSpeaker) return;
     setRemoteMicError(null);
     const now = new Date();
     const requestedAt = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -1478,25 +1550,68 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               </span>
             </div>
 
-            {room.humanInterpretationEnabled ? (
+            {room.humanInterpretationEnabled || isInterpreterParticipant ? (
               isInterpreterParticipant ? (
-                <div className="space-y-2.5">
-                  <div className="px-3 py-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-emerald-900">
-                        {isPrimaryInterpreterParticipant ? '译员席 · 发言人原声监听中' : '替补译员 · 监听待命中'}
-                      </div>
-                      <p className="text-[11px] text-emerald-700/90 mt-0.5">
-                        无需反复申请发言；您可直接开关麦克风广播人工译音，同时查看原文与 AI 参考译文。
-                      </p>
+                <div className="space-y-3">
+                  <div
+                    className={`px-3.5 py-3 rounded-xl border space-y-1.5 ${
+                      interpreterMicError
+                        ? 'bg-rose-50/70 border-rose-200/80'
+                        : interpreterMicOn
+                        ? 'bg-emerald-50/75 border-emerald-200/90'
+                        : 'bg-slate-50/90 border-slate-200/80'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-semibold text-slate-900">
+                        {isPrimaryInterpreterParticipant
+                          ? '人工译员席 · 独立译音通道'
+                          : '替补译员 · 监听待命'}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                          interpreterMicError
+                            ? 'bg-rose-100/80 border-rose-200 text-rose-700'
+                            : interpreterMicOn
+                            ? 'bg-emerald-100/90 border-emerald-200 text-emerald-800'
+                            : 'bg-white border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            interpreterMicError
+                              ? 'bg-rose-500'
+                              : interpreterMicOn
+                              ? 'bg-emerald-500 animate-pulse'
+                              : 'bg-slate-400'
+                          }`}
+                        />
+                        {interpreterMicError
+                          ? '麦克风不可用'
+                          : interpreterMicOn
+                          ? `译音输出中 · ${room.targetLang}`
+                          : '已静音 · 通道待机'}
+                      </span>
                     </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      默认收听发言人原声；麦克风采集声音仅进入独立人工译音通道，关闭只停止个人译音输出，不影响整场会议。
+                    </p>
                   </div>
+
+                  {interpreterMicError && (
+                    <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200/80 text-[11px] text-rose-700 flex items-start gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>{interpreterMicError}</span>
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-2">
                     {isPrimaryInterpreterParticipant ? (
                       <button
                         type="button"
-                        onClick={handleToggleInterpreterMic}
-                        className={`flex-1 h-10 px-4 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-2 transition-colors ${
+                        disabled={interpreterMicBusy}
+                        onClick={() => void handleToggleInterpreterMic()}
+                        className={`flex-1 h-10 px-4 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 ${
                           interpreterMicOn
                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                             : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
@@ -1504,20 +1619,20 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                       >
                         {interpreterMicOn ? (
                           <>
-                            <Mic className="w-4 h-4 animate-pulse" />
-                            译员麦克风已开启 · 点击关闭
+                            <AudioEqualizerBars active />
+                            <span>关闭人工译音麦克风（仅停止个人输出）</span>
                           </>
                         ) : (
                           <>
-                            <MicOff className="w-4 h-4" />
-                            译员麦克风已关闭 · 点击开启
+                            <Mic className="w-4 h-4" />
+                            <span>{interpreterMicBusy ? '正在连接麦克风...' : '开启人工译音麦克风'}</span>
                           </>
                         )}
                       </button>
                     ) : (
                       <div className="flex-1 h-10 px-3 text-xs font-medium rounded-lg bg-slate-100 text-slate-500 inline-flex items-center justify-center gap-1.5">
                         <Lock className="w-3.5 h-3.5" />
-                        仅主译员可开麦广播，等待主持人交接
+                        仅主译员可开启人工译音通道，等待主持人交接
                       </div>
                     )}
                   </div>
@@ -1888,7 +2003,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               )}
             </div>
 
-            {room.humanInterpretationEnabled && !room.audienceCaptionsEnabled ? (
+            {room.humanInterpretationEnabled && !room.audienceCaptionsEnabled && !isInterpreterParticipant ? (
               <div className="py-8 text-center space-y-1">
                 <p className="text-xs font-medium text-slate-600">
                   {t.audience.captionsDisabledTitle}
@@ -1899,6 +2014,15 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               </div>
             ) : (
               <div className="space-y-2">
+                {isInterpreterParticipant && hasAiRefTranslationIssue && (
+                  <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 flex items-center gap-2">
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>
+                      AI 参考译文暂不可用 — 发言人原声监听与人工译音通道不受影响，可继续同传
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between text-[11px] text-slate-400">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-slate-600">
                     <input
@@ -1916,7 +2040,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
 
                 <div className="divide-y divide-slate-100 max-h-[280px] overflow-y-auto pr-1">
                   {room.utterances
-                    .filter((u) => showDrafts || u.status === 'confirmed')
+                    .filter((u) => showDrafts || u.status === 'confirmed' || isInterpreterParticipant)
                     .map((u) => {
                       const isHumanUtt = Boolean(
                         room.humanInterpretationEnabled &&
@@ -1924,6 +2048,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                           !u.interpreterName.includes('AI') &&
                           u.interpreterName !== '待指派'
                       );
+                      const aiRefFailed = isUtteranceAiRefFailed(u);
                       return (
                       <div key={u.id} className="py-3 space-y-1.5">
                         <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 flex-wrap">
@@ -1937,15 +2062,15 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                               : activeAudienceSubLabel}
                           </span>
                         </div>
-                        {(captionMode === 'bilingual' || captionMode === 'source') && (
+                        {(captionMode === 'bilingual' || captionMode === 'source' || isInterpreterParticipant) && (
                           <div className="flex items-start gap-1.5">
-                            {room.humanInterpretationEnabled && (
+                            {(room.humanInterpretationEnabled || isInterpreterParticipant) && (
                               <span className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">
                                 发言原文
                               </span>
                             )}
                             <p
-                              className={`text-slate-600 ${
+                              className={`text-slate-700 ${
                                 captionFontSize === 'lg'
                                   ? 'text-base'
                                   : captionFontSize === 'sm'
@@ -1957,13 +2082,15 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                             </p>
                           </div>
                         )}
-                        {(captionMode === 'bilingual' || captionMode === 'target') &&
+                        {(captionMode === 'bilingual' || captionMode === 'target' || isInterpreterParticipant) &&
                           roomLangMode !== 'transcribe-only' && (
                             <div className="flex items-start gap-1.5">
-                              {room.humanInterpretationEnabled && (
+                              {(room.humanInterpretationEnabled || isInterpreterParticipant) && (
                                 <span
                                   className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium border ${
-                                    isInterpreterParticipant || !isHumanUtt
+                                    aiRefFailed
+                                      ? 'bg-amber-50 border-amber-200/80 text-amber-700'
+                                      : isInterpreterParticipant || !isHumanUtt
                                       ? 'bg-[#EEF4FF] border-blue-200/80 text-[#2563EB]'
                                       : 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
                                   }`}
@@ -1971,21 +2098,27 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                                   {isInterpreterParticipant || !isHumanUtt ? 'AI 参考译文' : '人工译文'}
                                 </span>
                               )}
-                              <p
-                                className={`font-medium ${
-                                  room.humanInterpretationEnabled && !isInterpreterParticipant && isHumanUtt
-                                    ? 'text-emerald-800'
-                                    : 'text-slate-900'
-                                } ${
-                                  captionFontSize === 'lg'
-                                    ? 'text-lg'
-                                    : captionFontSize === 'sm'
-                                    ? 'text-xs'
-                                    : 'text-sm'
-                                }`}
-                              >
-                                {getAudienceUttTranslation(u)}
-                              </p>
+                              {aiRefFailed ? (
+                                <p className="text-xs italic text-amber-700/90 mt-0.5">
+                                  AI 参考译文暂不可用（不影响继续人工同传）
+                                </p>
+                              ) : (
+                                <p
+                                  className={`font-medium ${
+                                    room.humanInterpretationEnabled && !isInterpreterParticipant && isHumanUtt
+                                      ? 'text-emerald-800'
+                                      : 'text-slate-900'
+                                  } ${
+                                    captionFontSize === 'lg'
+                                      ? 'text-lg'
+                                      : captionFontSize === 'sm'
+                                      ? 'text-xs'
+                                      : 'text-sm'
+                                  }`}
+                                >
+                                  {getAudienceUttTranslation(u)}
+                                </p>
+                              )}
                             </div>
                           )}
                       </div>
@@ -2161,25 +2294,83 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               </button>
             )}
 
-            {isJoined && !isSpeakerView && !isPendingSpeakRequest && (
-              <button
-                type="button"
-                onClick={handleRequestToSpeak}
-                className="h-8 px-3 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Hand className="w-3.5 h-3.5" />
-                <span>申请发言</span>
-              </button>
-            )}
+            {isInterpreterParticipant ? (
+              <div className="flex items-center gap-2 shrink-0">
+                <span
+                  className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    interpreterMicError
+                      ? 'bg-rose-950/60 border-rose-700/70 text-rose-200'
+                      : interpreterMicOn
+                      ? 'bg-emerald-950/70 border-emerald-600/70 text-emerald-200'
+                      : 'bg-slate-900 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      interpreterMicError
+                        ? 'bg-rose-400'
+                        : interpreterMicOn
+                        ? 'bg-emerald-400 animate-pulse'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                  <span>
+                    {interpreterMicError
+                      ? '麦克风异常'
+                      : interpreterMicOn
+                      ? `人工译音输出中 · ${room.targetLang}`
+                      : '译音已静音'}
+                  </span>
+                </span>
+                {isPrimaryInterpreterParticipant && (
+                  <button
+                    type="button"
+                    disabled={interpreterMicBusy}
+                    onClick={() => void handleToggleInterpreterMic()}
+                    title="关闭只停止个人译音输出，不影响整场会议"
+                    className={`h-8 px-3 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors disabled:opacity-60 ${
+                      interpreterMicOn
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                    }`}
+                  >
+                    {interpreterMicOn ? (
+                      <>
+                        <Mic className="w-3.5 h-3.5" />
+                        <span>关闭译音麦</span>
+                      </>
+                    ) : (
+                      <>
+                        <MicOff className="w-3.5 h-3.5" />
+                        <span>开启译音麦</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {isJoined && !isSpeakerView && !isPendingSpeakRequest && (
+                  <button
+                    type="button"
+                    onClick={handleRequestToSpeak}
+                    className="h-8 px-3 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Hand className="w-3.5 h-3.5" />
+                    <span>申请发言</span>
+                  </button>
+                )}
 
-            {isPendingSpeakRequest && !isSpeakerView && (
-              <button
-                type="button"
-                onClick={handleCancelSpeakRequest}
-                className="h-8 px-3 text-xs font-medium text-amber-200 bg-amber-950/60 border border-amber-700/70 hover:bg-amber-900/60 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <span>等待批准 · 取消申请</span>
-              </button>
+                {isPendingSpeakRequest && !isSpeakerView && (
+                  <button
+                    type="button"
+                    onClick={handleCancelSpeakRequest}
+                    className="h-8 px-3 text-xs font-medium text-amber-200 bg-amber-950/60 border border-amber-700/70 hover:bg-amber-900/60 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <span>等待批准 · 取消申请</span>
+                  </button>
+                )}
+              </>
             )}
 
             {isJoined && !embeddedPreview && (
@@ -2194,6 +2385,20 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
             )}
           </div>
         </div>
+
+        {isInterpreterParticipant && hasAiRefTranslationIssue && (
+          <div className="px-6 py-2 bg-amber-950/70 border-b border-amber-800/60 text-xs text-amber-200 flex items-center justify-center gap-2">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>AI 参考译文暂不可用 — 发言人原声与独立人工译音通道不受影响，可继续同传</span>
+          </div>
+        )}
+
+        {isInterpreterParticipant && interpreterMicError && (
+          <div className="px-6 py-2 bg-rose-950/70 border-b border-rose-800/60 text-xs text-rose-200 flex items-center justify-center gap-2">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>{interpreterMicError}</span>
+          </div>
+        )}
 
         {room.status === '暂停' && (
           <div className="px-6 py-2 bg-amber-950/70 border-b border-amber-800/60 text-xs text-amber-200 text-center">
@@ -2260,18 +2465,26 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                         {u.sourceText}
                       </p>
                     )}
-                    {(captionMode === 'bilingual' || captionMode === 'target') && (
-                      <p
-                        className={`font-semibold text-white leading-snug ${
-                          captionFontSize === 'lg'
-                            ? 'text-3xl sm:text-5xl'
-                            : captionFontSize === 'sm'
-                            ? 'text-xl sm:text-2xl'
-                            : 'text-2xl sm:text-4xl'
-                        }`}
-                      >
-                        {getAudienceUttTranslation(u)}
-                      </p>
+                    {(captionMode === 'bilingual' || captionMode === 'target' || isInterpreterParticipant) && (
+                      isUtteranceAiRefFailed(u) ? (
+                        <p className="text-sm italic text-amber-300/90">
+                          {isInterpreterParticipant
+                            ? 'AI 参考译文暂不可用（不影响继续人工同传）'
+                            : '译文暂不可用'}
+                        </p>
+                      ) : (
+                        <p
+                          className={`font-semibold text-white leading-snug ${
+                            captionFontSize === 'lg'
+                              ? 'text-3xl sm:text-5xl'
+                              : captionFontSize === 'sm'
+                              ? 'text-xl sm:text-2xl'
+                              : 'text-2xl sm:text-4xl'
+                          }`}
+                        >
+                          {getAudienceUttTranslation(u)}
+                        </p>
+                      )
                     )}
                   </div>
                 );
@@ -2372,6 +2585,23 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        ) : isInterpreterParticipant ? (
+          <div className="px-5 sm:px-8 py-2.5 border-t border-slate-800 bg-slate-900/80 text-xs text-slate-400 flex items-center justify-between gap-3 flex-wrap shrink-0">
+            <span className="inline-flex items-center gap-2">
+              <Headphones className="w-3.5 h-3.5 text-emerald-400" />
+              <span>
+                独立人工译音通道 ·{' '}
+                {interpreterMicOn ? (
+                  <strong className="text-emerald-300 font-medium">正在输出译音</strong>
+                ) : (
+                  <span>已静音（不影响整场会议）</span>
+                )}
+              </span>
+            </span>
+            <span className="font-mono">
+              原声监听中 · 已同步 {room.utterances.length} 条原文
+            </span>
           </div>
         ) : (
           <div className="px-5 sm:px-8 py-2.5 border-t border-slate-900 text-xs text-slate-500 flex items-center justify-between shrink-0">

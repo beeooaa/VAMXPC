@@ -21,10 +21,7 @@ import {
   Mic,
   Phone,
   Radio,
-  RotateCcw,
-  Save,
   ShieldCheck,
-  SlidersHorizontal,
   User,
   Zap,
 } from 'lucide-react';
@@ -44,7 +41,7 @@ import {
   formatPriceCny,
 } from '../utils/billingEngine';
 
-export type AccountSubTab = 'profile' | 'password' | 'plan' | 'speechline' | 'config';
+export type AccountSubTab = 'profile' | 'password' | 'plan' | 'speechline';
 
 interface AccountPlanViewProps {
   quota: QuotaState;
@@ -54,7 +51,6 @@ interface AccountPlanViewProps {
   onChangeDefaultSpeechLine: (lineId: string) => void;
   onGoToPricing: () => void;
   onBuyMinutesPack?: (minutes: number, priceLabel: string) => void;
-  onSaveBillingConfig?: (next: BillingConfig) => Promise<void> | void;
   onSwitchTestPersona?: (persona: TestPersonaKey) => void;
   onSimulateExpire?: () => void;
 }
@@ -143,7 +139,6 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
   onChangeDefaultSpeechLine,
   onGoToPricing,
   onBuyMinutesPack,
-  onSaveBillingConfig,
   onSwitchTestPersona,
   onSimulateExpire,
 }) => {
@@ -161,10 +156,6 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
   const [showFifoBuckets, setShowFifoBuckets] = useState(false);
   const [showDeductionRules, setShowDeductionRules] = useState(false);
   const [heroArtFailed, setHeroArtFailed] = useState(false);
-
-  // Admin billing config draft state
-  const [configDraft, setConfigDraft] = useState<BillingConfig>(billingConfig);
-  const [configSaving, setConfigSaving] = useState(false);
 
   // Profile state
   const [profile, setProfile] = useState<ProfileData>(() => loadProfile());
@@ -186,10 +177,6 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
   useEffect(() => {
     setSubTab(initialTab);
   }, [initialTab]);
-
-  useEffect(() => {
-    setConfigDraft(billingConfig);
-  }, [billingConfig]);
 
   useEffect(() => {
     setDraftLineId(defaultSpeechLineId);
@@ -243,27 +230,16 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
   );
 
   const navItems: Array<{ id: AccountSubTab; label: string; icon: React.ReactNode }> = [
-    { id: 'plan', label: '我的套餐', icon: <Crown className="w-4 h-4" /> },
-    { id: 'speechline', label: t.header.speechLineMenu, icon: <Radio className="w-4 h-4" /> },
     { id: 'profile', label: t.header.profileMenu, icon: <User className="w-4 h-4" /> },
     { id: 'password', label: '密码与安全', icon: <KeyRound className="w-4 h-4" /> },
-    { id: 'config', label: '计费后台配置', icon: <SlidersHorizontal className="w-4 h-4" /> },
+    { id: 'plan', label: '我的套餐', icon: <Crown className="w-4 h-4" /> },
+    { id: 'speechline', label: t.header.speechLineMenu, icon: <Radio className="w-4 h-4" /> },
   ];
 
   const handleScrollToRecharge = () => {
     const el = document.getElementById('vamx-minute-recharge');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     else onGoToPricing();
-  };
-
-  const handleSaveConfig = async () => {
-    setConfigSaving(true);
-    try {
-      await onSaveBillingConfig?.(configDraft);
-      flashNotice('后台计费配置已保存并全端生效');
-    } finally {
-      setConfigSaving(false);
-    }
   };
 
   const beginEditField = (field: EditableProfileField) => {
@@ -1782,233 +1758,6 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
                   <span className="px-2 py-0.5 rounded-md bg-[#EEF4FF] text-[#2563EB] text-[11px] font-medium shrink-0">
                     已开启
                   </span>
-                </div>
-              </div>
-            </section>
-          </>
-        )}
-
-        {/* ==================== ADMIN BILLING CONFIG ==================== */}
-        {subTab === 'config' && (
-          <>
-            <header className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">计费后台配置</h1>
-                <p className="text-sm text-slate-500 mt-1">
-                  价格、月度额度、充值档位、扣费倍率与低余额提醒均由此统一驱动，保存后立即全端同步。
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfigDraft(DEFAULT_BILLING_CONFIG)}
-                  className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1.5"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  恢复默认
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSaveConfig()}
-                  disabled={configSaving}
-                  className="h-9 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  {configSaving ? '保存中...' : '保存并生效'}
-                </button>
-              </div>
-            </header>
-
-            <section className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] p-6 space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-                <label className="space-y-1.5">
-                  <span className="text-slate-600 font-medium">免费版月度额度（分钟）</span>
-                  <input
-                    type="number"
-                    min={0}
-                    value={configDraft.freeMonthlyMin}
-                    onChange={(e) =>
-                      setConfigDraft((p) => ({ ...p, freeMonthlyMin: Number(e.target.value) || 0 }))
-                    }
-                    className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-[#2563EB]"
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-slate-600 font-medium">专业月度版价格（¥/月）</span>
-                  <input
-                    type="number"
-                    min={1}
-                    step="0.1"
-                    value={configDraft.proMonthlyPriceCny}
-                    onChange={(e) =>
-                      setConfigDraft((p) => ({
-                        ...p,
-                        proMonthlyPriceCny: Number(e.target.value) || 1,
-                      }))
-                    }
-                    className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-[#2563EB]"
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-slate-600 font-medium">专业年度版价格（¥/年）</span>
-                  <input
-                    type="number"
-                    min={1}
-                    step="0.1"
-                    value={configDraft.proYearlyPriceCny}
-                    onChange={(e) =>
-                      setConfigDraft((p) => ({
-                        ...p,
-                        proYearlyPriceCny: Number(e.target.value) || 1,
-                      }))
-                    }
-                    className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-[#2563EB]"
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-slate-600 font-medium">专业版月度额度（分钟/月）</span>
-                  <input
-                    type="number"
-                    min={100}
-                    value={configDraft.proMonthlyMin}
-                    onChange={(e) =>
-                      setConfigDraft((p) => ({ ...p, proMonthlyMin: Number(e.target.value) || 100 }))
-                    }
-                    className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-[#2563EB]"
-                  />
-                </label>
-                <label className="space-y-1.5">
-                  <span className="text-slate-600 font-medium">充值包有效期（个月）</span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={configDraft.topupValidityMonths}
-                    onChange={(e) =>
-                      setConfigDraft((p) => ({
-                        ...p,
-                        topupValidityMonths: Number(e.target.value) || 24,
-                      }))
-                    }
-                    className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-[#2563EB]"
-                  />
-                </label>
-              </div>
-
-              <div className="pt-5 border-t border-slate-100 space-y-3">
-                <h2 className="text-xs font-bold text-slate-700">
-                  服务扣费倍率（每运行 1 分钟扣除的 AI 服务分钟数）
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  {(
-                    [
-                      ['transcription', 'AI 语音转写'],
-                      ['realtimeText', '实时文字翻译'],
-                      ['realtimeVoice', '实时语音翻译'],
-                      ['interpretation', '会议同声传译'],
-                      ['askVamx', 'Ask VAMX（0=免费）'],
-                      ['summaryFirst', '首次总结/导图'],
-                      ['summaryRegenerate', '重复生成总结'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key} className="space-y-1">
-                      <span className="text-slate-500">{label}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.5"
-                        value={configDraft.multipliers[key]}
-                        onChange={(e) =>
-                          setConfigDraft((p) => ({
-                            ...p,
-                            multipliers: {
-                              ...p.multipliers,
-                              [key]: Math.max(0, Number(e.target.value) || 0),
-                            },
-                          }))
-                        }
-                        className="w-full h-9 px-3 rounded-lg border border-slate-200 font-mono focus:outline-none focus:border-[#2563EB]"
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-5 border-t border-slate-100 space-y-3">
-                <h2 className="text-xs font-bold text-slate-700">充值档位配置</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-                  {configDraft.topupPacks.map((pack, idx) => (
-                    <div
-                      key={pack.id}
-                      className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/75 space-y-2"
-                    >
-                      <label className="block space-y-1">
-                        <span className="text-[11px] text-slate-400">分钟数</span>
-                        <input
-                          type="number"
-                          min={1}
-                          value={pack.minutes}
-                          onChange={(e) => {
-                            const mins = Math.max(1, Math.round(Number(e.target.value) || 300));
-                            setConfigDraft((p) => ({
-                              ...p,
-                              topupPacks: p.topupPacks.map((x, i) =>
-                                i === idx
-                                  ? { ...x, minutes: mins, label: `${mins.toLocaleString()} 分钟` }
-                                  : x
-                              ),
-                            }));
-                          }}
-                          className="w-full h-8 px-2 rounded-md border border-slate-200 bg-white font-mono"
-                        />
-                      </label>
-                      <label className="block space-y-1">
-                        <span className="text-[11px] text-slate-400">售价（¥）</span>
-                        <input
-                          type="number"
-                          min={0.1}
-                          step="0.1"
-                          value={pack.priceCny}
-                          onChange={(e) => {
-                            const price = Math.max(0.1, Number(e.target.value) || 0.1);
-                            setConfigDraft((p) => ({
-                              ...p,
-                              topupPacks: p.topupPacks.map((x, i) =>
-                                i === idx ? { ...x, priceCny: price } : x
-                              ),
-                            }));
-                          }}
-                          className="w-full h-8 px-2 rounded-md border border-slate-200 bg-white font-mono"
-                        />
-                      </label>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="pt-5 border-t border-slate-100 space-y-2 text-xs">
-                <span className="text-slate-600 font-medium">
-                  低余额非阻断提醒阈值（分钟，预计剩余）
-                </span>
-                <div className="grid grid-cols-3 gap-3 max-w-sm">
-                  {[0, 1, 2].map((i) => (
-                    <input
-                      key={i}
-                      type="number"
-                      min={1}
-                      value={configDraft.warningThresholdsMin[i]}
-                      onChange={(e) => {
-                        const val = Math.max(1, Math.round(Number(e.target.value) || 5));
-                        setConfigDraft((p) => {
-                          const next: [number, number, number] = [
-                            ...p.warningThresholdsMin,
-                          ] as [number, number, number];
-                          next[i] = val;
-                          return { ...p, warningThresholdsMin: next };
-                        });
-                      }}
-                      className="h-9 px-3 rounded-lg border border-slate-200 font-mono"
-                    />
-                  ))}
                 </div>
               </div>
             </section>

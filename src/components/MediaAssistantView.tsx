@@ -4,6 +4,9 @@ import {
   AlertTriangle,
   AlignCenter,
   AlignLeft,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Bold,
   Check,
   ChevronDown,
@@ -149,6 +152,72 @@ function formatDisplayTitle(item: MediaTranscriptItem): { title: string; rawFile
   return { title: name };
 }
 
+type SourceFilterKey = 'all' | 'meeting' | 'text-note' | 'local' | 'link' | 'comment';
+type StatusFilterKey =
+  | 'all'
+  | 'recording'
+  | 'paused'
+  | 'transcribing'
+  | 'transcribed'
+  | 'minutes-ready'
+  | 'saved'
+  | 'pending';
+
+const SOURCE_FILTER_KEYS: SourceFilterKey[] = ['all', 'meeting', 'text-note', 'local', 'link', 'comment'];
+const SOURCE_FILTER_LABELS: Record<SourceFilterKey, string> = {
+  all: '全部来源',
+  meeting: '会议记录',
+  'text-note': '文字笔记',
+  local: '本地导入',
+  link: '链接导入',
+  comment: '下载评论',
+};
+
+const STATUS_FILTER_KEYS: StatusFilterKey[] = [
+  'all',
+  'recording',
+  'paused',
+  'transcribing',
+  'transcribed',
+  'minutes-ready',
+  'saved',
+  'pending',
+];
+const STATUS_FILTER_LABELS: Record<StatusFilterKey, string> = {
+  all: '全部状态',
+  recording: '录音中',
+  paused: '已暂停',
+  transcribing: '转写中',
+  transcribed: '已转写',
+  'minutes-ready': '已生成纪要',
+  saved: '已保存',
+  pending: '待转写',
+};
+
+function formatListTimestamp(raw?: string): string {
+  if (!raw) return '—';
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2})(?::\d{2})?/);
+  if (match) return match[1].replace('T', ' ');
+  return trimmed;
+}
+
+function getMediaSourceCategory(
+  item: MediaTranscriptItem,
+  isLinked: boolean
+): Exclude<SourceFilterKey, 'all'> {
+  if (item.sourceType === 'comment') return 'comment';
+  if (item.sourceType === 'link') return 'link';
+  if (item.sourceType === 'recording' && isLinked) return 'meeting';
+  return 'local';
+}
+
+function getNoteSourceCategory(note: MeetingNoteRecord): Exclude<SourceFilterKey, 'all'> {
+  if (note.isPureTextNote || note.source === 'text-note') return 'text-note';
+  if (note.source === 'media-import') return 'local';
+  return 'meeting';
+}
+
 function getMediaSourceLabel(item: MediaTranscriptItem, isLinked: boolean): string {
   if (item.sourceType === 'comment') return '下载评论';
   if (item.sourceType === 'link') return '链接导入';
@@ -157,20 +226,21 @@ function getMediaSourceLabel(item: MediaTranscriptItem, isLinked: boolean): stri
 }
 
 function getMediaAiStatus(item: MediaTranscriptItem): {
+  key: Exclude<StatusFilterKey, 'all'>;
   label: string;
   colorClass: string;
   dotClass: string;
 } {
   if (item.status === '转录中') {
-    return { label: '转写中', colorClass: 'text-amber-600', dotClass: 'bg-amber-500 animate-pulse' };
+    return { key: 'transcribing', label: '转写中', colorClass: 'text-amber-600', dotClass: 'bg-amber-500 animate-pulse' };
   }
   if (item.enhancedMarkdown || item.polishedArticle) {
-    return { label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
+    return { key: 'minutes-ready', label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
   }
   if (item.fullTranscript && item.fullTranscript.trim().length > 0) {
-    return { label: '已转写', colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
+    return { key: 'transcribed', label: '已转写', colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
   }
-  return { label: '待转写', colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
+  return { key: 'pending', label: '待转写', colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
 }
 
 function getNoteSourceLabel(note: MeetingNoteRecord): string {
@@ -193,26 +263,27 @@ function getNoteSourceLabel(note: MeetingNoteRecord): string {
 }
 
 function getNoteAiStatus(note: MeetingNoteRecord): {
+  key: Exclude<StatusFilterKey, 'all'>;
   label: string;
   colorClass: string;
   dotClass: string;
 } {
   if (note.recordingState === 'recording') {
-    return { label: '转写中', colorClass: 'text-emerald-700 font-medium', dotClass: 'bg-emerald-500 animate-pulse' };
+    return { key: 'recording', label: '录音中', colorClass: 'text-emerald-700 font-medium', dotClass: 'bg-emerald-500 animate-pulse' };
   }
   if (note.recordingState === 'paused') {
-    return { label: '已暂停', colorClass: 'text-amber-700 font-medium', dotClass: 'bg-amber-500' };
+    return { key: 'paused', label: '已暂停', colorClass: 'text-amber-700 font-medium', dotClass: 'bg-amber-500' };
   }
   if (note.isPureTextNote || note.source === 'text-note') {
-    return { label: '已保存', colorClass: 'text-slate-500', dotClass: 'bg-slate-400' };
+    return { key: 'saved', label: '已保存', colorClass: 'text-slate-500', dotClass: 'bg-slate-400' };
   }
   if (note.generatedVersions.length > 0) {
-    return { label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
+    return { key: 'minutes-ready', label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
   }
   if (note.rawTranscript.length > 0) {
-    return { label: '已转写', colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
+    return { key: 'transcribed', label: '已转写', colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
   }
-  return { label: '待转写', colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
+  return { key: 'pending', label: '待转写', colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
 }
 
 const DETAIL_TABS: Array<{ key: DetailSectionKey; label: string }> = [
@@ -228,7 +299,6 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   folders,
   items,
   meetingNotes = [],
-  activeRecordingNoteId,
   templates = INITIAL_MEETING_TEMPLATES,
   onCreateCustomTemplate,
   onUpdateCustomTemplate,
@@ -263,7 +333,10 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     onSelectFolderId?.(fid);
   };
   const [searchQuery, setSearchQuery] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'meeting' | 'link' | 'comment' | 'local'>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceFilterKey>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilterKey>('all');
+  const [sortField, setSortField] = useState<'time' | 'duration'>('time');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
   const [currentPage, setCurrentPage] = useState(1);
@@ -298,6 +371,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const [showMoveSubmenu, setShowMoveSubmenu] = useState(false);
   const importMenuRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
   const recStreamRef = useRef<MediaStream | null>(null);
   const recRecorderRef = useRef<MediaRecorder | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
@@ -464,16 +538,12 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     return map;
   }, [folders]);
 
-  const filteredItems = useMemo(() => {
+  const folderAndSearchItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return visibleItems.filter((it) => {
       if (selectedFolderId !== 'folder-all' && it.folderId !== selectedFolderId) {
         return false;
       }
-      if (sourceFilter === 'meeting') return false;
-      if (sourceFilter === 'link' && it.sourceType !== 'link') return false;
-      if (sourceFilter === 'comment' && it.sourceType !== 'comment') return false;
-      if (sourceFilter === 'local' && it.sourceType !== 'local' && it.sourceType !== 'recording') return false;
       if (!q) return true;
       return (
         it.fileName.toLowerCase().includes(q) ||
@@ -482,13 +552,12 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
         it.fullTranscript.toLowerCase().includes(q)
       );
     });
-  }, [visibleItems, selectedFolderId, searchQuery, sourceFilter]);
+  }, [visibleItems, selectedFolderId, searchQuery]);
 
-  const filteredMeetingOnlyNotes = useMemo(() => {
+  const folderAndSearchNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return unifiedMeetingOnlyNotes.filter((n) => {
       if (selectedFolderId !== 'folder-all' && n.folderId !== selectedFolderId) return false;
-      if (sourceFilter !== 'all' && sourceFilter !== 'meeting') return false;
       if (!q) return true;
       return (
         n.title.toLowerCase().includes(q) ||
@@ -500,20 +569,95 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
         )
       );
     });
-  }, [unifiedMeetingOnlyNotes, selectedFolderId, searchQuery, sourceFilter]);
+  }, [unifiedMeetingOnlyNotes, selectedFolderId, searchQuery]);
 
-  // Unify both media files and (when opted in) meeting-only notes into one consistent list
+  const sourceCounts = useMemo(() => {
+    const counts: Record<SourceFilterKey, number> = {
+      all: 0,
+      meeting: 0,
+      'text-note': 0,
+      local: 0,
+      link: 0,
+      comment: 0,
+    };
+    folderAndSearchItems.forEach((it) => {
+      if (statusFilter !== 'all' && getMediaAiStatus(it).key !== statusFilter) return;
+      const isLinked = Boolean(linkedNoteIds?.[it.id] || it.linkedNoteId);
+      const cat = getMediaSourceCategory(it, isLinked);
+      counts[cat] += 1;
+      counts.all += 1;
+    });
+    folderAndSearchNotes.forEach((n) => {
+      if (statusFilter !== 'all' && getNoteAiStatus(n).key !== statusFilter) return;
+      const cat = getNoteSourceCategory(n);
+      counts[cat] += 1;
+      counts.all += 1;
+    });
+    return counts;
+  }, [folderAndSearchItems, folderAndSearchNotes, linkedNoteIds, statusFilter]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<StatusFilterKey, number> = {
+      all: 0,
+      recording: 0,
+      paused: 0,
+      transcribing: 0,
+      transcribed: 0,
+      'minutes-ready': 0,
+      saved: 0,
+      pending: 0,
+    };
+    folderAndSearchItems.forEach((it) => {
+      const isLinked = Boolean(linkedNoteIds?.[it.id] || it.linkedNoteId);
+      if (sourceFilter !== 'all' && getMediaSourceCategory(it, isLinked) !== sourceFilter) return;
+      const st = getMediaAiStatus(it).key;
+      counts[st] += 1;
+      counts.all += 1;
+    });
+    folderAndSearchNotes.forEach((n) => {
+      if (sourceFilter !== 'all' && getNoteSourceCategory(n) !== sourceFilter) return;
+      const st = getNoteAiStatus(n).key;
+      counts[st] += 1;
+      counts.all += 1;
+    });
+    return counts;
+  }, [folderAndSearchItems, folderAndSearchNotes, linkedNoteIds, sourceFilter]);
+
+  const filteredItems = useMemo(() => {
+    return folderAndSearchItems.filter((it) => {
+      const isLinked = Boolean(linkedNoteIds?.[it.id] || it.linkedNoteId);
+      if (sourceFilter !== 'all' && getMediaSourceCategory(it, isLinked) !== sourceFilter) {
+        return false;
+      }
+      if (statusFilter !== 'all' && getMediaAiStatus(it).key !== statusFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [folderAndSearchItems, linkedNoteIds, sourceFilter, statusFilter]);
+
+  const filteredMeetingOnlyNotes = useMemo(() => {
+    return folderAndSearchNotes.filter((n) => {
+      if (sourceFilter !== 'all' && getNoteSourceCategory(n) !== sourceFilter) return false;
+      if (statusFilter !== 'all' && getNoteAiStatus(n).key !== statusFilter) return false;
+      return true;
+    });
+  }, [folderAndSearchNotes, sourceFilter, statusFilter]);
+
+  // Unify both media files and meeting-only notes into one consistent list
   type UnifiedEntry =
     | {
         kind: 'media';
         id: string;
         sortKey: string;
+        durationSortVal: number | null;
         item: MediaTranscriptItem;
       }
     | {
         kind: 'meeting';
         id: string;
         sortKey: string;
+        durationSortVal: number | null;
         note: MeetingNoteRecord;
       };
 
@@ -522,18 +666,34 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       kind: 'media',
       id: item.id,
       sortKey: item.createdAt || '',
+      durationSortVal: item.sourceType === 'comment' ? null : (item.durationSec ?? 0),
       item,
     }));
-    const noteEntries: UnifiedEntry[] = filteredMeetingOnlyNotes.map((note) => ({
-      kind: 'meeting',
-      id: note.id,
-      sortKey: note.createdAt || '',
-      note,
-    }));
-    return [...noteEntries, ...mediaEntries].sort((a, b) =>
-      b.sortKey.localeCompare(a.sortKey)
-    );
-  }, [filteredItems, filteredMeetingOnlyNotes]);
+    const noteEntries: UnifiedEntry[] = filteredMeetingOnlyNotes.map((note) => {
+      const isPureText = Boolean(note.isPureTextNote || note.source === 'text-note');
+      return {
+        kind: 'meeting',
+        id: note.id,
+        sortKey: note.createdAt || '',
+        durationSortVal: isPureText ? null : (note.durationSec || 60),
+        note,
+      };
+    });
+    return [...noteEntries, ...mediaEntries].sort((a, b) => {
+      if (sortField === 'duration') {
+        const aNull = a.durationSortVal === null;
+        const bNull = b.durationSortVal === null;
+        if (aNull && bNull) return b.sortKey.localeCompare(a.sortKey);
+        if (aNull) return 1;
+        if (bNull) return -1;
+        const diff = (a.durationSortVal as number) - (b.durationSortVal as number);
+        if (diff !== 0) return sortDir === 'asc' ? diff : -diff;
+        return b.sortKey.localeCompare(a.sortKey);
+      }
+      const cmp = a.sortKey.localeCompare(b.sortKey);
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [filteredItems, filteredMeetingOnlyNotes, sortField, sortDir]);
 
   const totalEntries = unifiedEntries.length;
   const totalPages = Math.max(1, Math.ceil(totalEntries / pageSize));
@@ -544,9 +704,48 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     [unifiedEntries, pageStartIndex, pageSize]
   );
 
+  const pageEntryKeys = useMemo(
+    () =>
+      paginatedEntries.map((entry) =>
+        entry.kind === 'meeting' ? `note:${entry.note.id}` : `media:${entry.item.id}`
+      ),
+    [paginatedEntries]
+  );
+  const allPageSelected =
+    pageEntryKeys.length > 0 && pageEntryKeys.every((k) => selectedKeys.includes(k));
+  const somePageSelected = pageEntryKeys.some((k) => selectedKeys.includes(k));
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = somePageSelected && !allPageSelected;
+    }
+  }, [somePageSelected, allPageSelected]);
+
+  const handleToggleSelectAllPage = () => {
+    if (pageEntryKeys.length === 0) return;
+    if (allPageSelected) {
+      setSelectedKeys((prev) => prev.filter((k) => !pageEntryKeys.includes(k)));
+    } else {
+      setSelectedKeys((prev) => {
+        const set = new Set(prev);
+        pageEntryKeys.forEach((k) => set.add(k));
+        return Array.from(set);
+      });
+    }
+  };
+
+  const handleToggleSort = (field: 'time' | 'duration') => {
+    if (sortField === field) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortField(field);
+      setSortDir('desc');
+    }
+  };
+
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedFolderId, searchQuery, sourceFilter, pageSize]);
+  }, [selectedFolderId, searchQuery, sourceFilter, statusFilter, sortField, sortDir, pageSize]);
 
   useEffect(() => {
     if (currentPage > totalPages) {
@@ -1062,25 +1261,42 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
             <div className="flex items-center gap-2 shrink-0">
               <div className="relative" ref={importMenuRef}>
-                <button
-                  type="button"
-                  onClick={() => setShowImportMenu((v) => !v)}
-                  className="h-9 px-3.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <Upload className="w-3.5 h-3.5 text-slate-400" />
-                  <span>导入文件</span>
-                  <ChevronDown className="w-3 h-3 text-slate-400" />
-                </button>
+                <div className="h-9 inline-flex items-center rounded-lg bg-white border border-slate-200 overflow-hidden shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowImportMenu(false);
+                      handleOpenImport('local');
+                    }}
+                    title="上传音视频文件，自动转写总结"
+                    className="h-full pl-3.5 pr-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#2563EB] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <span>导入文件</span>
+                  </button>
+                  <span className="h-4 w-px bg-slate-200/90 shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => setShowImportMenu((v) => !v)}
+                    aria-label="展开更多导入方式"
+                    aria-expanded={showImportMenu}
+                    title="更多导入方式"
+                    className={`h-full w-8 inline-flex items-center justify-center transition-colors ${
+                      showImportMenu
+                        ? 'bg-slate-100 text-slate-700'
+                        : 'text-slate-400 hover:bg-slate-50 hover:text-slate-700'
+                    }`}
+                  >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                        showImportMenu ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
                 {showImportMenu && (
                   <div className="absolute right-0 top-11 w-[264px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_14px_40px_-12px_rgba(15,23,42,0.18)] p-1.5 z-30">
                     {[
-                      {
-                        type: 'local' as const,
-                        title: '本地导入',
-                        desc: '上传音视频文件，自动转写总结',
-                        icon: <Upload className="w-4 h-4 text-[#2563EB]" />,
-                        bg: 'bg-[#EEF4FF]',
-                      },
                       {
                         type: 'link' as const,
                         title: '链接导入',
@@ -1155,7 +1371,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         {(() => {
                           const shown = filteredItems.length + filteredMeetingOnlyNotes.length;
                           const total = folderCounts[selectedFolder.id] ?? shown;
-                          const isFilteredNow = Boolean(searchQuery.trim() || sourceFilter !== 'all');
+                          const isFilteredNow = Boolean(
+                            searchQuery.trim() || sourceFilter !== 'all' || statusFilter !== 'all'
+                          );
                           return isFilteredNow && total !== shown
                             ? `${shown} / ${total} 条记录`
                             : `${shown} 条记录`;
@@ -1282,56 +1500,10 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
             </div>
           )}
 
-          {/* Pinned Active / Paused Recording Quick-Return Banner */}
-          {(() => {
-            const activeRec = activeRecordingNoteId
-              ? meetingNotes.find((n) => n.id === activeRecordingNoteId && !n.inTrash && n.recordingState !== 'ended')
-              : null;
-            if (!activeRec) return null;
-            const isPausedRec = activeRec.recordingState === 'paused';
-            return (
-              <div
-                onClick={() => onOpenMeetingNote?.(activeRec.id)}
-                className="cursor-pointer px-4 py-3 rounded-xl bg-white border border-blue-200/90 hover:border-[#2563EB] shadow-2xs flex items-center justify-between gap-3 transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                      isPausedRec ? 'bg-amber-50 text-amber-600' : 'bg-[#EEF4FF] text-[#2563EB]'
-                    }`}
-                  >
-                    <Mic className={`w-4 h-4 ${isPausedRec ? '' : 'animate-pulse'}`} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
-                      <span className="truncate">{activeRec.title || '未命名会议记录'}</span>
-                      <span className={`text-[11px] font-medium shrink-0 ${isPausedRec ? 'text-amber-600' : 'text-[#2563EB]'}`}>
-                        {isPausedRec ? '已暂停' : '正在记录'}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-400 tabular-nums font-mono">
-                      已置顶 · 时长 {formatDurationLabel(activeRec.durationSec || 1)}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenMeetingNote?.(activeRec.id);
-                  }}
-                  className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                >
-                  返回记录
-                </button>
-              </div>
-            );
-          })()}
-
-          {/* Search + Source Filter + Refresh + View Toggle */}
-          {(unifiedEntries.length > 0 || searchQuery.trim().length > 0 || sourceFilter !== 'all' || selectedFolder?.id === 'folder-all') && (
+          {/* Search + Source/Status Filters + Refresh + View Toggle */}
+          {(unifiedEntries.length > 0 || searchQuery.trim().length > 0 || sourceFilter !== 'all' || statusFilter !== 'all' || selectedFolder?.id === 'folder-all') && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-1 min-w-0 flex-wrap sm:flex-nowrap">
                 <div className="relative flex-1 min-w-[200px] max-w-md">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
@@ -1355,24 +1527,42 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 <div className="relative shrink-0">
                   <select
                     value={sourceFilter}
-                    onChange={(e) => setSourceFilter(e.target.value as typeof sourceFilter)}
+                    onChange={(e) => setSourceFilter(e.target.value as SourceFilterKey)}
                     aria-label="筛选来源"
                     className="appearance-none h-9 pl-3 pr-8 text-xs font-medium bg-white border border-slate-200/90 rounded-lg text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
                   >
-                    <option value="all">全部来源</option>
-                    <option value="meeting">会议记录</option>
-                    <option value="link">链接导入</option>
-                    <option value="comment">下载评论</option>
-                    <option value="local">本地 / 录音</option>
+                    {SOURCE_FILTER_KEYS.map((key) => (
+                      <option key={key} value={key}>
+                        {key === 'all'
+                          ? `${SOURCE_FILTER_LABELS[key]} (${sourceCounts.all})`
+                          : `${SOURCE_FILTER_LABELS[key]} (${sourceCounts[key]})`}
+                      </option>
+                    ))}
                   </select>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
-                {(searchQuery.trim() || sourceFilter !== 'all') && (
+                <div className="relative shrink-0">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as StatusFilterKey)}
+                    aria-label="筛选状态"
+                    className="appearance-none h-9 pl-3 pr-8 text-xs font-medium bg-white border border-slate-200/90 rounded-lg text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
+                  >
+                    {STATUS_FILTER_KEYS.map((key) => (
+                      <option key={key} value={key}>
+                        {`${STATUS_FILTER_LABELS[key]} (${statusCounts[key]})`}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+                {(searchQuery.trim() || sourceFilter !== 'all' || statusFilter !== 'all') && (
                   <button
                     type="button"
                     onClick={() => {
                       setSearchQuery('');
                       setSourceFilter('all');
+                      setStatusFilter('all');
                     }}
                     className="h-9 px-2.5 rounded-lg text-xs text-slate-500 hover:text-[#2563EB] hover:bg-blue-50/60 transition-colors whitespace-nowrap shrink-0"
                   >
@@ -1480,14 +1670,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
           {/* Single Unified Grid or List View with Granola-Style ··· Menu */}
           {unifiedEntries.length === 0 ? (() => {
-            const isFiltered = Boolean(searchQuery.trim() || sourceFilter !== 'all');
-            const filterLabelMap: Record<typeof sourceFilter, string> = {
-              all: '全部来源',
-              meeting: '会议记录',
-              link: '链接导入',
-              comment: '下载评论',
-              local: '本地 / 录音',
-            };
+            const isFiltered = Boolean(searchQuery.trim() || sourceFilter !== 'all' || statusFilter !== 'all');
+            const activeConditions = [
+              sourceFilter !== 'all' ? SOURCE_FILTER_LABELS[sourceFilter] : null,
+              statusFilter !== 'all' ? STATUS_FILTER_LABELS[statusFilter] : null,
+            ].filter(Boolean) as string[];
             const activeFolderTotal =
               selectedFolder?.id === 'folder-all'
                 ? visibleItems.length + unifiedMeetingOnlyNotes.length
@@ -1509,11 +1696,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         未找到匹配的记录
                       </div>
                       <div className="text-xs text-slate-500">
-                        {searchQuery.trim() && sourceFilter !== 'all'
-                          ? `在「${filterLabelMap[sourceFilter]}」下没有符合「${searchQuery.trim()}」的记录`
+                        {searchQuery.trim() && activeConditions.length > 0
+                          ? `在「${activeConditions.join(' · ')}」下没有符合「${searchQuery.trim()}」的记录`
                           : searchQuery.trim()
                           ? `没有符合「${searchQuery.trim()}」的记录`
-                          : `当前「${filterLabelMap[sourceFilter]}」筛选下暂无记录`}
+                          : `当前「${activeConditions.join(' · ')}」筛选下暂无记录`}
                         {activeFolderTotal > 0 ? `（该文件夹内共有 ${activeFolderTotal} 条其他记录）` : ''}
                       </div>
                     </div>
@@ -1523,6 +1710,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         onClick={() => {
                           setSearchQuery('');
                           setSourceFilter('all');
+                          setStatusFilter('all');
                         }}
                         className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                       >
@@ -1900,13 +2088,58 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 <thead>
                   <tr className="border-b border-slate-100 text-slate-400 bg-slate-50/60 text-[11px]">
                     <th className="py-3 pl-4 pr-2 w-9 first:rounded-tl-2xl">
-                      <span className="sr-only">选择</span>
+                      <input
+                        ref={selectAllCheckboxRef}
+                        type="checkbox"
+                        checked={allPageSelected}
+                        onChange={handleToggleSelectAllPage}
+                        aria-label="全选当前页"
+                        className="w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer align-middle"
+                      />
                     </th>
                     <th className="py-3 px-3 font-medium">名称</th>
                     <th className="py-3 px-3 font-medium">来源</th>
-                    <th className="py-3 px-3 font-medium">{t.platform.durationLabel}</th>
-                    <th className="py-3 px-3 font-medium">AI 状态</th>
-                    <th className="py-3 px-3 font-medium">时间</th>
+                    <th className="py-3 px-3 font-medium">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSort('duration')}
+                        className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          sortField === 'duration' ? 'text-[#2563EB] font-semibold' : 'hover:text-slate-600'
+                        }`}
+                      >
+                        <span>{t.platform.durationLabel}</span>
+                        {sortField === 'duration' ? (
+                          sortDir === 'asc' ? (
+                            <ArrowUp className="w-3 h-3" />
+                          ) : (
+                            <ArrowDown className="w-3 h-3" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 opacity-50" />
+                        )}
+                      </button>
+                    </th>
+                    <th className="py-3 px-3 font-medium">状态</th>
+                    <th className="py-3 px-3 font-medium">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSort('time')}
+                        className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                          sortField === 'time' ? 'text-[#2563EB] font-semibold' : 'hover:text-slate-600'
+                        }`}
+                      >
+                        <span>创建时间</span>
+                        {sortField === 'time' ? (
+                          sortDir === 'asc' ? (
+                            <ArrowUp className="w-3 h-3" />
+                          ) : (
+                            <ArrowDown className="w-3 h-3" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 opacity-50" />
+                        )}
+                      </button>
+                    </th>
                     <th className="py-3 px-4 font-medium text-right w-16 last:rounded-tr-2xl">操作</th>
                   </tr>
                 </thead>
@@ -2106,7 +2339,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             </span>
                           </td>
                           <td className="py-3 px-3 text-slate-400 tabular-nums whitespace-nowrap font-mono text-[11px]">
-                            {note.createdAt}
+                            {formatListTimestamp(note.createdAt)}
                           </td>
                           <td
                             className="py-3 px-4 text-right whitespace-nowrap"
@@ -2262,7 +2495,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           </span>
                         </td>
                         <td className="py-3 px-3 text-slate-400 tabular-nums whitespace-nowrap font-mono text-[11px]">
-                          {item.createdAt}
+                          {formatListTimestamp(item.createdAt)}
                         </td>
                         <td
                           className="py-3 px-4 text-right whitespace-nowrap"

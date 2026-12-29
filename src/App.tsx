@@ -497,23 +497,6 @@ function VamxAppContent() {
       .catch(() => {});
   }, []);
 
-  const handleSaveBillingConfig = useCallback(async (next: BillingConfig) => {
-    setBillingConfig(next);
-    try {
-      const res = await fetch('/api/billing/config', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config: next }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { config?: BillingConfig };
-        if (data.config) setBillingConfig(data.config);
-      }
-    } catch {
-      // fallback already saved in localStorage
-    }
-  }, []);
-
   // Bootstrap meeting notes with server store
   useEffect(() => {
     fetch('/api/meeting-notes/bootstrap', {
@@ -2974,7 +2957,6 @@ function VamxAppContent() {
             onChangeDefaultSpeechLine={setDefaultSpeechLineId}
             onGoToPricing={() => setActiveSection('pricing')}
             onBuyMinutesPack={handleBuyMinutesPack}
-            onSaveBillingConfig={handleSaveBillingConfig}
             onSwitchTestPersona={handleSwitchTestPersona}
             onSimulateExpire={handleSimulateExpire}
           />

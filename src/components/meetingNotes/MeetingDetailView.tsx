@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Bookmark,
@@ -228,6 +229,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const [showShareModal, setShowShareModal] = useState(false);
   const subtitleMenuRef = useRef<HTMLDivElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const titleRowRef = useRef<HTMLDivElement | null>(null);
+  const [showStickyTitle, setShowStickyTitle] = useState(false);
 
   // Real microphone device list
   const [audioDevices, setAudioDevices] = useState<AudioDeviceOption[]>([]);
@@ -261,6 +264,19 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   };
 
   useEffect(() => {
+    const el = titleRowRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setShowStickyTitle(!entry.isIntersecting);
+      },
+      { rootMargin: '-48px 0px 0px 0px', threshold: 0 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [note.id]);
+
+  useEffect(() => {
     setSelectedSegIds([]);
     setRenamingSpeaker(null);
     setRenamingSegId(null);
@@ -271,6 +287,14 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     setActiveTab(
       isPureTextNote ? 'notes' : note.recordingState === 'ended' ? 'ai-minutes' : 'transcript'
     );
+    setShowStickyTitle(false);
+    try {
+      askRecognitionRef.current?.stop?.();
+    } catch {
+      // ignore stop error
+    }
+    askRecognitionRef.current = null;
+    setAskVoiceListening(false);
     if (audioElRef.current) {
       audioElRef.current.pause();
     }
@@ -365,6 +389,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const [showAskHistoryDropdown, setShowAskHistoryDropdown] = useState(false);
   const [showScopeMenu, setShowScopeMenu] = useState(false);
   const [askInput, setAskInput] = useState('');
+  const [askVoiceListening, setAskVoiceListening] = useState(false);
+  const askRecognitionRef = useRef<{ stop?: () => void; abort?: () => void } | null>(null);
+  const askVoicePrefixRef = useRef('');
   const [askScope, setAskScope] = useState<'current' | 'recent5' | 'selected' | 'customer' | 'all'>('current');
   const [askLoading, setAskLoading] = useState(false);
   const [selectedQuote, setSelectedQuote] = useState('');
@@ -389,6 +416,106 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const askInputRef = useRef<HTMLInputElement | null>(null);
   const askScrollRef = useRef<HTMLDivElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+
+  const stopAskVoiceInput = () => {
+    try {
+      askRecognitionRef.current?.stop?.();
+    } catch {
+      // ignore
+    }
+    askRecognitionRef.current = null;
+    setAskVoiceListening(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      try {
+        askRecognitionRef.current?.abort?.();
+      } catch {
+        // ignore
+      }
+      askRecognitionRef.current = null;
+    };
+  }, []);
+
+  const handleToggleAskVoiceInput = () => {
+    if (askVoiceListening) {
+      stopAskVoiceInput();
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+    };
+    const RecCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!RecCtor) {
+      showSelectionToast('当前浏览器暂不支持语音提问，请直接输入文字');
+      askInputRef.current?.focus();
+      return;
+    }
+
+    try {
+      const rec = new RecCtor();
+      rec.lang = note.sourceLang === 'en' ? 'en-US' : note.sourceLang === 'ja' ? 'ja-JP' : note.sourceLang === 'vi' ? 'vi-VN' : 'zh-CN';
+      rec.interimResults = true;
+      rec.continuous = false;
+      askVoicePrefixRef.current = askInput.trim() ? `${askInput.trim()} ` : '';
+
+      rec.onresult = (ev) => {
+        let transcript = '';
+        for (let i = 0; i < ev.results.length; i += 1) {
+          transcript += ev.results[i]?.[0]?.transcript || '';
+        }
+        if (transcript) {
+          setAskInput(`${askVoicePrefixRef.current}${transcript}`);
+        }
+      };
+      rec.onerror = (ev) => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          showSelectionToast('未获取到麦克风权限，无法进行语音提问');
+        } else if (ev.error && ev.error !== 'aborted' && ev.error !== 'no-speech') {
+          showSelectionToast('语音提问识别失败，请重试');
+        }
+        setAskVoiceListening(false);
+        askRecognitionRef.current = null;
+      };
+      rec.onend = () => {
+        setAskVoiceListening(false);
+        askRecognitionRef.current = null;
+      };
+
+      askRecognitionRef.current = rec;
+      setAskFocused(true);
+      setAskVoiceListening(true);
+      rec.start();
+      askInputRef.current?.focus();
+    } catch {
+      setAskVoiceListening(false);
+      askRecognitionRef.current = null;
+      showSelectionToast('无法启动语音提问，请稍后重试');
+    }
+  };
 
   const isRecording = isCurrentRecordingSession && note.recordingState === 'recording';
   const isPaused = isCurrentRecordingSession && note.recordingState === 'paused';
@@ -1367,7 +1494,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       )}
 
       {/* Calm Distraction-Free Action Header */}
-      <header className="sticky top-0 z-20 px-5 sm:px-8 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200/70 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 px-5 sm:px-8 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200/70 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -1378,9 +1505,20 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             <ChevronLeft className="w-3.5 h-3.5" />
             <span>返回</span>
           </button>
-          <span className="hidden sm:inline text-xs text-slate-400 shrink-0">
-            {srcMeta.label}
-          </span>
+          {showStickyTitle ? (
+            <button
+              type="button"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              title={`${note.title || '未命名记录'}（点击回到顶部）`}
+              className="text-[13px] font-semibold text-slate-900 hover:text-[#2563EB] truncate max-w-[240px] sm:max-w-[340px] lg:max-w-[420px] text-left transition-colors"
+            >
+              {note.title || (isPureTextNote ? '新建文字笔记' : '未命名记录')}
+            </button>
+          ) : (
+            <span className="hidden sm:inline text-xs text-slate-400 shrink-0">
+              {srcMeta.label}
+            </span>
+          )}
           {mediaFolders && mediaFolders.length > 0 && (
             <select
               value={note.folderId}
@@ -1392,7 +1530,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 }))
               }
               title="所属共享文件夹"
-              className="hidden sm:inline-block h-7 px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] max-w-[150px] truncate cursor-pointer"
+              className={`${
+                showStickyTitle ? 'hidden lg:inline-block' : 'hidden sm:inline-block'
+              } h-7 px-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] max-w-[150px] truncate cursor-pointer`}
             >
               {mediaFolders
                 .filter((f) => f.id !== 'folder-all')
@@ -1403,7 +1543,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 ))}
             </select>
           )}
-          {note.recoverySavedAt && (
+          {!showStickyTitle && note.recoverySavedAt && (
             <span className="hidden md:inline text-[11px] text-slate-400 shrink-0">
               已保存 {note.recoverySavedAt}
             </span>
@@ -1445,85 +1585,151 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             </button>
 
             {showSubtitleMenu && (
-              <div className="absolute right-0 top-10 w-52 rounded-xl bg-white border border-slate-200 shadow-2xl py-1.5 z-50 text-xs">
-                <div className="px-3 py-1 text-[10px] font-medium text-slate-400">字幕展示方式</div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSubtitleOverlayMode('source');
-                    setShowSubtitleMenu(false);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-700"
-                >
-                  原文展示
-                </button>
-                {!isTranscribeOnly && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubtitleOverlayMode('target');
-                        setShowSubtitleMenu(false);
-                      }}
-                      className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-700"
-                    >
-                      译文展示
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubtitleOverlayMode('bilingual');
-                        setShowSubtitleMenu(false);
-                      }}
-                      className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-700"
-                    >
-                      双语对照
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSubtitleOverlayMode('focus');
-                    setShowSubtitleMenu(false);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-700"
-                >
-                  专注阅读
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSubtitleOverlayMode('projection');
-                    setShowSubtitleMenu(false);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-700"
-                >
-                  全屏投屏
-                </button>
+              <div className="absolute right-0 top-10 w-[268px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_14px_40px_-12px_rgba(15,23,42,0.18)] p-1.5 z-50 text-xs">
+                <div className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-medium text-slate-400">
+                  字幕展示方式
+                </div>
+                <div className="space-y-0.5">
+                  {(
+                    [
+                      {
+                        id: 'source' as const,
+                        label: '原文展示',
+                        desc: '仅显示发言人实时原文',
+                        Icon: Subtitles,
+                        iconBg: 'bg-slate-100 text-slate-600',
+                      },
+                      ...(!isTranscribeOnly
+                        ? [
+                            {
+                              id: 'target' as const,
+                              label: '译文展示',
+                              desc: '仅显示实时翻译字幕',
+                              Icon: Languages,
+                              iconBg: 'bg-indigo-50 text-indigo-600',
+                            },
+                            {
+                              id: 'bilingual' as const,
+                              label: '双语对照',
+                              desc: '原文与译文上下同步对照',
+                              Icon: Layers,
+                              iconBg: 'bg-[#EEF4FF] text-[#2563EB]',
+                            },
+                          ]
+                        : []),
+                      {
+                        id: 'focus' as const,
+                        label: '专注阅读',
+                        desc: '大字号沉浸式阅读视图',
+                        Icon: Maximize2,
+                        iconBg: 'bg-emerald-50 text-emerald-600',
+                      },
+                      {
+                        id: 'projection' as const,
+                        label: '全屏投屏',
+                        desc: '适合会议室大屏展示',
+                        Icon: Monitor,
+                        iconBg: 'bg-violet-50 text-violet-600',
+                      },
+                    ]
+                  ).map((item) => {
+                    const ItemIcon = item.Icon;
+                    const isActive = subtitleOverlayMode === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSubtitleOverlayMode(item.id);
+                          setShowSubtitleMenu(false);
+                        }}
+                        className={`w-full px-2 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors group ${
+                          isActive ? 'bg-[#EEF4FF]/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <span
+                          className={`w-8 h-8 rounded-lg ${item.iconBg} flex items-center justify-center shrink-0`}
+                        >
+                          <ItemIcon className="w-4 h-4" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={`block text-[12.5px] font-medium leading-tight transition-colors ${
+                              isActive
+                                ? 'text-[#2563EB]'
+                                : 'text-slate-900 group-hover:text-[#2563EB]'
+                            }`}
+                          >
+                            {item.label}
+                          </span>
+                          <span className="block text-[11px] text-slate-400 mt-0.5 leading-snug truncate">
+                            {item.desc}
+                          </span>
+                        </span>
+                        {isActive && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
 
                 <div className="my-1.5 border-t border-slate-100" />
-                <div className="px-3 py-1 text-[10px] font-medium text-slate-400">悬浮窗（默认隐藏字幕）</div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const isOpen =
-                      Boolean(showRecorderFloat) || Boolean(showSubtitleFloat) || floatingMode !== 'hidden';
-                    if (onToggleRecorderFloat) onToggleRecorderFloat(!isOpen);
-                    if (onToggleSubtitleFloat) onToggleSubtitleFloat(false);
-                    onOpenFloating(isOpen ? 'hidden' : 'controls');
-                    setShowSubtitleMenu(false);
-                  }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center justify-between text-slate-700"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <PictureInPicture2 className="w-3.5 h-3.5 text-slate-400" />
-                    悬浮窗（录音 + 可选字幕）
-                  </span>
-                  {(showRecorderFloat || showSubtitleFloat || floatingMode !== 'hidden') && (
-                    <Check className="w-3.5 h-3.5 text-[#2563EB]" />
-                  )}
-                </button>
+                <div className="px-2.5 pt-0.5 pb-1.5 text-[10.5px] font-medium text-slate-400">
+                  悬浮窗
+                </div>
+                {(() => {
+                  const isFloatOpen =
+                    Boolean(showRecorderFloat) || Boolean(showSubtitleFloat) || floatingMode !== 'hidden';
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onToggleRecorderFloat) onToggleRecorderFloat(!isFloatOpen);
+                        if (onToggleSubtitleFloat) onToggleSubtitleFloat(false);
+                        onOpenFloating(isFloatOpen ? 'hidden' : 'controls');
+                        setShowSubtitleMenu(false);
+                      }}
+                      className={`w-full px-2 py-2 rounded-xl text-left flex items-center gap-2.5 transition-colors group ${
+                        isFloatOpen ? 'bg-[#EEF4FF]/70' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          isFloatOpen
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-sky-50 text-sky-600'
+                        }`}
+                      >
+                        <PictureInPicture2 className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span
+                          className={`block text-[12.5px] font-medium leading-tight transition-colors ${
+                            isFloatOpen
+                              ? 'text-[#2563EB]'
+                              : 'text-slate-900 group-hover:text-[#2563EB]'
+                          }`}
+                        >
+                          悬浮助手窗
+                        </span>
+                        <span className="block text-[11px] text-slate-400 mt-0.5 leading-snug truncate">
+                          录音控制 · 可选展开字幕
+                        </span>
+                      </span>
+                      <span
+                        className={`relative w-8 h-[18px] rounded-full transition-colors shrink-0 ${
+                          isFloatOpen ? 'bg-[#2563EB]' : 'bg-slate-200'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <span
+                          className={`absolute top-[2px] w-3.5 h-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                            isFloatOpen ? 'left-[16px]' : 'left-[2px]'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -1978,7 +2184,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         )}
 
         {/* Editable Display Title (Auto-generated from content unless manually renamed) */}
-        <div className="space-y-1">
+        <div ref={titleRowRef} className="space-y-1">
           <div className="flex items-start gap-2.5">
             <input
               type="text"
@@ -2053,7 +2259,10 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         </div>
 
         {/* Compact Toolbar — Pure Text Mode vs Post-Meeting vs In-Meeting */}
-        <div ref={toolbarRef} className="relative flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+        <div
+          ref={toolbarRef}
+          className="sticky top-12 z-20 -mx-6 sm:-mx-10 px-6 sm:px-10 py-2.5 bg-[#F6F8FC] border-b border-slate-200/70 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2"
+        >
           {isPureTextNote ? (
             <>
               <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 border border-slate-200/70 shrink-0">
@@ -2377,7 +2586,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
               </button>
 
-              {showLangMenu && (
+              {showLangMenu &&
+                typeof document !== 'undefined' &&
+                createPortal(
                 <>
                   <div
                     className="fixed inset-0 bg-slate-900/15 z-[65]"
@@ -2940,7 +3151,10 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                         <input
                           type="checkbox"
                           checked={showBilingual}
-                          onChange={(e) => setShowBilingual(e.target.checked)}
+                          onChange={(e) => {
+                            setShowBilingual(e.target.checked);
+                            setTranscriptDisplayMode(e.target.checked ? 'bilingual' : 'source');
+                          }}
                           className="rounded border-slate-300 text-[#2563EB]"
                         />
                       </label>
@@ -2970,8 +3184,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                       </p>
                     </div>
                   </div>
-                </>
-              )}
+                </>,
+                document.body
+                )}
             </div>
           </div>
           )}
@@ -2979,6 +3194,58 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           {/* Right: Copy, Search (+ Audio Player Toggle ONLY Post-Meeting, + Live Mic Controls ONLY In-Meeting) */}
           {!isPureTextNote && (
           <div className="flex items-center gap-1.5 shrink-0">
+            {!isPostMeeting && activeTab === 'transcript' && (filteredSegments.length > 0 || !isTranscribeOnly) && (
+              <>
+                {filteredSegments.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={toggleSelectAllFiltered}
+                    className={`h-8 px-2.5 rounded-full text-[11.5px] font-medium border whitespace-nowrap shadow-2xs transition-colors ${
+                      allFilteredSelected
+                        ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
+                        : 'bg-white border-slate-200/90 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    {allFilteredSelected ? '取消全选' : '全选'}
+                  </button>
+                )}
+                {!isTranscribeOnly && (
+                  <div
+                    role="group"
+                    aria-label="字幕显示模式"
+                    className="inline-flex items-center p-0.5 rounded-full bg-slate-100 border border-slate-200/70 shrink-0"
+                  >
+                    {(
+                      [
+                        { id: 'bilingual', label: '双语' },
+                        { id: 'source', label: '原文' },
+                        { id: 'target', label: '译文' },
+                      ] as const
+                    ).map((dm) => {
+                      const active = transcriptDisplayMode === dm.id;
+                      return (
+                        <button
+                          key={dm.id}
+                          type="button"
+                          onClick={() => {
+                            setTranscriptDisplayMode(dm.id);
+                            setShowBilingual(dm.id !== 'source');
+                          }}
+                          className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium whitespace-nowrap transition-all ${
+                            active
+                              ? 'bg-white text-[#2563EB] shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {dm.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <span className="h-4 w-px bg-slate-200/80 mx-0.5 hidden sm:block shrink-0" />
+              </>
+            )}
             {isPostMeeting && (
               <button
                 type="button"
@@ -3732,44 +3999,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   </div>
                 )}
               </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                <span
-                  className="text-xs font-medium text-slate-500"
-                  title="结束录音后将自动生成发言人总结、重点与书面化整理"
-                >
-                  {isTranscribeOnly ? '实时转写记录' : '实时转写与翻译记录'}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {filteredSegments.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={toggleSelectAllFiltered}
-                      className={`h-6 px-2 rounded-md text-[11px] font-medium border transition-colors ${
-                        allFilteredSelected
-                          ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
-                          : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      {allFilteredSelected ? '取消全选' : '全选'}
-                    </button>
-                  )}
-                  {!isTranscribeOnly && (
-                    <button
-                      type="button"
-                      onClick={() => setShowBilingual((v) => !v)}
-                      className={`h-6 px-2 rounded-md text-[11px] font-medium border transition-colors ${
-                        showBilingual
-                          ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
-                          : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      {showBilingual ? '隐藏译文' : '显示译文'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
+            ) : null}
 
             {showSearchBar && (effectiveTranscriptSubTab === 'content' || effectiveTranscriptSubTab === 'diarization') && (
               <div className="relative">
@@ -4203,11 +4433,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           </div>
                         </div>
                       ) : (() => {
-                        const effectiveMode = isPostMeeting
-                          ? transcriptDisplayMode
-                          : showBilingual && !isTranscribeOnly
-                          ? 'bilingual'
-                          : 'source';
+                        const effectiveMode = isTranscribeOnly
+                          ? 'source'
+                          : transcriptDisplayMode;
                         const allTransEntries =
                           seg.translations && Object.keys(seg.translations).length > 0
                             ? Object.entries(seg.translations).filter(
@@ -5294,6 +5522,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              stopAskVoiceInput();
               void handleAsk(askInput);
             }}
             className={`${askCardOpen ? 'p-2.5' : ''}`}
@@ -5318,7 +5547,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   }
                 }}
                 placeholder={
-                  selectedSegments.length > 0 && askScope === 'selected'
+                  askVoiceListening
+                    ? '正在听你提问… 再次点击麦克风停止'
+                    : selectedSegments.length > 0 && askScope === 'selected'
                     ? `基于已选 ${selectedSegments.length} 段转写向 Ask VAMX 提问...`
                     : '向 Ask VAMX 提问任何内容...'
                 }
@@ -5405,32 +5636,35 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     <Paperclip className="w-3.5 h-3.5" />
                   </button>
 
-                  {askInput.trim() ? (
+                  <button
+                    type="button"
+                    onClick={handleToggleAskVoiceInput}
+                    title={
+                      askVoiceListening
+                        ? '停止语音提问（不影响会议录音）'
+                        : '语音输入提问（独立于会议录音）'
+                    }
+                    aria-label={askVoiceListening ? '停止语音提问' : '语音输入提问'}
+                    aria-pressed={askVoiceListening}
+                    className={`h-7 w-7 rounded-full flex items-center justify-center transition-all ${
+                      askVoiceListening
+                        ? 'bg-rose-50 text-rose-600 ring-2 ring-rose-200 animate-pulse'
+                        : 'bg-slate-100 text-slate-500 hover:bg-[#EEF4FF] hover:text-[#2563EB]'
+                    }`}
+                  >
+                    <Mic className="w-3.5 h-3.5" />
+                  </button>
+
+                  {askInput.trim() && (
                     <button
                       type="submit"
                       disabled={askLoading}
-                      className="h-7 w-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center disabled:opacity-40"
+                      title="发送提问"
+                      className="h-7 w-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center disabled:opacity-40 transition-colors"
                     >
                       <Send className="w-3 h-3" />
                     </button>
-                  ) : !isPostMeeting ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (isRecording) onPauseRecording();
-                        else if (isPaused) onResumeRecording();
-                        else void onStartRecording(note.id, note.audioSourceMode);
-                      }}
-                      title={isRecording ? '暂停录音' : '开始/继续录音'}
-                      className={`h-7 w-7 rounded-full flex items-center justify-center transition-colors ${
-                        isRecording
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-slate-100 text-slate-500 hover:text-slate-900'
-                      }`}
-                    >
-                      <Mic className="w-3.5 h-3.5" />
-                    </button>
-                  ) : null}
+                  )}
                 </div>
               )}
             </div>

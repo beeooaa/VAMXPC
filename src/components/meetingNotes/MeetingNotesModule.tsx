@@ -105,6 +105,9 @@ interface MeetingNotesModuleProps {
   onDeductMinutes: (noteId: string, minutes: number, sessionKey: string, label: string) => boolean;
   onStartDemoTutorial?: () => void;
   demoTutorialDone?: boolean;
+  dismissedInviteNoticeIds?: Record<string, boolean>;
+  onDismissInviteNotice?: (noteId: string) => void;
+  onDismissAllInviteNotices?: (noteIds: string[]) => void;
 }
 
 export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => {
@@ -282,6 +285,9 @@ export const MeetingNotesModule: React.FC<MeetingNotesModuleProps> = (props) => 
             notes={notes}
             onOpenNote={props.onOpenNote}
             onUpdateNote={props.onUpdateNote}
+            dismissedInviteNoticeIds={props.dismissedInviteNoticeIds}
+            onDismissInviteNotice={props.onDismissInviteNotice}
+            onDismissAllInviteNotices={props.onDismissAllInviteNotices}
           />
         </div>
       ) : (

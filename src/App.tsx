@@ -112,6 +112,7 @@ const LEGACY_DATA_KEYS = [
   'vamx_realtime_sessions_v1',
   'vamx_default_line_v1',
   'vamx_meeting_notes_v1',
+  'vamx_dismissed_shared_invites_v1',
   'vamx_meeting_templates_v1',
   'vamx_calendar_events_v1',
   'vamx_hardware_devices_v1',
@@ -216,14 +217,11 @@ function VamxAppContent() {
   );
   const [accountTab, setAccountTab] = useState<AccountSubTab>('plan');
   const [activeActorContext, setActiveActorContext] = useState<
-    'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest'
+    'org-a-host' | 'interpreter' | 'guest'
   >(() => (isJoinLinkRoute ? 'guest' : 'org-a-host'));
+  const prevSectionBeforePreviewRef = useRef<TopSection>('workbench');
   const currentUserName =
-    activeActorContext === 'org-b-admin'
-      ? '管理员'
-      : activeActorContext === 'interpreter'
-      ? '人工译员'
-      : '张明';
+    activeActorContext === 'interpreter' ? '人工译员' : 'Min';
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [showRecorderFloat, setShowRecorderFloat] = useState(false);
   const [showSubtitleFloat, setShowSubtitleFloat] = useState(false);
@@ -258,6 +256,14 @@ function VamxAppContent() {
     if (typeof window === 'undefined') return false;
     try {
       return window.localStorage.getItem('vamx_demo_tutorial_done') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [firstUseTutorialDismissed, setFirstUseTutorialDismissed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('vamx_first_use_tutorial_dismissed') === '1';
     } catch {
       return false;
     }
@@ -376,6 +382,29 @@ function VamxAppContent() {
   const [meetingNotes, setMeetingNotes] = useState<MeetingNoteRecord[]>(() =>
     loadStored<MeetingNoteRecord[]>('vamx_meeting_notes_v1', INITIAL_MEETING_NOTES)
   );
+  const [dismissedInviteNoticeIds, setDismissedInviteNoticeIds] = useState<Record<string, boolean>>(() =>
+    loadStored<Record<string, boolean>>('vamx_dismissed_shared_invites_v1', {})
+  );
+  const unreadSharedInvites = useMemo(
+    () =>
+      meetingNotes
+        .filter((n) => !n.inTrash && n.sharedWithMe && !dismissedInviteNoticeIds[n.id])
+        .map((n) => ({ id: n.id, title: n.title, sharedOwner: n.sharedOwner })),
+    [meetingNotes, dismissedInviteNoticeIds]
+  );
+  const handleDismissSharedInvite = useCallback((noteId: string) => {
+    setDismissedInviteNoticeIds((prev) => (prev[noteId] ? prev : { ...prev, [noteId]: true }));
+  }, []);
+  const handleDismissAllSharedInvites = useCallback((noteIds: string[]) => {
+    if (noteIds.length === 0) return;
+    setDismissedInviteNoticeIds((prev) => {
+      const next = { ...prev };
+      noteIds.forEach((id) => {
+        next[id] = true;
+      });
+      return next;
+    });
+  }, []);
   const meetingNotesRef = useRef<MeetingNoteRecord[]>(meetingNotes);
   meetingNotesRef.current = meetingNotes;
   const [activeMeetingNoteId, setActiveMeetingNoteId] = useState<string | null>(
@@ -462,6 +491,12 @@ function VamxAppContent() {
   useEffect(() => {
     window.localStorage.setItem('vamx_meeting_notes_v1', JSON.stringify(meetingNotes));
   }, [meetingNotes]);
+  useEffect(() => {
+    window.localStorage.setItem(
+      'vamx_dismissed_shared_invites_v1',
+      JSON.stringify(dismissedInviteNoticeIds)
+    );
+  }, [dismissedInviteNoticeIds]);
   useEffect(() => {
     window.localStorage.setItem('vamx_meeting_templates_v1', JSON.stringify(meetingTemplates));
   }, [meetingTemplates]);
@@ -898,12 +933,10 @@ function VamxAppContent() {
     const entry: AuditLogEntry = {
       id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: ts,
-      orgId: activeActorContext === 'org-b-admin' ? 'org-b' : 'org-a',
+      orgId: 'org-a',
       actor:
         activeActorContext === 'org-a-host'
           ? t.header.actorOrgA
-          : activeActorContext === 'org-b-admin'
-          ? t.header.actorOrgB
           : activeActorContext === 'interpreter'
           ? t.header.actorInterpreter
           : t.header.actorGuest,
@@ -1108,9 +1141,22 @@ function VamxAppContent() {
     );
   };
 
-  const handleChangeActorContext = (ctx: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest') => {
+  const handleChangeActorContext = (ctx: 'org-a-host' | 'interpreter' | 'guest') => {
+    const enteringPreview = ctx === 'guest' || ctx === 'interpreter';
+    const leavingPreview =
+      (activeActorContext === 'guest' || activeActorContext === 'interpreter') &&
+      !enteringPreview;
+    if (enteringPreview && activeSection !== 'audience') {
+      prevSectionBeforePreviewRef.current = activeSection;
+    }
     setActiveActorContext(ctx);
-    setActiveSection(ctx === 'guest' || ctx === 'interpreter' ? 'audience' : 'ai-notes');
+    setActiveSection(
+      enteringPreview
+        ? 'audience'
+        : leavingPreview
+        ? prevSectionBeforePreviewRef.current || 'workbench'
+        : 'ai-notes'
+    );
   };
 
   // =========================================================================
@@ -1291,7 +1337,7 @@ function VamxAppContent() {
       const code = String(Math.floor(100000 + Math.random() * 900000));
       const roomId = `room-collab-${Date.now()}`;
       const speechLine = SPEECH_LINES[0];
-      const orgId = activeActorContext === 'org-b-admin' ? 'org-b' : 'org-a';
+      const orgId = 'org-a';
       const hostMemberId = `host-${Date.now()}`;
       const srcLang = toRoomLang(target.sourceLang);
       const trgLang = toRoomLang(target.targetLang || (srcLang === 'zh' ? 'en' : 'zh'));
@@ -2647,16 +2693,16 @@ function VamxAppContent() {
         onAddMediaFolder={handleAddMediaFolder}
         activeActorContext={activeActorContext}
         onChangeActorContext={handleChangeActorContext}
-        currentOrgId={activeActorContext === 'org-b-admin' ? 'org-b' : 'org-a'}
+        currentOrgId="org-a"
         quota={quota}
         billingConfig={billingConfig}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         hasActiveRecording={Boolean(activeRecordingNoteId)}
         onStartDemoTutorial={() => {
-          setActiveSection('media-assistant');
           setShowDemoTutorial(true);
         }}
+        demoTutorialDone={demoTutorialDone}
         meetingReminderEnabled={meetingReminderEnabled}
         onToggleMeetingReminder={handleToggleMeetingReminder}
         notificationPerm={notificationPerm}
@@ -2665,6 +2711,14 @@ function VamxAppContent() {
         }}
         onPreviewMeetingReminder={handlePreviewMeetingReminder}
         onOpenAuthPreview={() => setShowAuthPreview(true)}
+        unreadSharedInvites={unreadSharedInvites}
+        onOpenSharedNote={(noteId) => {
+          handleDismissSharedInvite(noteId);
+          setActiveMeetingNoteId(noteId);
+          setActiveSection('ai-notes');
+          setMeetingSubSection('detail');
+        }}
+        onDismissAllSharedInvites={handleDismissAllSharedInvites}
       />
 
       <div className="flex-1 min-w-0 flex flex-col min-h-screen bg-[#F7F9FC]">
@@ -2711,9 +2765,10 @@ function VamxAppContent() {
         </div>
       )}
 
-      <div className="flex-1">
+      <div className="flex-1 min-h-0 flex flex-col">
         {activeActorContext === 'guest' || activeActorContext === 'interpreter' || activeSection === 'audience' ? (
           <AudienceExperienceView
+            key={activeActorContext}
             rooms={rooms}
             selectedRoomId={selectedRoomId}
             onSelectRoom={setSelectedRoomId}
@@ -2721,6 +2776,11 @@ function VamxAppContent() {
             onRecordAudit={handleRecordAudit}
             isDirectGuest
             previewAsInterpreter={activeActorContext === 'interpreter'}
+            onExitPreview={
+              activeActorContext === 'guest' || activeActorContext === 'interpreter'
+                ? () => handleChangeActorContext('org-a-host')
+                : undefined
+            }
           />
         ) : activeSection === 'ai-notes' ? (
           <MeetingNotesModule
@@ -2760,6 +2820,7 @@ function VamxAppContent() {
             onCloseQuickSearch={() => setQuickSearchOpen(false)}
             onCreateNewNote={handleCreateNewMeetingNote}
             onOpenNote={(nid) => {
+              handleDismissSharedInvite(nid);
               setActiveMeetingNoteId(nid);
               setMeetingSubSection('detail');
             }}
@@ -2821,6 +2882,9 @@ function VamxAppContent() {
             onDeductMinutes={handleDeductMeetingMinutes}
             onStartDemoTutorial={() => setShowDemoTutorial(true)}
             demoTutorialDone={demoTutorialDone}
+            dismissedInviteNoticeIds={dismissedInviteNoticeIds}
+            onDismissInviteNotice={handleDismissSharedInvite}
+            onDismissAllInviteNotices={handleDismissAllSharedInvites}
           />
         ) : activeSection === 'realtime-translate' ? (
           <RealtimeTranslateView
@@ -3122,8 +3186,70 @@ function VamxAppContent() {
         onClose={() => setShowAuthPreview(false)}
       />
 
+      {!demoTutorialDone &&
+        !firstUseTutorialDismissed &&
+        !showDemoTutorial &&
+        activeActorContext === 'org-a-host' && (
+          <div
+            className={`fixed bottom-16 left-4 ${
+              sidebarCollapsed ? 'md:left-[84px]' : 'md:left-[264px]'
+            } z-40 max-w-[300px] rounded-2xl bg-white border border-blue-200/90 shadow-[0_12px_36px_rgba(15,23,42,0.12)] p-3.5 flex items-start gap-3`}
+          >
+            <div className="w-8 h-8 rounded-xl bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center shrink-0">
+              <Radio className="w-4 h-4" />
+            </div>
+            <div className="flex-1 min-w-0 space-y-2">
+              <div>
+                <div className="text-xs font-bold text-slate-900">首次使用 VAMX？</div>
+                <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  用两分钟互动教程快速体验新建、实时翻译、协作与 AI 纪要。
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDemoTutorial(true)}
+                  className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold transition-colors"
+                >
+                  开始教程
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFirstUseTutorialDismissed(true);
+                    try {
+                      window.localStorage.setItem('vamx_first_use_tutorial_dismissed', '1');
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="h-7 px-2 rounded-lg text-[11px] text-slate-500 hover:bg-slate-100 transition-colors"
+                >
+                  稍后再看
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setFirstUseTutorialDismissed(true);
+                try {
+                  window.localStorage.setItem('vamx_first_use_tutorial_dismissed', '1');
+                } catch {
+                  // ignore
+                }
+              }}
+              aria-label="关闭教程提示"
+              className="p-0.5 text-slate-400 hover:text-slate-700 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
       <DemoMeetingTutorial
         isOpen={showDemoTutorial}
+        currentUserName={currentUserName}
         onClose={() => setShowDemoTutorial(false)}
         onComplete={() => {
           setDemoTutorialDone(true);
@@ -3136,7 +3262,12 @@ function VamxAppContent() {
         onStartRealMeeting={() => {
           setShowDemoTutorial(false);
           setActiveSection('ai-notes');
-          handleCreateNewMeetingNote({ pureText: false, autoFocusStart: true });
+          handleCreateNewMeetingNote({ pureText: false, autoFocusStart: false });
+        }}
+        onOpenAllFiles={() => {
+          setShowDemoTutorial(false);
+          setSelectedMediaFolderId('folder-all');
+          setActiveSection('media-assistant');
         }}
       />
 

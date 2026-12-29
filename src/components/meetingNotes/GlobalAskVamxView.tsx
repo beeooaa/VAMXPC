@@ -41,6 +41,7 @@ interface GlobalAskVamxViewProps {
   onOpenNote: (noteId: string) => void;
   onOpenMediaItem?: (mediaId: string) => void;
   onOpenIntegrations?: () => void;
+  sandboxAskHandler?: (question: string, scopeLabel: string) => Promise<AskVamxMessage>;
 }
 
 type AskScopeSelection =
@@ -65,6 +66,7 @@ export const GlobalAskVamxView: React.FC<GlobalAskVamxViewProps> = ({
   onSaveConversations,
   onOpenNote,
   onOpenMediaItem,
+  sandboxAskHandler,
 }) => {
   const [input, setInput] = useState('');
   const [scopeSel, setScopeSel] = useState<AskScopeSelection>({ kind: 'all', label: '全部文件' });
@@ -211,6 +213,17 @@ export const GlobalAskVamxView: React.FC<GlobalAskVamxViewProps> = ({
 
     setLoading(true);
     try {
+      if (sandboxAskHandler) {
+        const botMsg = await sandboxAskHandler(q, effectiveScope.label);
+        onSaveConversations((prev) =>
+          prev.map((c) =>
+            c.id === targetConvId
+              ? { ...c, messages: [...c.messages, botMsg], updatedAt: formatNowFull() }
+              : c
+          )
+        );
+        return;
+      }
       const resp = await fetch('/api/ask-vamx', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

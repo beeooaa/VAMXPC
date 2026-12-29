@@ -68,8 +68,8 @@ interface VamxSidebarProps {
   selectedMediaFolderId?: string;
   onSelectMediaFolder?: (folderId: string) => void;
   onAddMediaFolder?: (name: string, meta?: { description?: string; icon?: string }) => void;
-  activeActorContext: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest';
-  onChangeActorContext: (ctx: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest') => void;
+  activeActorContext: 'org-a-host' | 'interpreter' | 'guest';
+  onChangeActorContext: (ctx: 'org-a-host' | 'interpreter' | 'guest') => void;
   currentOrgId: OrgId;
   quota: QuotaState;
   billingConfig?: BillingConfig;
@@ -77,12 +77,18 @@ interface VamxSidebarProps {
   onToggleCollapse: () => void;
   hasActiveRecording?: boolean;
   onStartDemoTutorial?: () => void;
+  demoTutorialDone?: boolean;
   meetingReminderEnabled?: boolean;
   onToggleMeetingReminder?: () => void;
   notificationPerm?: NotificationPermission | 'unsupported';
   onRequestNotificationPerm?: () => void;
   onPreviewMeetingReminder?: () => void;
   onOpenAuthPreview?: () => void;
+  unreadSharedInvites?: { id: string; title: string; sharedOwner?: string }[];
+  onOpenSharedNote?: (noteId: string) => void;
+  onDismissAllSharedInvites?: (noteIds: string[]) => void;
+  embedded?: boolean;
+  tutorialFocus?: 'new-record' | 'quick-bar' | 'ask' | 'files' | 'shared' | null;
 }
 
 export const VamxSidebar: React.FC<VamxSidebarProps> = ({
@@ -117,13 +123,20 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   onToggleCollapse,
   hasActiveRecording,
   onStartDemoTutorial,
+  demoTutorialDone = true,
   meetingReminderEnabled = true,
   onToggleMeetingReminder,
   notificationPerm = 'default',
   onRequestNotificationPerm,
   onPreviewMeetingReminder,
   onOpenAuthPreview,
+  unreadSharedInvites = [],
+  onOpenSharedNote,
+  onDismissAllSharedInvites,
+  embedded = false,
+  tutorialFocus = null,
 }) => {
+  const unreadSharedInviteCount = unreadSharedInvites.length;
   const { locale, setLocale, t } = useI18n();
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -370,7 +383,13 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             if (isMobileDrawer) setMobileOpen(false);
           }}
           title="新建记录"
-          className="w-full h-9 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[13px] font-medium flex items-center justify-center gap-1.5 shadow-[0_1px_2px_rgba(37,99,235,0.24)] transition-colors"
+          className={`w-full h-9 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[13px] font-medium flex items-center justify-center gap-1.5 shadow-[0_1px_2px_rgba(37,99,235,0.24)] transition-all ${
+            tutorialFocus === 'new-record'
+              ? 'ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] opacity-100 relative z-20'
+              : tutorialFocus
+              ? 'opacity-45 hover:opacity-90'
+              : ''
+          }`}
         >
           <Mic className={`w-3.5 h-3.5 shrink-0 ${hasActiveRecording ? 'animate-pulse' : ''}`} />
           {!isCollapsed && <span className="truncate">新建记录</span>}
@@ -419,7 +438,15 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             </button>
           </div>
         ) : (
-          <div className="mt-2 grid grid-cols-3 rounded-[10px] bg-white border border-slate-200/80 divide-x divide-slate-100 overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div
+            className={`mt-2 grid grid-cols-3 rounded-[10px] bg-white border border-slate-200/80 divide-x divide-slate-100 overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all ${
+              tutorialFocus === 'quick-bar'
+                ? 'ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] opacity-100 relative z-20'
+                : tutorialFocus
+                ? 'opacity-45 hover:opacity-90'
+                : ''
+            }`}
+          >
             <button
               type="button"
               onClick={() => {
@@ -485,10 +512,16 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           </button>
         ) : (
           <div
-            className={`group flex items-center gap-0.5 h-8 rounded-lg text-[13px] font-medium transition-colors pr-1 ${
+            className={`group flex items-center gap-0.5 h-8 rounded-lg text-[13px] font-medium transition-all pr-1 ${
               activeSection === 'ai-notes' && meetingSubSection === 'ask' && !activeConversationId
                 ? 'bg-[#EEF4FF] text-[#2563EB]'
                 : 'text-slate-600 hover:bg-slate-200/55 hover:text-slate-900'
+            } ${
+              tutorialFocus === 'ask'
+                ? 'ring-2 ring-[#2563EB] ring-offset-1 ring-offset-[#F8FAFC] opacity-100 relative z-20 bg-[#EEF4FF] text-[#2563EB]'
+                : tutorialFocus
+                ? 'opacity-45 hover:opacity-90'
+                : ''
             }`}
           >
             <button
@@ -716,12 +749,18 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             return (
               <div className="space-y-0.5">
                 <div
-                  className={`group flex items-center gap-0.5 pr-1 h-8 rounded-lg text-[13px] transition-colors ${
+                  className={`group flex items-center gap-0.5 pr-1 h-8 rounded-lg text-[13px] transition-all ${
                     isAllFilesActive
                       ? 'bg-[#EEF4FF] text-[#2563EB] font-semibold'
                       : activeSection === 'media-assistant'
                       ? 'bg-slate-200/45 text-slate-900 font-medium'
                       : 'text-slate-600 hover:bg-slate-200/45 hover:text-slate-900 font-medium'
+                  } ${
+                    tutorialFocus === 'files'
+                      ? 'ring-2 ring-[#2563EB] ring-offset-1 ring-offset-[#F8FAFC] opacity-100 relative z-20'
+                      : tutorialFocus
+                      ? 'opacity-45 hover:opacity-90'
+                      : ''
                   }`}
                 >
                   <button
@@ -820,14 +859,44 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
         <button
           type="button"
           onClick={() => goMeetingSub('shared')}
-          title="与我共享"
-          className={navItemClass(
+          title={
+            unreadSharedInviteCount > 0
+              ? `与我共享（${unreadSharedInviteCount} 条新邀请）`
+              : '与我共享'
+          }
+          className={`${navItemClass(
             activeSection === 'ai-notes' && meetingSubSection === 'shared',
             isCollapsed
-          )}
+          )} ${
+            tutorialFocus === 'shared'
+              ? 'ring-2 ring-[#2563EB] ring-offset-1 ring-offset-[#F8FAFC] opacity-100 relative z-20'
+              : tutorialFocus
+              ? 'opacity-45 hover:opacity-90'
+              : ''
+          }`}
         >
-          <Users className="w-4 h-4 shrink-0 opacity-85" />
-          {!isCollapsed && <span className="truncate">与我共享</span>}
+          <span className="relative shrink-0 flex items-center justify-center">
+            <Users className="w-4 h-4 opacity-85" />
+            {isCollapsed && unreadSharedInviteCount > 0 && (
+              <span
+                aria-label={`${unreadSharedInviteCount} 条新共享邀请`}
+                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-[#F8FAFC]"
+              />
+            )}
+          </span>
+          {!isCollapsed && (
+            <>
+              <span className="flex-1 min-w-0 truncate text-left">与我共享</span>
+              {unreadSharedInviteCount > 0 && (
+                <span
+                  aria-label={`${unreadSharedInviteCount} 条新共享邀请`}
+                  className="px-1.5 min-w-[18px] h-[18px] rounded-full bg-rose-500 text-white text-[10px] font-semibold leading-none inline-flex items-center justify-center shrink-0 tabular-nums"
+                >
+                  {unreadSharedInviteCount > 99 ? '99+' : unreadSharedInviteCount}
+                </span>
+              )}
+            </>
+          )}
         </button>
       </nav>
 
@@ -887,17 +956,20 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                   onStartDemoTutorial();
                   if (isMobileDrawer) setMobileOpen(false);
                 }}
-                aria-label="2 分钟教程"
+                aria-label="两分钟互动教程"
                 className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
               >
                 <PlayCircle className="w-4 h-4" />
+                {!demoTutorialDone && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#2563EB] ring-2 ring-[#F8FAFC]" />
+                )}
                 <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
-                  2 分钟教程
+                  两分钟互动教程
                 </span>
               </button>
             )}
 
-            {onPreviewMeetingReminder && (
+            {(onPreviewMeetingReminder || unreadSharedInviteCount > 0) && (
               <button
                 type="button"
                 onClick={() => {
@@ -906,7 +978,11 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                   setShowQuotaPopover(false);
                   setShowUserMenu(false);
                 }}
-                aria-label="会议提醒"
+                aria-label={
+                  unreadSharedInviteCount > 0
+                    ? `通知与会议提醒（${unreadSharedInviteCount} 条新共享邀请）`
+                    : '会议提醒'
+                }
                 className={`group/tip relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
                   showReminderPopover
                     ? 'bg-[#EEF4FF] text-[#2563EB]'
@@ -914,73 +990,136 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 }`}
               >
                 <Bell className="w-4 h-4" />
-                {meetingReminderEnabled && (
-                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                {unreadSharedInviteCount > 0 ? (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-rose-500 ring-2 ring-[#F8FAFC]" />
+                ) : (
+                  meetingReminderEnabled && (
+                    <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  )
                 )}
                 <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
-                  会议提醒
+                  {unreadSharedInviteCount > 0
+                    ? `${unreadSharedInviteCount} 条新共享邀请`
+                    : '会议提醒'}
                 </span>
               </button>
             )}
 
             {showReminderPopover && (
               <div className="absolute left-0 bottom-full mb-2 w-64 bg-white rounded-xl border border-slate-200 shadow-2xl p-3.5 space-y-3 z-50 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-slate-900">开会检测提醒</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
-                      识别到正在开会时提示是否启用记录
+                {unreadSharedInviteCount > 0 && (
+                  <div className="pb-3 border-b border-slate-100 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                        新共享邀请 ({unreadSharedInviteCount})
+                      </span>
+                      {onDismissAllSharedInvites && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onDismissAllSharedInvites(unreadSharedInvites.map((n) => n.id))
+                          }
+                          className="text-[11px] font-medium text-[#2563EB] hover:underline shrink-0"
+                        >
+                          全部已读
+                        </button>
+                      )}
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={meetingReminderEnabled}
-                    onClick={() => onToggleMeetingReminder?.()}
-                    className={`w-10 h-5 rounded-full transition-colors p-0.5 flex items-center shrink-0 ${
-                      meetingReminderEnabled
-                        ? 'bg-[#2563EB] justify-end'
-                        : 'bg-slate-300 justify-start'
-                    }`}
-                  >
-                    <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                  <span className="text-[11px] text-slate-600">系统桌面通知</span>
-                  {notificationPerm === 'granted' ? (
-                    <span className="text-[11px] font-medium text-emerald-600">已开启</span>
-                  ) : notificationPerm === 'denied' ? (
-                    <span className="text-[11px] text-amber-600">浏览器已拦截</span>
-                  ) : notificationPerm === 'unsupported' ? (
-                    <span className="text-[11px] text-slate-400">当前不支持</span>
-                  ) : (
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {unreadSharedInvites.slice(0, 4).map((inv) => (
+                        <button
+                          key={inv.id}
+                          type="button"
+                          onClick={() => {
+                            setShowReminderPopover(false);
+                            if (onOpenSharedNote) onOpenSharedNote(inv.id);
+                            else goMeetingSub('shared');
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-[#EEF4FF] text-left transition-colors"
+                        >
+                          <div className="text-[11.5px] font-medium text-slate-900 truncate">
+                            {inv.title}
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 truncate mt-0.5">
+                            来自 {inv.sharedOwner || '组织成员'}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                     <button
                       type="button"
-                      onClick={() => onRequestNotificationPerm?.()}
-                      className="h-6 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition-colors"
+                      onClick={() => {
+                        setShowReminderPopover(false);
+                        goMeetingSub('shared');
+                      }}
+                      className="w-full h-7 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-[11px] font-medium transition-colors"
                     >
-                      开启授权
+                      前往「与我共享」
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowReminderPopover(false);
-                    onPreviewMeetingReminder?.();
-                    if (isMobileDrawer) setMobileOpen(false);
-                  }}
-                  className="w-full h-8 rounded-lg bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] text-[11.5px] font-semibold transition-colors"
-                >
-                  预览开会检测提醒
-                </button>
+                {onPreviewMeetingReminder && (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-slate-900">开会检测提醒</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          识别到正在开会时提示是否启用记录
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={meetingReminderEnabled}
+                        onClick={() => onToggleMeetingReminder?.()}
+                        className={`w-10 h-5 rounded-full transition-colors p-0.5 flex items-center shrink-0 ${
+                          meetingReminderEnabled
+                            ? 'bg-[#2563EB] justify-end'
+                            : 'bg-slate-300 justify-start'
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+                      </button>
+                    </div>
 
-                <p className="text-[10.5px] text-slate-400 leading-relaxed">
-                  桌面客户端检测到腾讯会议、Zoom、Teams、飞书等会议活动时自动弹出提醒（正在录音时不重复提醒，点击后进入统一记录页且不自动启动录音）。网页端暂不强制检测其他软件。
-                </p>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <span className="text-[11px] text-slate-600">系统桌面通知</span>
+                      {notificationPerm === 'granted' ? (
+                        <span className="text-[11px] font-medium text-emerald-600">已开启</span>
+                      ) : notificationPerm === 'denied' ? (
+                        <span className="text-[11px] text-amber-600">浏览器已拦截</span>
+                      ) : notificationPerm === 'unsupported' ? (
+                        <span className="text-[11px] text-slate-400">当前不支持</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onRequestNotificationPerm?.()}
+                          className="h-6 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium transition-colors"
+                        >
+                          开启授权
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowReminderPopover(false);
+                        onPreviewMeetingReminder?.();
+                        if (isMobileDrawer) setMobileOpen(false);
+                      }}
+                      className="w-full h-8 rounded-lg bg-[#EEF4FF] hover:bg-blue-100 text-[#2563EB] text-[11.5px] font-semibold transition-colors"
+                    >
+                      预览开会检测提醒
+                    </button>
+
+                    <p className="text-[10.5px] text-slate-400 leading-relaxed">
+                      桌面客户端检测到腾讯会议、Zoom、Teams、飞书等会议活动时自动弹出提醒（正在录音时不重复提醒，点击后进入统一记录页且不自动启动录音）。网页端暂不强制检测其他软件。
+                    </p>
+                  </>
+                )}
               </div>
             )}
 
@@ -1019,11 +1158,14 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               onStartDemoTutorial();
               if (isMobileDrawer) setMobileOpen(false);
             }}
-            title="2 分钟教程"
-            aria-label="2 分钟教程"
-            className="w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
+            title="两分钟互动教程"
+            aria-label="两分钟互动教程"
+            className="relative w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
           >
             <PlayCircle className="w-4 h-4 shrink-0" />
+            {!demoTutorialDone && (
+              <span className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-[#2563EB] ring-2 ring-[#F8FAFC]" />
+            )}
           </button>
         )}
 
@@ -1039,9 +1181,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           const isLow = totalAvailableMin <= 30;
           const meterPct = monthlyPct > 0 ? monthlyPct : totalAvailableMin > 0 ? 100 : 0;
           const tierLabel =
-            activeActorContext === 'org-b-admin'
-              ? '管理视角'
-              : quota.planTier === 'pro'
+            quota.planTier === 'pro'
               ? quota.billingCycle === 'yearly'
                 ? '专业年度版'
                 : '专业月度版'
@@ -1129,7 +1269,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                       className="w-8 h-8 rounded-full hover:bg-slate-200/55 flex items-center justify-center transition-colors"
                     >
                       <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-                        {activeActorContext === 'org-b-admin' ? '管' : '张'}
+                        M
                       </div>
                     </button>
                   </div>
@@ -1146,11 +1286,11 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                       className="w-full flex items-center gap-2 px-1 py-0.5 rounded-lg text-left"
                     >
                       <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-                        {activeActorContext === 'org-b-admin' ? '管' : '张'}
+                        M
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-[12.5px] font-semibold text-slate-800 truncate leading-tight">
-                          {activeActorContext === 'org-b-admin' ? '管理员视角' : 'VAMX 空间'}
+                          VAMX 空间
                         </div>
                         <div className="text-[11px] text-slate-400 truncate leading-tight mt-0.5 tabular-nums">
                           {tierLabel}
@@ -1403,7 +1543,6 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               {(
                 [
                   { id: 'org-a-host', label: t.header.actorOrgA },
-                  { id: 'org-b-admin', label: t.header.actorOrgB },
                   { id: 'interpreter', label: t.header.actorInterpreter },
                   { id: 'guest', label: t.header.actorGuest },
                 ] as const
@@ -1439,9 +1578,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
     <>
       {/* Desktop Unified Left App Sidebar */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 bg-[#F8FAFC] border-r border-slate-200/80 transition-all duration-200 sticky top-0 h-screen z-30 ${
-          collapsed ? 'w-[60px]' : 'w-[224px]'
-        }`}
+        className={`hidden md:flex flex-col shrink-0 bg-[#F8FAFC] border-r border-slate-200/80 transition-all duration-200 z-30 ${
+          embedded ? 'relative h-full' : 'sticky top-0 h-screen'
+        } ${collapsed ? 'w-[60px]' : embedded ? 'w-[208px] xl:w-[224px]' : 'w-[224px]'}`}
       >
         {renderSidebarContent(collapsed, false)}
       </aside>

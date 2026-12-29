@@ -69,7 +69,7 @@ import { QuickRechargeModal } from './QuickRechargeModal';
 
 interface WorkbenchViewProps {
   rooms: InterpretationRoom[];
-  activeActorContext: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest';
+  activeActorContext: 'org-a-host' | 'interpreter' | 'guest';
   selectedRoomId: string;
   onSelectRoom: (id: string) => void;
   onUpdateRoom: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;
@@ -166,7 +166,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   onBuyMinutesPack,
 }) => {
   const { locale, t, statusName, roleName } = useI18n();
-  const currentOrgId = activeActorContext === 'org-b-admin' ? 'org-b' : 'org-a';
+  const currentOrgId = 'org-a';
 
   const allOrgActiveRooms = rooms.filter(
     (r) =>
@@ -534,19 +534,6 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   };
 
   if (!room) {
-    if (activeActorContext === 'org-b-admin') {
-      return (
-        <div className="max-w-3xl mx-auto my-12 px-6">
-          <div className="bg-white rounded-xl border border-rose-200 p-8 text-center space-y-3">
-            <Lock className="w-8 h-8 text-rose-600 mx-auto" />
-            <h2 className="text-lg font-bold text-slate-900">{t.archive.deniedTitle}</h2>
-            <p className="text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
-              {t.archive.deniedOrgBDesc}
-            </p>
-          </div>
-        </div>
-      );
-    }
 
     return (
       <div className="max-w-3xl mx-auto my-12 p-10 bg-white rounded-xl border border-slate-200 text-center space-y-4">

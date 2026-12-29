@@ -458,15 +458,15 @@ export const KnowledgeLibraryView: React.FC<KnowledgeLibraryViewProps> = ({
             <ListChecks className="w-4 h-4 text-[#2563EB]" />
             跨会议任务跟踪
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+          <div className="max-h-[calc(100vh-240px)] overflow-auto projection-scroll">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500">
                 <tr>
-                  <th className="px-5 py-2.5 font-semibold">任务</th>
-                  <th className="px-4 py-2.5 font-semibold">来源会议</th>
-                  <th className="px-4 py-2.5 font-semibold">负责人</th>
-                  <th className="px-4 py-2.5 font-semibold">截止时间</th>
-                  <th className="px-4 py-2.5 font-semibold">状态</th>
+                  <th className="px-5 py-2.5 font-semibold bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">任务</th>
+                  <th className="px-4 py-2.5 font-semibold bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">来源会议</th>
+                  <th className="px-4 py-2.5 font-semibold bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">负责人</th>
+                  <th className="px-4 py-2.5 font-semibold bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">截止时间</th>
+                  <th className="px-4 py-2.5 font-semibold bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">状态</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

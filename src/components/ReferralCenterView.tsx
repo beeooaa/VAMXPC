@@ -439,17 +439,17 @@ export const ReferralCenterView: React.FC<ReferralCenterViewProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="max-h-[min(55vh,480px)] overflow-auto projection-scroll">
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-100 bg-slate-50/50 text-slate-500">
-                      <th className="py-3 px-5 font-medium">{t.platform.refColIdx}</th>
-                      <th className="py-3 px-4 font-medium">{t.platform.refColInvitee}</th>
-                      <th className="py-3 px-4 font-medium">{t.platform.refColContact}</th>
-                      <th className="py-3 px-4 font-medium">{t.platform.refColClick}</th>
-                      <th className="py-3 px-4 font-medium">{t.platform.refColReg}</th>
-                      <th className="py-3 px-4 font-medium">{t.platform.refColStatus}</th>
-                      <th className="py-3 px-5 font-medium text-right">{t.platform.refColReward}</th>
+                  <thead className="sticky top-0 z-10 bg-slate-50">
+                    <tr className="bg-slate-50 text-slate-500">
+                      <th className="py-3 px-5 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">{t.platform.refColIdx}</th>
+                      <th className="py-3 px-4 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">{t.platform.refColInvitee}</th>
+                      <th className="py-3 px-4 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">{t.platform.refColContact}</th>
+                      <th className="py-3 px-4 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">{t.platform.refColClick}</th>
+                      <th className="py-3 px-4 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">{t.platform.refColReg}</th>
+                      <th className="py-3 px-4 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">{t.platform.refColStatus}</th>
+                      <th className="py-3 px-5 font-medium text-right bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">{t.platform.refColReward}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -499,7 +499,7 @@ export const ReferralCenterView: React.FC<ReferralCenterViewProps> = ({
           ) : quota.ledger.length === 0 ? (
             <div className="px-6 py-12 text-center text-xs text-slate-400">暂无分钟变动记录</div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-100 max-h-[min(55vh,480px)] overflow-y-auto projection-scroll">
               {quota.ledger.map((tx) => (
                 <div
                   key={tx.id}

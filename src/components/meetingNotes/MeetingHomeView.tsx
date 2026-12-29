@@ -267,7 +267,7 @@ export const MeetingHomeView: React.FC<MeetingHomeViewProps> = ({
                 >
                   <img
                     src={DEMO_HOST_THUMB_URL}
-                    alt="林岚 · VAMX 向导"
+                    alt="Mina · VAMX 向导"
                     className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
                   />
                   <span className="absolute inset-0 bg-[#0F172A]/25 flex items-center justify-center">

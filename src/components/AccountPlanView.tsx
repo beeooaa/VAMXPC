@@ -70,7 +70,7 @@ interface ProfileData {
 const PROFILE_STORAGE_KEY = 'vamx_account_profile_v1';
 
 const DEFAULT_PROFILE: ProfileData = {
-  name: '张明',
+  name: 'Min',
   birthday: '',
   gender: 'unset',
   email: 'oaoemin@gmail.com',
@@ -1140,16 +1140,16 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <div className="max-h-[min(60vh,560px)] overflow-auto projection-scroll">
                     <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-100 text-slate-400 bg-white">
-                          <th className="py-2.5 px-6 font-medium whitespace-nowrap">时间</th>
-                          <th className="py-2.5 px-4 font-medium">变动项目与说明</th>
-                          <th className="py-2.5 px-4 font-medium text-right whitespace-nowrap">
+                      <thead className="sticky top-0 z-10 bg-white">
+                        <tr className="text-slate-400 bg-white">
+                          <th className="py-2.5 px-6 font-medium whitespace-nowrap bg-white shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">时间</th>
+                          <th className="py-2.5 px-4 font-medium bg-white shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">变动项目与说明</th>
+                          <th className="py-2.5 px-4 font-medium text-right whitespace-nowrap bg-white shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">
                             变动分钟
                           </th>
-                          <th className="py-2.5 px-6 font-medium text-right whitespace-nowrap">
+                          <th className="py-2.5 px-6 font-medium text-right whitespace-nowrap bg-white shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">
                             变动后余额
                           </th>
                         </tr>

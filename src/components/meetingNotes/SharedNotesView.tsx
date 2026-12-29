@@ -6,6 +6,9 @@ interface SharedNotesViewProps {
   notes: MeetingNoteRecord[];
   onOpenNote: (noteId: string) => void;
   onUpdateNote: (noteId: string, updater: (prev: MeetingNoteRecord) => MeetingNoteRecord) => void;
+  dismissedInviteNoticeIds?: Record<string, boolean>;
+  onDismissInviteNotice?: (noteId: string) => void;
+  onDismissAllInviteNotices?: (noteIds: string[]) => void;
 }
 
 const ACCOUNT_TYPE_LABELS: Record<'email' | 'phone' | 'vamx', string> = {
@@ -18,14 +21,35 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({
   notes,
   onOpenNote,
   onUpdateNote,
+  dismissedInviteNoticeIds: externalDismissedIds,
+  onDismissInviteNotice,
+  onDismissAllInviteNotices,
 }) => {
   const [tab, setTab] = useState<'with-me' | 'by-me'>('with-me');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [dismissedInviteNoticeIds, setDismissedInviteNoticeIds] = useState<Record<string, boolean>>({});
+  const [localDismissedIds, setLocalDismissedIds] = useState<Record<string, boolean>>({});
+  const dismissedInviteNoticeIds = externalDismissedIds ?? localDismissedIds;
 
   const sharedWithMe = notes.filter((n) => !n.inTrash && n.sharedWithMe);
   const sharedByMe = notes.filter((n) => !n.inTrash && (n.sharedMembers.length > 0 || n.shareUrl));
   const unreadInvites = sharedWithMe.filter((n) => !dismissedInviteNoticeIds[n.id]);
+
+  const markRead = (noteId: string) => {
+    if (onDismissInviteNotice) onDismissInviteNotice(noteId);
+    else setLocalDismissedIds((prev) => ({ ...prev, [noteId]: true }));
+  };
+
+  const markAllRead = (noteIds: string[]) => {
+    if (onDismissAllInviteNotices) {
+      onDismissAllInviteNotices(noteIds);
+    } else {
+      const next: Record<string, boolean> = { ...localDismissedIds };
+      noteIds.forEach((id) => {
+        next[id] = true;
+      });
+      setLocalDismissedIds(next);
+    }
+  };
 
   return (
     <div className="max-w-5xl mx-auto px-5 sm:px-8 py-6 space-y-5">
@@ -72,13 +96,7 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => {
-              const next: Record<string, boolean> = { ...dismissedInviteNoticeIds };
-              unreadInvites.forEach((n) => {
-                next[n.id] = true;
-              });
-              setDismissedInviteNoticeIds(next);
-            }}
+            onClick={() => markAllRead(unreadInvites.map((n) => n.id))}
             className="text-[#2563EB] hover:underline font-medium shrink-0"
           >
             全部标记已读
@@ -99,7 +117,7 @@ export const SharedNotesView: React.FC<SharedNotesViewProps> = ({
                   key={n.id}
                   type="button"
                   onClick={() => {
-                    setDismissedInviteNoticeIds((prev) => ({ ...prev, [n.id]: true }));
+                    markRead(n.id);
                     onOpenNote(n.id);
                   }}
                   className="w-full px-5 py-4 text-left hover:bg-slate-50 flex items-center justify-between gap-4"

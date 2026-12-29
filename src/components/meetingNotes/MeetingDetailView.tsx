@@ -67,6 +67,7 @@ import {
   MeetingNoteRecord,
   MeetingTemplateItem,
   MeetingTranscriptSegment,
+  MindMapNode,
   SubtitleViewMode,
   TranslationMode,
 } from '../../types/meetingNotes';
@@ -155,6 +156,38 @@ interface MeetingDetailViewProps {
   onDeductMinutes: (noteId: string, minutes: number, sessionKey: string, label: string) => boolean;
   onOpenInMediaAssistant?: (noteId: string) => void;
   onPopoutToGlobalAsk?: (query?: string) => void;
+  embedded?: boolean;
+  portalContainer?: HTMLElement | null;
+  tutorialControl?: {
+    stepKey: string;
+    forceTab?: DetailTab;
+    openSubtitleMenu?: boolean;
+    openSubtitleOverlay?: SubtitleViewMode | null;
+    openLangMenu?: boolean;
+    openCollabDrawer?: boolean;
+    openShareModal?: boolean;
+    openExportMenu?: boolean;
+    openAskCard?: boolean;
+    selectSegIds?: string[];
+    highlight?:
+      | 'start'
+      | 'subtitle'
+      | 'lang'
+      | 'collab'
+      | 'transcript'
+      | 'ask'
+      | 'end'
+      | 'minutes'
+      | 'share'
+      | 'export'
+      | null;
+  };
+  sandboxAskHandler?: (question: string, scopeLabel: string) => Promise<AskVamxMessage>;
+  sandboxGenerateHandler?: (
+    mode: 'enhanced' | 'minutes' | 'mindmap',
+    templateName?: string
+  ) => Promise<{ version: GeneratedNoteVersion; actions: MeetingActionItem[]; mindMap?: MindMapNode }>;
+  sandboxTranslateHandler?: (text: string, targetLang: string) => string;
 }
 
 type DetailTab = 'notes' | 'transcript' | 'ai-minutes' | 'mindmap' | 'highlights' | 'comments';
@@ -175,7 +208,7 @@ const SCOPE_LABELS: Record<'current' | 'recent5' | 'selected' | 'customer' | 'al
 
 export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   note,
-  currentUserName = '张明',
+  currentUserName = 'Min',
   allNotes,
   templates,
   mediaFolders,
@@ -209,6 +242,12 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   onDeleteCustomTemplate,
   onDeductMinutes,
   onPopoutToGlobalAsk,
+  embedded = false,
+  portalContainer = null,
+  tutorialControl,
+  sandboxAskHandler,
+  sandboxGenerateHandler,
+  sandboxTranslateHandler,
 }) => {
   const isPureTextNote = Boolean(note.isPureTextNote || note.source === 'text-note');
   const [activeTab, setActiveTab] = useState<DetailTab>(() =>
@@ -354,6 +393,28 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     }
     prevIsPostRef.current = isPostMeeting;
   }, [isPureTextNote, isPostMeeting, note.localAudioUrl, note.durationSec]);
+
+  useEffect(() => {
+    if (!tutorialControl) return;
+    if (tutorialControl.forceTab) {
+      setActiveTab(tutorialControl.forceTab);
+    }
+    setShowSubtitleMenu(Boolean(tutorialControl.openSubtitleMenu));
+    if (tutorialControl.openSubtitleOverlay !== undefined) {
+      setSubtitleOverlayMode(tutorialControl.openSubtitleOverlay);
+    }
+    setShowLangMenu(Boolean(tutorialControl.openLangMenu));
+    setShowCollabDrawer(Boolean(tutorialControl.openCollabDrawer));
+    setShowShareModal(Boolean(tutorialControl.openShareModal));
+    setShowExportMenu(Boolean(tutorialControl.openExportMenu));
+    if (tutorialControl.openAskCard !== undefined) {
+      setAskCardOpen(tutorialControl.openAskCard);
+    }
+    if (tutorialControl.selectSegIds) {
+      setSelectedSegIds(tutorialControl.selectSegIds);
+    }
+  }, [tutorialControl?.stepKey]);
+  const hl = tutorialControl?.highlight ?? null;
   const effectiveTranscriptSubTab = isPostMeeting ? transcriptSubTab : 'content';
   const multiInputs =
     note.multiInputLangs && note.multiInputLangs.length > 0 ? note.multiInputLangs : ['zh', 'en'];
@@ -713,18 +774,25 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     try {
       let count = 0;
       for (const seg of selectedSegments) {
-        const resp = await fetch('/api/translate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: seg.sourceText,
-            sourceLang: seg.lang || note.sourceLang || 'auto',
-            targetLang,
-          }),
-        });
-        if (!resp.ok) continue;
-        const data = (await resp.json()) as { translation?: string };
-        if (!data.translation) continue;
+        let translated = '';
+        if (sandboxTranslateHandler) {
+          translated = sandboxTranslateHandler(seg.sourceText, targetLang);
+        } else {
+          const resp = await fetch('/api/translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: seg.sourceText,
+              sourceLang: seg.lang || note.sourceLang || 'auto',
+              targetLang,
+            }),
+          });
+          if (!resp.ok) continue;
+          const data = (await resp.json()) as { translation?: string };
+          if (!data.translation) continue;
+          translated = data.translation;
+        }
+        if (!translated) continue;
         count += 1;
         onUpdateNote(note.id, (prev) => ({
           ...prev,
@@ -732,8 +800,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             s.id === seg.id
               ? {
                   ...s,
-                  translatedText: data.translation,
-                  translations: { ...(s.translations || {}), [targetLang]: data.translation! },
+                  translatedText: translated,
+                  translations: { ...(s.translations || {}), [targetLang]: translated },
                 }
               : s
           ),
@@ -762,18 +830,25 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
     try {
       let count = 0;
       for (const seg of note.rawTranscript) {
-        const resp = await fetch('/api/translate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: seg.sourceText,
-            sourceLang: seg.lang || note.sourceLang || 'auto',
-            targetLang,
-          }),
-        });
-        if (!resp.ok) continue;
-        const data = (await resp.json()) as { translation?: string };
-        if (!data.translation) continue;
+        let translated = '';
+        if (sandboxTranslateHandler) {
+          translated = sandboxTranslateHandler(seg.sourceText, targetLang);
+        } else {
+          const resp = await fetch('/api/translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: seg.sourceText,
+              sourceLang: seg.lang || note.sourceLang || 'auto',
+              targetLang,
+            }),
+          });
+          if (!resp.ok) continue;
+          const data = (await resp.json()) as { translation?: string };
+          if (!data.translation) continue;
+          translated = data.translation;
+        }
+        if (!translated) continue;
         count += 1;
         onUpdateNote(note.id, (prev) => ({
           ...prev,
@@ -781,8 +856,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             s.id === seg.id
               ? {
                   ...s,
-                  translatedText: data.translation,
-                  translations: { ...(s.translations || {}), [targetLang]: data.translation! },
+                  translatedText: translated,
+                  translations: { ...(s.translations || {}), [targetLang]: translated },
                 }
               : s
           ),
@@ -1158,6 +1233,15 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 
     setAskLoading(true);
     try {
+      if (sandboxAskHandler) {
+        const botMsg = await sandboxAskHandler(cleanQ, scopeLabel);
+        onUpdateNote(note.id, (prev) => ({
+          ...prev,
+          askHistory: [...prev.askHistory, botMsg],
+          updatedAt: Date.now(),
+        }));
+        return;
+      }
       const resp = await fetch('/api/ask-vamx', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1270,6 +1354,20 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       .join('\n');
 
     try {
+      if (sandboxGenerateHandler) {
+        const res = await sandboxGenerateHandler(mode, selectedTemplate?.name);
+        onUpdateNote(note.id, (prev) => ({
+          ...prev,
+          generatedVersions: [res.version, ...prev.generatedVersions],
+          activeVersionId: res.version.id,
+          actionItems: res.actions.length > 0 ? res.actions : prev.actionItems,
+          mindMap: res.mindMap || prev.mindMap,
+          aiStatus: 'minutes-ready',
+          aiStatusError: undefined,
+          updatedAt: Date.now(),
+        }));
+        return;
+      }
       const resp = await fetch('/api/meeting-notes/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1477,7 +1575,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const segmentedActiveCount = Math.round(((isRecording ? audioLevel : 0) / 100) * 8);
 
   return (
-    <div className="relative flex flex-col min-h-[calc(100vh-3.5rem)] bg-[#F6F8FC] text-slate-900">
+    <div className={`relative flex flex-col bg-[#F6F8FC] text-slate-900 ${embedded ? 'h-full overflow-y-auto' : 'min-h-[calc(100vh-3.5rem)]'}`}>
       {/* Hidden audio upload input (shared by toolbar & Ask paperclip; disabled in pure text mode) */}
       {!isPureTextNote && (
         <input
@@ -1572,11 +1670,11 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             <button
               type="button"
               onClick={() => setShowSubtitleMenu((v) => !v)}
-              className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-colors border ${
+              className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-all border ${
                 subtitleOverlayMode || showSubtitleFloat || showRecorderFloat || floatingMode !== 'hidden'
                   ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB]'
                   : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-              }`}
+              } ${hl === 'subtitle' ? 'ring-2 ring-[#2563EB] ring-offset-2 shadow-[0_0_0_6px_rgba(37,99,235,0.12)]' : ''}`}
               title="字幕展示与悬浮助手"
             >
               <Subtitles className="w-3.5 h-3.5" />
@@ -1753,13 +1851,13 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCollabDrawer(true)}
-                className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-all ${
                   pendingSpeakerRequests.length > 0
                     ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
                     : note.collaborationEnabled && linkedRoom?.status !== '已结束'
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                     : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                }`}
+                } ${hl === 'collab' ? 'ring-2 ring-[#2563EB] ring-offset-2 shadow-[0_0_0_6px_rgba(37,99,235,0.12)]' : ''}`}
                 title="会议协作（扫码看字幕 / 人工同传 / 发言申请）"
               >
                 <Radio className="w-3.5 h-3.5" />
@@ -1783,7 +1881,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             <button
               type="button"
               onClick={() => setShowShareModal(true)}
-              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1 transition-colors"
+              className={`h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1 transition-all ${hl === 'share' ? 'ring-2 ring-[#2563EB] ring-offset-2 shadow-[0_0_0_6px_rgba(37,99,235,0.12)]' : ''}`}
               title={isPureTextNote ? '分享笔记' : '分享记录'}
             >
               <Share2 className="w-3.5 h-3.5" />
@@ -1808,11 +1906,11 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowExportMenu((v) => !v)}
-                className={
+                className={`${
                   isPureTextNote
-                    ? 'h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition-colors'
-                    : 'h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors'
-                }
+                    ? 'h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition-all'
+                    : 'h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-all'
+                } ${hl === 'export' ? 'ring-2 ring-[#2563EB] ring-offset-2 shadow-[0_0_0_6px_rgba(37,99,235,0.12)]' : ''}`}
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>导出</span>
@@ -2384,7 +2482,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                       active
                         ? 'bg-white text-[#2563EB] shadow-2xs'
                         : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    } ${hl === 'minutes' && tab.id === 'ai-minutes' ? 'ring-2 ring-[#2563EB] ring-offset-1' : ''}`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
                     <span>{tab.label}</span>
@@ -2564,7 +2662,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   setShowLangMenu((v) => !v);
                   setShowMicMenu(false);
                 }}
-                className="h-8 max-w-[180px] px-2.5 rounded-full bg-white border border-slate-200/90 hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                className={`h-8 max-w-[180px] px-2.5 rounded-full bg-white border border-slate-200/90 hover:bg-slate-50 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 shadow-2xs transition-all ${hl === 'lang' ? 'ring-2 ring-[#2563EB] ring-offset-2 shadow-[0_0_0_6px_rgba(37,99,235,0.12)]' : ''}`}
                 title={
                   translationMode === 'multilingual'
                     ? `${multiInputs.map((c) => getRecordLangLabel(c)).join('/')} → ${multiTargetSummary.map((c) => getRecordLangLabel(c)).join('/')}（多语言翻译设置）`
@@ -2588,7 +2686,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 
               {showLangMenu &&
                 typeof document !== 'undefined' &&
-                createPortal(
+                (() => {
+                  const langDrawerEl = (
                 <>
                   <div
                     className="fixed inset-0 bg-slate-900/15 z-[65]"
@@ -2598,7 +2697,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   <div
                     role="dialog"
                     aria-label="翻译设置"
-                    className="fixed inset-y-0 right-0 w-full max-w-[380px] bg-white border-l border-slate-200 shadow-2xl z-[70] flex flex-col text-xs"
+                    className={`fixed inset-y-0 right-0 w-full bg-white border-l border-slate-200 shadow-2xl z-[70] flex flex-col text-xs ${
+                      embedded ? 'max-w-[340px]' : 'max-w-[380px]'
+                    }`}
                   >
                     <div className="px-5 h-14 border-b border-slate-100 flex items-center justify-between shrink-0">
                       <div className="flex items-center gap-2">
@@ -3184,9 +3285,10 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                       </p>
                     </div>
                   </div>
-                </>,
-                document.body
-                )}
+                </>
+                  );
+                  return createPortal(langDrawerEl, portalContainer || document.body);
+                })()}
             </div>
           </div>
           )}
@@ -3318,7 +3420,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void onStartRecording(note.id, note.audioSourceMode)}
-                  className="h-6 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+                  className={`h-6 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1 transition-all ${hl === 'start' ? 'ring-2 ring-[#2563EB] ring-offset-2 shadow-[0_0_0_6px_rgba(37,99,235,0.14)] animate-pulse' : ''}`}
                 >
                   <Mic className="w-3 h-3 text-emerald-300" />
                   <span>开始</span>
@@ -3337,7 +3439,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     type="button"
                     onClick={onEndRecording}
                     title="结束录音"
-                    className="h-6 w-6 rounded-full bg-slate-200/90 hover:bg-slate-300 text-slate-800 flex items-center justify-center transition-colors"
+                    className={`h-6 w-6 rounded-full bg-slate-200/90 hover:bg-slate-300 text-slate-800 flex items-center justify-center transition-all ${hl === 'end' ? 'ring-2 ring-[#2563EB] ring-offset-2 bg-red-500 hover:bg-red-600 text-white shadow-[0_0_0_6px_rgba(37,99,235,0.14)]' : ''}`}
                   >
                     <Square className="w-2.5 h-2.5 fill-current" />
                   </button>
@@ -4876,15 +4978,15 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                     新增待办
                   </button>
                 </div>
-                <div className="overflow-x-auto bg-white border border-slate-200/80 rounded-2xl">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-200/70">
+                <div className="max-h-[420px] overflow-auto projection-scroll bg-white border border-slate-200/80 rounded-2xl">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500">
                       <tr>
-                        <th className="px-3.5 py-2.5 font-semibold">任务</th>
-                        <th className="px-3.5 py-2.5 font-semibold w-28">负责人</th>
-                        <th className="px-3.5 py-2.5 font-semibold w-28">截止时间</th>
-                        <th className="px-3.5 py-2.5 font-semibold w-28">状态</th>
-                        <th className="px-3.5 py-2.5 font-semibold w-10" />
+                        <th className="px-3.5 py-2.5 font-semibold bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">任务</th>
+                        <th className="px-3.5 py-2.5 font-semibold w-28 bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">负责人</th>
+                        <th className="px-3.5 py-2.5 font-semibold w-28 bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">截止时间</th>
+                        <th className="px-3.5 py-2.5 font-semibold w-28 bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">状态</th>
+                        <th className="px-3.5 py-2.5 font-semibold w-10 bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -5531,6 +5633,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               className={`flex items-center gap-2 transition-all ${
                 askFocused || askCardOpen
                   ? 'h-11 pl-4 pr-1.5 rounded-full bg-white border-[1.5px] border-[#2563EB] ring-2 ring-blue-600/15'
+                  : hl === 'ask'
+                  ? 'h-12 pl-5 pr-2 rounded-full bg-white ring-2 ring-[#2563EB] ring-offset-2 shadow-[0_0_0_6px_rgba(37,99,235,0.12)]'
                   : 'h-12 pl-5 pr-2 rounded-full'
               }`}
             >

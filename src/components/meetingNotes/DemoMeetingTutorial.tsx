@@ -3,1371 +3,1936 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
-  Captions,
-  Check,
+  Bell,
   CheckCircle2,
-  ClipboardList,
-  Home,
-  Mic,
-  MicOff,
-  MonitorUp,
-  PhoneOff,
+  Pause,
   Play,
-  Quote,
+  Plus,
   RotateCcw,
-  Send,
   Sparkles,
-  Square,
-  Users,
-  Video,
-  VideoOff,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import demoHostImg from '../../assets/images/demo_host_lin_1798170858971.jpg';
+import minaHostImg from '../../assets/images/mina_tutorial_host_1798552895380.jpg';
+import { INITIAL_MEETING_TEMPLATES } from '../../data/meetingNotesSpec';
+import { INITIAL_MEDIA_FOLDERS, INITIAL_QUOTA_STATE } from '../../data/quotaSpec';
+import {
+  AskVamxMessage,
+  GeneratedNoteVersion,
+  GlobalAskConversation,
+  MeetingActionItem,
+  MeetingNoteRecord,
+  MeetingNoteSubSection,
+  MeetingTranscriptSegment,
+  MindMapNode,
+  SubtitleViewMode,
+} from '../../types/meetingNotes';
+import { InterpretationRoom, MediaFolder, MediaTranscriptItem, TopSection } from '../../types/vamx';
+import { DEFAULT_BILLING_CONFIG } from '../../utils/billingEngine';
+import { MediaAssistantView } from '../MediaAssistantView';
+import { VamxSidebar } from '../VamxSidebar';
+import { GlobalAskVamxView } from './GlobalAskVamxView';
+import { MeetingDetailView } from './MeetingDetailView';
+import { SharedNotesView } from './SharedNotesView';
 
-export const DEMO_HOST_THUMB_URL = demoHostImg;
+export const DEMO_HOST_THUMB_URL = minaHostImg;
 
 export type DemoTutorialStepId =
-  | 'join'
-  | 'intro-split'
-  | 'open-transcript'
-  | 'back-to-notes'
-  | 'type-notes'
-  | 'try-ask'
-  | 'open-minutes'
+  | 'create'
+  | 'start'
+  | 'transcript'
+  | 'translate'
+  | 'collab'
+  | 'mark-ask'
+  | 'end'
+  | 'minutes'
+  | 'files'
   | 'done';
-
-interface DemoTranscriptLine {
-  id: string;
-  time: string;
-  speaker: string;
-  text: string;
-  revealAtStep: number;
-}
-
-interface DemoAskMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  quote?: string;
-}
-
-interface DemoStepConfig {
-  id: DemoTutorialStepId;
-  index: number;
-  label: string;
-  captionLead: string;
-  captionRest: string;
-  speechText: string;
-  hintAction?: string;
-  autoAdvanceMs?: number;
-}
-
-const DEMO_STEPS: DemoStepConfig[] = [
-  {
-    id: 'join',
-    index: 0,
-    label: '会议提醒',
-    captionLead: '嗨，我是林岚，',
-    captionRest: '今天用 2 分钟带你快速上手 VAMX。先点右上角的「进入会议并开启 VAMX」。',
-    speechText: '嗨，我是林岚，今天用两分钟带你快速上手 VAMX。先点右上角的进入会议并开启 VAMX。',
-    hintAction: '点击「进入会议并开启 VAMX」',
-  },
-  {
-    id: 'intro-split',
-    index: 1,
-    label: '自动收音',
-    captionLead: 'VAMX 会直接录制电脑声音',
-    captionRest: '和你的麦克风，不用拉机器人进会，左边开会、右边同步记笔记。',
-    speechText: '太好了！VAMX 会直接录制电脑声音和你的麦克风，不用拉机器人进会。',
-    autoAdvanceMs: 6500,
-  },
-  {
-    id: 'open-transcript',
-    index: 2,
-    label: '实时转写',
-    captionLead: '点一下右上角的「转写」',
-    captionRest: '标签，就能实时看到我说的话变成文字，并自动标注说话人和时间。',
-    speechText: '点一下右上角带引号的转写标签，就能看到实时转写。',
-    hintAction: '点击右侧「转写」标签',
-  },
-  {
-    id: 'back-to-notes',
-    index: 3,
-    label: '随手记',
-    captionLead: '文字正在实时流式进来。',
-    captionRest: '现在点回「我的笔记」，开会时只需要随手记下几个关键词就行。',
-    speechText: '看到文字实时进来了吧！现在点回我的笔记，试着写几个关键词。',
-    hintAction: '点击右侧「我的笔记」标签',
-  },
-  {
-    id: 'type-notes',
-    index: 4,
-    label: '输入要点',
-    captionLead: '试着打几个字，',
-    captionRest: '比如「下周三交付 500 件」或「报价待确认」。不用写完整，AI 会帮你补全。',
-    speechText: '试着在笔记本里随便打几个字，不用写完整，AI 会帮你结合对话整理。',
-    hintAction: '输入文字或点「填入示例笔记」',
-  },
-  {
-    id: 'try-ask',
-    index: 5,
-    label: '会中提问',
-    captionLead: '走神也没关系，点一下',
-    captionRest: '「我错过了什么？」，Ask VAMX 会立刻结合刚才的对话回答你。',
-    speechText: '走神也没关系，点一下我错过了什么，Ask VAMX 会马上告诉你重点。',
-    hintAction: '点击「我错过了什么？」',
-  },
-  {
-    id: 'open-minutes',
-    index: 6,
-    label: '一键纪要',
-    captionLead: '最后一步，点「AI 纪要」',
-    captionRest: '把你的随手笔记和完整对话一键合并成结构化总结与待办清单。',
-    speechText: '最后一步，点击 AI 纪要，一键生成结构化总结和待办清单。',
-    hintAction: '点击右侧「AI 纪要」标签',
-  },
-  {
-    id: 'done',
-    index: 7,
-    label: '上手完成',
-    captionLead: '恭喜，你已经学会啦！',
-    captionRest: '随时点击右侧「开始我的真实会议」就能直接开一场新记录。',
-    speechText: '恭喜你已经学会 VAMX 的核心用法啦！随时可以开始真实会议。',
-  },
-];
-
-const DEMO_TRANSCRIPT_SCRIPT: DemoTranscriptLine[] = [
-  {
-    id: 'dt-1',
-    time: '11:43',
-    speaker: '林岚',
-    text: '欢迎来到 VAMX 示例会议。右侧就是你的实时会议笔记本。',
-    revealAtStep: 1,
-  },
-  {
-    id: 'dt-2',
-    time: '11:44',
-    speaker: '林岚',
-    text: 'VAMX 会直接捕捉电脑里的会议音频，不需要邀请机器人进会议室。',
-    revealAtStep: 1,
-  },
-  {
-    id: 'dt-3',
-    time: '11:44',
-    speaker: '林岚',
-    text: '今天模拟一个跨境采购讨论：越南海防仓计划下周三前先发 500 件样品。',
-    revealAtStep: 2,
-  },
-  {
-    id: 'dt-4',
-    time: '11:44',
-    speaker: '林岚',
-    text: '单价初步按 128 元核算，含空运加急费用；最终税点由财务在周五前确认。',
-    revealAtStep: 2,
-  },
-  {
-    id: 'dt-5',
-    time: '11:45',
-    speaker: '林岚',
-    text: '在实时转写里你可以随时核对数字、时间和人名，也能回溯每一句原话。',
-    revealAtStep: 3,
-  },
-  {
-    id: 'dt-6',
-    time: '11:45',
-    speaker: '林岚',
-    text: '接下来你只需要在「我的笔记」里随手记重点，剩下的交给 Ask VAMX 和 AI 纪要。',
-    revealAtStep: 4,
-  },
-  {
-    id: 'dt-7',
-    time: '11:46',
-    speaker: '林岚',
-    text: '别忘了会后可以一键同步待办，并在首页随时用跨会议搜索回查历史承诺。',
-    revealAtStep: 6,
-  },
-];
-
-const QUICK_ASK_CHIPS = [
-  { id: 'missed', label: '我错过了什么？' },
-  { id: 'summary', label: '总结当前要点' },
-  { id: 'questions', label: '建议我接下来问什么' },
-];
-
-/** Hand-drawn VAMX-blue oval ring around a button. */
-const HandDrawnOval: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <svg
-    viewBox="0 0 180 68"
-    fill="none"
-    preserveAspectRatio="none"
-    className={`pointer-events-none ${className}`}
-    aria-hidden="true"
-  >
-    <motion.path
-      d="M16 36 C 12 14, 52 5, 96 6 C 148 7, 174 19, 170 37 C 166 56, 128 63, 82 61 C 34 59, 13 48, 22 25"
-      stroke="#3B82F6"
-      strokeWidth="3.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      initial={{ pathLength: 0, opacity: 0.2 }}
-      animate={{ pathLength: 1, opacity: 1 }}
-      transition={{ duration: 0.55, ease: 'easeOut' }}
-    />
-  </svg>
-);
-
-/** Hand-drawn curved arrow pointing up-left or up or down-left. */
-const HandDrawnArrow: React.FC<{ className?: string; d?: string; head?: string }> = ({
-  className = '',
-  d = 'M36 42 C 28 28, 22 18, 16 8',
-  head = 'M10 18 L 15 6 L 26 14',
-}) => (
-  <svg
-    viewBox="0 0 48 48"
-    fill="none"
-    className={`pointer-events-none ${className}`}
-    aria-hidden="true"
-  >
-    <motion.path
-      d={d}
-      stroke="#3B82F6"
-      strokeWidth="3"
-      strokeLinecap="round"
-      initial={{ pathLength: 0, opacity: 0 }}
-      animate={{ pathLength: 1, opacity: 1 }}
-      transition={{ duration: 0.4, delay: 0.25, ease: 'easeOut' }}
-    />
-    <motion.path
-      d={head}
-      stroke="#3B82F6"
-      strokeWidth="3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      initial={{ pathLength: 0, opacity: 0 }}
-      animate={{ pathLength: 1, opacity: 1 }}
-      transition={{ duration: 0.25, delay: 0.55, ease: 'easeOut' }}
-    />
-  </svg>
-);
-
-/** Animated mini waveform bars mimicking live speech activity. */
-const VoiceBars: React.FC<{ active?: boolean; colorClass?: string }> = ({
-  active = true,
-  colorClass = 'bg-emerald-400',
-}) => (
-  <span className="inline-flex items-center gap-[2px] h-3.5" aria-hidden="true">
-    {[0.45, 0.9, 0.65, 1, 0.5].map((h, i) => (
-      <motion.span
-        key={i}
-        className={`w-[2.5px] rounded-full ${colorClass}`}
-        animate={
-          active
-            ? { height: [`${Math.round(h * 5)}px`, `${Math.round(h * 13)}px`, `${Math.round(h * 4)}px`] }
-            : { height: '4px' }
-        }
-        transition={
-          active
-            ? {
-                duration: 0.55 + i * 0.08,
-                repeat: Infinity,
-                repeatType: 'reverse',
-                ease: 'easeInOut',
-              }
-            : { duration: 0.2 }
-        }
-      />
-    ))}
-  </span>
-);
-
-function buildDemoAskReply(question: string, manualNotes: string): { text: string; quote?: string } {
-  const userNoteSnippet = manualNotes.trim()
-    ? `\n\n另外已结合你刚才记录的笔记：「${manualNotes.trim().slice(0, 60)}${manualNotes.trim().length > 60 ? '…' : ''}」`
-    : '';
-
-  if (/错过|重点|没听/.test(question)) {
-    return {
-      text: `刚才模拟会议讨论了 3 个核心数字与节点：\n1. 越南海防仓计划下周三前先发 500 件样品；\n2. 单价初步按 128 元核算（含空运加急费用）；\n3. 最终税点由财务在周五前确认。${userNoteSnippet}`,
-      quote: '11:44 · 林岚：单价初步按 128 元核算，含空运加急费用；最终税点由财务在周五前确认。',
-    };
-  }
-  if (/问题|建议|问什么/.test(question)) {
-    return {
-      text: `建议你接下来可以继续确认：\n1. 500 件样品如果分批发货，头程空运时效和费用怎么分摊？\n2. 128 元报价的有效期到什么时候？税点确定后是否影响单价？\n3. 海防仓接收样品的联系人与验货标准由谁跟进？${userNoteSnippet}`,
-      quote: '11:44 · 林岚：越南海防仓计划下周三前先发 500 件样品。',
-    };
-  }
-  return {
-    text: `当前会议围绕「跨境采购沟通」展开：已明确下周三前向海防仓发运 500 件样品、初步单价 128 元（含加急空运），以及财务周五前确认税点。${userNoteSnippet}`,
-    quote: '11:44 · 林岚：今天模拟一个跨境采购讨论…',
-  };
-}
 
 interface DemoMeetingTutorialProps {
   isOpen: boolean;
+  currentUserName?: string;
   onClose: () => void;
   onComplete: () => void;
   onStartRealMeeting: () => void;
+  onOpenAllFiles: () => void;
 }
+
+interface TutorialStepSpec {
+  id: DemoTutorialStepId;
+  shortLabel: string;
+  title: string;
+  durationSec: number;
+  narration: string;
+  tipTitle: string;
+  tipBody: string;
+}
+
+function buildSteps(userName: string): TutorialStepSpec[] {
+  return [
+    {
+      id: 'create',
+      shortLabel: '新建',
+      title: '新建记录与桌面开会提醒',
+      durationSec: 12,
+      narration: `嗨 ${userName}，我是 Mina。接下来两分钟，我带你直接操作一遍真实的 VAMX 界面。平时开会，点击左侧「新建记录」，就会进入统一的转写记录页面；客户端检测到会议活动时也会轻提示，点提醒同样不会自动录音。`,
+      tipTitle: '试一试真实入口',
+      tipBody: '点击左侧高亮的「新建记录」，或点右上角开会检测提醒，即可进入记录页面。',
+    },
+    {
+      id: 'start',
+      shortLabel: '开始',
+      title: '主动点击「开始」才启动录音',
+      durationSec: 10,
+      narration: `进入新建记录页后，默认处于仅转写模式，由你主动点击右上角「开始」才会采集音频，避免误录或提前消耗分钟数。现在可以点一下「开始」看看实时转写效果。`,
+      tipTitle: '由你掌控开始时机',
+      tipBody: '当前为模拟演示环境，点击高亮的「开始」按钮不会开启真实麦克风或扣减分钟。',
+    },
+    {
+      id: 'transcript',
+      shortLabel: '转写',
+      title: '实时转写与发言人区分',
+      durationSec: 13,
+      narration: `录音开始后，转写流会实时区分当前账号 ${userName}（我的麦克风）与其他参会发言人，并同步标记每段发言时间。你可以直接在段落里改名、编辑或核对原文。`,
+      tipTitle: '发言人自动识别',
+      tipBody: '列表中已区分「我的麦克风」与他人发言，时间戳同步对齐，方便会后回溯。',
+    },
+    {
+      id: 'translate',
+      shortLabel: '翻译',
+      title: '实时翻译与双语字幕悬浮窗',
+      durationSec: 13,
+      narration: `遇到跨国会议时，随时点开语言设置，就能切换单向翻译或中英双语互译，原文与译文上下对照显示。右上角「字幕」菜单还支持专注阅读、投屏和悬浮助手窗。`,
+      tipTitle: '按需开启翻译与字幕',
+      tipBody: '右侧已为你打开真实的翻译设置抽屉，也可以点击「字幕」体验双语悬浮预览。',
+    },
+    {
+      id: 'collab',
+      shortLabel: '协作',
+      title: '会议协作与扫码看字幕',
+      durationSec: 13,
+      narration: `需要把字幕同步给同事或客户时，点击右上角「协作 / 成员」打开会议协作面板，就能生成邀请链接与二维码。听众扫码即可观看实时字幕，还能按需切换接收语言。`,
+      tipTitle: '一键分享实时字幕',
+      tipBody: '右侧已打开真实的「会议协作」抽屉，扫码与链接均使用演示数据，不会发送真实邀请。',
+    },
+    {
+      id: 'mark-ask',
+      shortLabel: '标记与提问',
+      title: '重点标记、笔记与会中 Ask VAMX',
+      durationSec: 15,
+      narration: `听到关键结论时，可以勾选发言段落，批量标记重点、复制内容或添加到「我的笔记」。底部 Ask VAMX 支持围绕当前会议或已选段落随时提问，比如「刚才确定了哪些事项？」。`,
+      tipTitle: '选中即提问、即归档',
+      tipBody: '已模拟勾选关键发言并展开会中 Ask VAMX，你也可以直接点击或输入其他问题体验。',
+    },
+    {
+      id: 'end',
+      shortLabel: '结束',
+      title: '结束记录自动保存并生成纪要',
+      durationSec: 10,
+      narration: `会议结束后，不再需要在录音中手动拼凑纪要。只要点击右上角「结束」按钮，系统就会自动保存文件到全部文件、提炼 AI 纪要与行动项，并切换至会后详情页。`,
+      tipTitle: '点击结束进入会后页',
+      tipBody: '点击高亮的红色「结束」按钮，体验自动保存与 AI 纪要生成的完整衔接。',
+    },
+    {
+      id: 'minutes',
+      shortLabel: '纪要',
+      title: '会后五大标签页、模板与分享导出',
+      durationSec: 16,
+      narration: `会后详情页统一呈现 AI 纪要、转写与翻译、我的笔记、重点标记和思维导图五个标签页，不再显示录音与协作按钮。你可以在这里切换总结模板、重新生成纪要、导出文件，或按「仅查看 / 可编辑」分享给同事。`,
+      tipTitle: '完整会后工作台',
+      tipBody: '可自由切换五个标签页、点「切换模板」「分享」或「导出」体验真实交互。',
+    },
+    {
+      id: 'files',
+      shortLabel: '文件',
+      title: '全部文件、导入与跨文件 Ask VAMX',
+      durationSec: 15,
+      narration: `所有有效记录都会自动归档到「全部文件」，支持本地音视频导入、链接导入、文字笔记与文件夹管理。需要跨会议回溯时，点左侧 Ask VAMX，就能一键汇总最近一周的待办事项；收到的共享文件也会出现在「与我共享」中。`,
+      tipTitle: '切换左侧真实导航',
+      tipBody: '试试切换右侧工具条的「全部文件 / 跨文件 Ask VAMX / 与我共享」，查看完整归档流。',
+    },
+  ];
+}
+
+const DEMO_FOLDERS: MediaFolder[] = [
+  INITIAL_MEDIA_FOLDERS[0],
+  INITIAL_MEDIA_FOLDERS[1],
+  INITIAL_MEDIA_FOLDERS[2],
+];
+
+const DEMO_NOTE_ID = 'demo-note-q1-launch';
+
+function buildBaseSegments(userName: string): MeetingTranscriptSegment[] {
+  return [
+    {
+      id: 'demo-seg-1',
+      speaker: userName,
+      speakerSource: 'my-mic',
+      speakerConfirmed: true,
+      timeLabel: '00:12',
+      timestampSec: 12,
+      lang: 'zh',
+      sourceText: '今天我们快速对齐 Q1 海外发布会的节奏，先请大家确认字幕延迟和演示脚本的时间点。',
+      translatedText:
+        'Let us quickly align on the Q1 global launch timeline today, starting with caption latency and the demo script deadline.',
+      translations: {
+        en: 'Let us quickly align on the Q1 global launch timeline today, starting with caption latency and the demo script deadline.',
+      },
+    },
+    {
+      id: 'demo-seg-2',
+      speaker: 'Kevin',
+      speakerSource: 'system-audio',
+      speakerConfirmed: true,
+      timeLabel: '00:38',
+      timestampSec: 38,
+      lang: 'en',
+      sourceText: 'The English caption latency is now down to 680ms in our latest staging build, ready for the dress rehearsal.',
+      translatedText: '最新测试环境中英文字幕延迟已降至 680ms，已满足彩排要求。',
+      translations: {
+        zh: '最新测试环境中英文字幕延迟已降至 680ms，已满足彩排要求。',
+      },
+    },
+    {
+      id: 'demo-seg-3',
+      speaker: userName,
+      speakerSource: 'my-mic',
+      speakerConfirmed: true,
+      timeLabel: '01:05',
+      timestampSec: 65,
+      lang: 'zh',
+      sourceText: '很好。那我们确定周三下午 3 点做全流程彩排，周四中午前定稿中英双语讲稿并同步给海外市场组。',
+      translatedText:
+        'Great. We confirm a full dress rehearsal on Wednesday at 3 PM, and will finalize the bilingual script by Thursday noon for the global marketing team.',
+      translations: {
+        en: 'Great. We confirm a full dress rehearsal on Wednesday at 3 PM, and will finalize the bilingual script by Thursday noon for the global marketing team.',
+      },
+    },
+    {
+      id: 'demo-seg-4',
+      speaker: 'Sarah',
+      speakerSource: 'system-audio',
+      speakerConfirmed: true,
+      timeLabel: '01:28',
+      timestampSec: 88,
+      lang: 'zh',
+      sourceText: '我这边负责跟进二维码海报和听众端语言清单，会后把物料链接共享到「客户与商务」文件夹。',
+      translatedText:
+        'I will follow up on the QR poster and audience language checklist, and share the asset links in the Client & Business folder after the meeting.',
+      translations: {
+        en: 'I will follow up on the QR poster and audience language checklist, and share the asset links in the Client & Business folder after the meeting.',
+      },
+    },
+  ];
+}
+
+function buildDemoMindMap(): MindMapNode {
+  return {
+    id: 'mm-root',
+    label: 'Q1 海外发布会筹备同步会',
+    tag: '会议总览',
+    children: [
+      {
+        id: 'mm-1',
+        label: '技术与字幕准备',
+        children: [
+          { id: 'mm-1-1', label: '英文字幕延迟已降至 680ms' },
+          { id: 'mm-1-2', label: '测试环境已就绪可彩排' },
+        ],
+      },
+      {
+        id: 'mm-2',
+        label: '关键时间节点',
+        children: [
+          { id: 'mm-2-1', label: '周三 15:00 全流程彩排' },
+          { id: 'mm-2-2', label: '周四 12:00 前定稿双语讲稿' },
+        ],
+      },
+      {
+        id: 'mm-3',
+        label: '协作与物料',
+        children: [
+          { id: 'mm-3-1', label: 'Sarah 跟进二维码海报' },
+          { id: 'mm-3-2', label: '物料归档至「客户与商务」' },
+        ],
+      },
+    ],
+  };
+}
+
+function buildDemoVersion(templateId = 'tpl-general', templateName = '通用会议模板'): GeneratedNoteVersion {
+  const actions: MeetingActionItem[] = [
+    {
+      id: 'demo-act-1',
+      task: '组织 Q1 海外发布会全流程彩排',
+      owner: 'Min / Kevin',
+      deadline: '本周三 15:00',
+      status: '待处理',
+      sourceTimestamp: '01:05',
+      sourceQuote: '确定周三下午 3 点做全流程彩排',
+      sourceMeetingId: DEMO_NOTE_ID,
+      sourceMeetingTitle: 'Q1 海外发布会筹备同步会',
+    },
+    {
+      id: 'demo-act-2',
+      task: '定稿中英双语讲稿并同步海外市场组',
+      owner: 'Min',
+      deadline: '本周四 12:00',
+      status: '待处理',
+      sourceTimestamp: '01:05',
+      sourceQuote: '周四中午前定稿中英双语讲稿',
+      sourceMeetingId: DEMO_NOTE_ID,
+      sourceMeetingTitle: 'Q1 海外发布会筹备同步会',
+    },
+    {
+      id: 'demo-act-3',
+      task: '输出二维码海报及听众端语言清单并归档',
+      owner: 'Sarah',
+      deadline: '本周三前',
+      status: '待处理',
+      sourceTimestamp: '01:28',
+      sourceQuote: '会后把物料链接共享到「客户与商务」文件夹',
+      sourceMeetingId: DEMO_NOTE_ID,
+      sourceMeetingTitle: 'Q1 海外发布会筹备同步会',
+    },
+  ];
+  return {
+    id: `demo-ver-${Date.now()}`,
+    templateId,
+    templateName,
+    createdAt: '今天 14:35',
+    kind: templateId === 'tpl-enhanced-granola' ? 'enhanced' : 'minutes',
+    summary:
+      '本次会议已确认 Q1 海外发布会核心筹备节奏：测试环境英文字幕延迟降至 680ms，满足彩排要求；明确周三 15:00 进行全流程彩排，周四 12:00 前完成双语讲稿定稿，并由 Sarah 同步二维码海报与听众端语言清单。',
+    goal: '对齐 Q1 海外发布会技术指标、彩排时间与物料分工',
+    topics: ['实时字幕延迟评估', '彩排与双语讲稿排期', '扫码物料与文件夹归档'],
+    keyConclusions: [
+      {
+        text: '测试环境英文字幕延迟已稳定在 680ms，可进入全流程彩排。',
+        timestamp: '00:38',
+        quote: 'caption latency is now down to 680ms',
+      },
+      {
+        text: '已锁定周三 15:00 彩排与周四 12:00 双语讲稿定稿节点。',
+        timestamp: '01:05',
+        quote: '确定周三下午 3 点做全流程彩排',
+      },
+    ],
+    confirmedDecisions: [
+      '本周三 15:00 开展全流程彩排',
+      '本周四 12:00 前定稿中英双语讲稿并同步海外市场组',
+      '会后物料统一共享至「客户与商务」文件夹',
+    ],
+    pendingQuestions: ['是否需要为日韩听众追加预设语言选项'],
+    actionItems: actions,
+    mindMap: buildDemoMindMap(),
+    contentMarkdown: `### 会议摘要\n英文字幕延迟已降至 680ms，已确认周三 15:00 彩排与周四 12:00 双语讲稿定稿。\n\n### 核心决议\n- 本周三 15:00 开展全流程彩排\n- 本周四 12:00 前定稿中英双语讲稿\n- 二维码海报与语言清单归档至「客户与商务」`,
+  };
+}
+
+function createInitialDemoNote(userName: string): MeetingNoteRecord {
+  return {
+    id: DEMO_NOTE_ID,
+    title: 'Q1 海外发布会筹备同步会',
+    createdAt: '2026-12-29 14:30',
+    updatedAt: Date.now(),
+    dateLabel: '今天',
+    timeLabel: '14:30',
+    durationSec: 0,
+    billedMinutes: 0,
+    source: 'pc-meeting',
+    sourceLang: 'zh',
+    targetLang: 'en',
+    enableLiveTranslation: false,
+    translationMode: 'transcribe-only',
+    bilingualPair: ['zh', 'en'],
+    multiInputLangs: ['zh', 'en'],
+    targetLangs: ['en'],
+    audioSourceMode: 'mic+system',
+    micDeviceName: 'MacBook Pro 麦克风',
+    recordingState: 'idle',
+    aiStatus: 'pending',
+    collaborationEnabled: false,
+    folderId: 'folder-product',
+    tags: ['发布会', '双语'],
+    starred: false,
+    inTrash: false,
+    manualNotes: '',
+    rawTranscript: [],
+    highlights: [],
+    askHistory: [],
+    generatedVersions: [],
+    actionItems: [],
+    sharedMembers: [],
+  };
+}
+
+function createInitialDemoRoom(userName: string): InterpretationRoom {
+  return {
+    id: 'demo-room-q1',
+    name: 'Q1 海外发布会筹备同步会',
+    orgId: 'org-a',
+    creatorName: userName,
+    sourceLang: 'zh',
+    targetLang: 'en',
+    status: '直播中',
+    inviteCode: 'VAMX-26Q1',
+    shareShortCode: 'q1-demo',
+    entryOpen: true,
+    audienceCaptionsEnabled: true,
+    aiEnabled: true,
+    aiFaultSimulated: false,
+    speechLineId: 'line-default',
+    speechLineName: 'VAMX 低延迟双语通道',
+    glossaryHints: ['Q1 Launch', '实时字幕'],
+    notes: '教程模拟协作房间（不会发送真实邀请）',
+    maxSeats: 100,
+    activeAudienceCount: 2,
+    createdAt: '2026-12-29 14:30',
+    startedAt: '14:31',
+    inTrash: false,
+    recordingNoticeRequired: false,
+    accessPolicy: '公开邀请',
+    activeSpeakerId: 'demo-m-host',
+    activeInterpreterId: '',
+    humanInterpretationEnabled: false,
+    aiVoiceBroadcastEnabled: false,
+    subtitleLanguages: ['zh', 'en', 'ja'],
+    activeSubtitleLang: 'en',
+    inputLanguageMode: 'bilingual',
+    bilingualPair: ['zh', 'en'],
+    outputDecidedByAudience: true,
+    members: [
+      {
+        id: 'demo-m-host',
+        name: userName,
+        role: '主持人',
+        orgId: 'org-a',
+        online: true,
+        micReady: true,
+        network: 'Wi-Fi',
+        device: 'Desktop',
+      },
+      {
+        id: 'demo-m-1',
+        name: 'Kevin',
+        role: '听众',
+        orgId: 'org-a',
+        online: true,
+        micReady: false,
+        network: 'Wi-Fi',
+        device: 'iPhone',
+      },
+      {
+        id: 'demo-m-2',
+        name: 'Sarah',
+        role: '听众',
+        orgId: 'org-a',
+        online: true,
+        micReady: false,
+        network: '5G',
+        device: 'Web',
+      },
+    ],
+    preflight: [],
+    utterances: [
+      {
+        id: 'demo-u-1',
+        timestampSec: 38,
+        timeLabel: '00:38',
+        speakerRole: 'Kevin',
+        interpreterName: 'AI',
+        sourceText: 'The English caption latency is now down to 680ms in our latest staging build.',
+        detectedSourceLang: 'en',
+        targetLang: 'zh',
+        draftTranslation: '最新测试环境中英文字幕延迟已降至 680ms。',
+        confirmedTranslation: '最新测试环境中英文字幕延迟已降至 680ms。',
+        status: 'confirmed',
+        terminologyMatched: [],
+      },
+    ],
+    tracks: {
+      original: {
+        trackType: 'original',
+        lang: 'zh',
+        label: '原声轨',
+        durationSec: 96,
+        segments: [],
+      },
+      interpreted: {
+        trackType: 'interpreted',
+        lang: 'en',
+        label: '译声轨',
+        durationSec: 0,
+        segments: [],
+      },
+    },
+  };
+}
+
+const DEMO_SAMPLE_MEDIA: MediaTranscriptItem[] = [
+  {
+    id: 'demo-media-1',
+    folderId: 'folder-product',
+    fileName: '多语引擎延迟评审.mp3',
+    title: '多语引擎延迟评审周会',
+    fileExt: 'MP3',
+    durationSec: 1840,
+    billedMinutes: 31,
+    sourceType: 'recording',
+    status: '成功',
+    createdAt: '昨天 16:20',
+    transcriptExcerpt: '已确认把首屏字幕延迟目标压到 700ms 以内，周四提交压测报告。',
+    fullTranscript: '已确认把首屏字幕延迟目标压到 700ms 以内，周四提交压测报告并同步给发布会筹备组。',
+  },
+  {
+    id: 'demo-media-2',
+    folderId: 'folder-business',
+    fileName: '海外渠道合作沟通.mp4',
+    title: '海外渠道合作沟通纪要',
+    fileExt: 'MP4',
+    durationSec: 1320,
+    billedMinutes: 22,
+    sourceType: 'local',
+    status: '成功',
+    createdAt: '2 天前 11:05',
+    transcriptExcerpt: '日本与新加坡团队需要英文与日文双语宣传物料，周五前发出确认版。',
+    fullTranscript: '日本与新加坡团队需要英文与日文双语宣传物料，周五前发出确认版。',
+  },
+  {
+    id: 'demo-media-3',
+    folderId: 'folder-product',
+    fileName: 'https://example.com/demo-keynote',
+    title: '产品发布会开场演示参考',
+    fileExt: 'LINK',
+    durationSec: 640,
+    billedMinutes: 11,
+    sourceType: 'link',
+    sourceUrl: 'https://example.com/demo-keynote',
+    status: '成功',
+    createdAt: '3 天前 19:40',
+    transcriptExcerpt: '前 90 秒重点展示扫码看字幕与会后一键生成思维导图。',
+    fullTranscript: '前 90 秒重点展示扫码看字幕与会后一键生成思维导图。',
+  },
+];
+
+const DEMO_SHARED_WITH_ME_NOTE: MeetingNoteRecord = {
+  id: 'demo-shared-note-1',
+  title: '欧洲区发布会场地与设备验收清单',
+  createdAt: '2026-12-27 10:15',
+  updatedAt: Date.now() - 86400000,
+  dateLabel: '2 天前',
+  timeLabel: '10:15',
+  durationSec: 1450,
+  billedMinutes: 24,
+  source: 'pc-meeting',
+  sourceLang: 'en',
+  targetLang: 'zh',
+  enableLiveTranslation: true,
+  translationMode: 'bilingual',
+  audioSourceMode: 'mic+system',
+  micDeviceName: '会议室全向麦',
+  recordingState: 'ended',
+  aiStatus: 'minutes-ready',
+  folderId: 'folder-business',
+  tags: ['共享', '验收'],
+  starred: false,
+  inTrash: false,
+  manualNotes: '主舞台已配置备用无线麦与千兆有线网络。',
+  rawTranscript: [
+    {
+      id: 'sh-seg-1',
+      speaker: 'Alice',
+      speakerSource: 'system-audio',
+      timeLabel: '00:18',
+      timestampSec: 18,
+      lang: 'en',
+      sourceText: 'The main hall fiber line is verified at 950 Mbps symmetric.',
+      translatedText: '主会场光纤线路已验证上下行对等 950 Mbps。',
+    },
+  ],
+  highlights: [],
+  askHistory: [],
+  generatedVersions: [],
+  actionItems: [],
+  sharedWithMe: true,
+  sharedOwner: 'Alice',
+  sharedPermission: 'view',
+  sharedMembers: [],
+};
+
+const DEMO_GLOBAL_CONVERSATIONS: GlobalAskConversation[] = [
+  {
+    id: 'demo-conv-1',
+    title: '汇总最近一周的会议待办',
+    scope: '全部文件',
+    pinned: false,
+    createdAt: '今天 14:40',
+    updatedAt: '今天 14:40',
+    messages: [
+      {
+        id: 'demo-gc-u1',
+        role: 'user',
+        content: '帮我汇总最近一周的会议待办',
+        createdAt: '14:40',
+        scopeLabel: '全部文件',
+      },
+      {
+        id: 'demo-gc-a1',
+        role: 'assistant',
+        content:
+          '已为你跨 4 份记录汇总最近一周待办：\n\n1. **Q1 海外发布会筹备同步会**：周三 15:00 全流程彩排（Min / Kevin）；周四 12:00 前定稿双语讲稿（Min）；输出二维码海报并归档（Sarah）。\n2. **多语引擎延迟评审周会**：周四前提交 700ms 以内的压测报告。\n3. **海外渠道合作沟通纪要**：周五前发出英文与日文双语宣传物料。',
+        createdAt: '14:40',
+        scopeLabel: '全部文件',
+        citations: [
+          {
+            sourceType: 'history-meeting',
+            sourceId: DEMO_NOTE_ID,
+            sourceTitle: 'Q1 海外发布会筹备同步会',
+            timestamp: '01:05',
+            quote: '确定周三下午 3 点做全流程彩排，周四中午前定稿中英双语讲稿',
+          },
+          {
+            sourceType: 'media-file',
+            sourceId: 'demo-media-1',
+            sourceTitle: '多语引擎延迟评审周会',
+            quote: '周四提交压测报告并同步给发布会筹备组',
+          },
+        ],
+        suggestedFollowUps: ['按负责人整理一份清单', '导出为本周跟进周报'],
+      },
+    ],
+  },
+];
+
+const VoiceBars: React.FC<{ active: boolean }> = ({ active }) => (
+  <div className="flex items-end gap-[3px] h-4" aria-hidden="true">
+    {[0.45, 0.9, 0.65, 1, 0.55].map((h, i) => (
+      <motion.span
+        key={i}
+        className={`w-[3px] rounded-full ${active ? 'bg-sky-300' : 'bg-white/35'}`}
+        animate={
+          active
+            ? { height: [`${Math.round(h * 35)}%`, `${Math.round(h * 100)}%`, `${Math.round(h * 45)}%`] }
+            : { height: '28%' }
+        }
+        transition={{
+          duration: 0.72 + i * 0.11,
+          repeat: active ? Infinity : 0,
+          repeatType: 'mirror',
+          ease: 'easeInOut',
+        }}
+      />
+    ))}
+  </div>
+);
 
 export const DemoMeetingTutorial: React.FC<DemoMeetingTutorialProps> = ({
   isOpen,
+  currentUserName = 'Min',
   onClose,
   onComplete,
   onStartRealMeeting,
 }) => {
+  const userName = currentUserName.trim() || 'Min';
+  const steps = useMemo(() => buildSteps(userName), [userName]);
+
   const [stepIndex, setStepIndex] = useState(0);
-  const [rightTab, setRightTab] = useState<'notes' | 'transcript' | 'minutes'>('notes');
-  const [manualNotes, setManualNotes] = useState('');
-  const [askInput, setAskInput] = useState('');
-  const [askMessages, setAskMessages] = useState<DemoAskMessage[]>([]);
+  const [paused, setPaused] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [voiceLoading, setVoiceLoading] = useState(false);
-  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
-  const [voiceUnavailable, setVoiceUnavailable] = useState(false);
-  const [micMuted, setMicMuted] = useState(false);
-  const [camOff, setCamOff] = useState(false);
-  const [showCaptions, setShowCaptions] = useState(true);
-  const [visibleTranscriptCount, setVisibleTranscriptCount] = useState(0);
-  const [minutesReady, setMinutesReady] = useState(false);
-  const [generatingMinutes, setGeneratingMinutes] = useState(false);
-  const notesTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
-  const typingAdvanceTimerRef = useRef<number | null>(null);
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const audioCacheRef = useRef<Map<string, string>>(new Map());
-  const audioInflightRef = useRef<Map<string, Promise<string | null>>>(new Map());
-  const activeStepIdRef = useRef<string>('');
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speechEnded, setSpeechEnded] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [reminderVisible, setReminderVisible] = useState(true);
 
-  const currentStep = DEMO_STEPS[Math.min(stepIndex, DEMO_STEPS.length - 1)];
-  activeStepIdRef.current = currentStep.id;
+  // Sandboxed VAMX product state
+  const [demoNote, setDemoNote] = useState<MeetingNoteRecord>(() => createInitialDemoNote(userName));
+  const [demoRoom, setDemoRoom] = useState<InterpretationRoom>(() => createInitialDemoRoom(userName));
+  const [demoMediaItems, setDemoMediaItems] = useState<MediaTranscriptItem[]>(DEMO_SAMPLE_MEDIA);
+  const [demoSharedNote, setDemoSharedNote] = useState<MeetingNoteRecord>(DEMO_SHARED_WITH_ME_NOTE);
+  const [demoFolders, setDemoFolders] = useState<MediaFolder[]>(DEMO_FOLDERS);
+  const [demoSelectedFolderId, setDemoSelectedFolderId] = useState<string>('folder-all');
+  const [demoActiveSection, setDemoActiveSection] = useState<TopSection>('media-assistant');
+  const [demoMeetingSub, setDemoMeetingSub] = useState<MeetingNoteSubSection>('home');
+  const [demoConversations, setDemoConversations] =
+    useState<GlobalAskConversation[]>(DEMO_GLOBAL_CONVERSATIONS);
+  const [demoActiveConvId, setDemoActiveConvId] = useState<string | null>('demo-conv-1');
+  const [demoSidebarCollapsed, setDemoSidebarCollapsed] = useState(false);
+  const [dismissedSharedIds, setDismissedSharedIds] = useState<Record<string, boolean>>({});
+  const [demoSubtitleFloat, setDemoSubtitleFloat] = useState(false);
+  const [demoSubtitleOverlay, setDemoSubtitleOverlay] = useState<SubtitleViewMode | null>(null);
 
-  const stopSpeech = useCallback(() => {
-    if (audioElRef.current) {
+  const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
+  const [postSpeechElapsedMs, setPostSpeechElapsedMs] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speechTokenRef = useRef(0);
+  const completedRef = useRef(false);
+
+  const step = steps[stepIndex];
+  const isDone = stepIndex >= steps.length;
+  const activeStepId: DemoTutorialStepId = isDone ? 'done' : step.id;
+
+  const stopNarration = useCallback(() => {
+    speechTokenRef.current += 1;
+    if (audioRef.current) {
       try {
-        audioElRef.current.pause();
-        audioElRef.current.currentTime = 0;
+        audioRef.current.pause();
+        audioRef.current.src = '';
       } catch {
-        // ignore audio pause errors
+        // ignore audio stop errors
       }
-      audioElRef.current = null;
+      audioRef.current = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {
-        // ignore speech errors
+        // ignore synthesis cancel errors
       }
     }
+    setIsSpeaking(false);
   }, []);
 
-  const fetchNaturalAudioUrl = useCallback(async (text: string): Promise<{ url: string | null; code?: string; error?: string }> => {
-    const cached = audioCacheRef.current.get(text);
-    if (cached) return { url: cached };
+  const resetSandbox = useCallback(() => {
+    setDemoNote(createInitialDemoNote(userName));
+    setDemoRoom(createInitialDemoRoom(userName));
+    setDemoMediaItems(DEMO_SAMPLE_MEDIA);
+    setDemoSharedNote(DEMO_SHARED_WITH_ME_NOTE);
+    setDemoFolders(DEMO_FOLDERS);
+    setDemoSelectedFolderId('folder-all');
+    setDemoActiveSection('media-assistant');
+    setDemoMeetingSub('home');
+    setDemoConversations(DEMO_GLOBAL_CONVERSATIONS);
+    setDemoActiveConvId('demo-conv-1');
+    setDismissedSharedIds({});
+    setDemoSubtitleFloat(false);
+    setDemoSubtitleOverlay(null);
+    setReminderVisible(true);
+    setStepIndex(0);
+    setElapsedMs(0);
+    setPaused(false);
+    setSpeechEnded(false);
+    completedRef.current = false;
+  }, [userName]);
 
-    const pending = audioInflightRef.current.get(text);
-    if (pending) {
-      const url = await pending;
-      return { url };
+  useEffect(() => {
+    if (isOpen) {
+      resetSandbox();
+    } else {
+      stopNarration();
+    }
+    return () => {
+      stopNarration();
+    };
+  }, [isOpen, resetSandbox, stopNarration]);
+
+  // Ensure meeting note & real product view match the selected step (supports clicking any top node freely!)
+  const syncSandboxToStep = useCallback(
+    (targetStep: DemoTutorialStepId) => {
+      const fullSegs = buildBaseSegments(userName);
+      setDemoSubtitleOverlay(null);
+      setDemoSubtitleFloat(false);
+
+      if (targetStep === 'create') {
+        setDemoActiveSection('media-assistant');
+        setDemoMeetingSub('home');
+        setDemoSelectedFolderId('folder-all');
+        setReminderVisible(true);
+        return;
+      }
+
+      if (targetStep === 'files') {
+        setDemoActiveSection('media-assistant');
+        setDemoMeetingSub('home');
+        setDemoSelectedFolderId('folder-all');
+        setDemoMediaItems((prev) =>
+          prev.some((i) => i.id === 'demo-media-saved')
+            ? prev
+            : [
+                {
+                  id: 'demo-media-saved',
+                  folderId: 'folder-product',
+                  fileName: 'Q1_海外发布会筹备同步会.m4a',
+                  title: 'Q1 海外发布会筹备同步会',
+                  fileExt: 'M4A',
+                  durationSec: 96,
+                  billedMinutes: 0,
+                  sourceType: 'recording',
+                  status: '成功',
+                  createdAt: '刚刚',
+                  transcriptExcerpt: '已确认周三 15:00 全流程彩排，周四 12:00 前定稿中英双语讲稿。',
+                  fullTranscript: fullSegs.map((s) => `${s.speaker}: ${s.sourceText}`).join('\n'),
+                  linkedNoteId: DEMO_NOTE_ID,
+                },
+                ...prev,
+              ]
+        );
+        return;
+      }
+
+      if (targetStep === 'done') {
+        if (!completedRef.current) {
+          completedRef.current = true;
+          onComplete();
+        }
+        return;
+      }
+
+      setDemoActiveSection('ai-notes');
+      setDemoMeetingSub('detail');
+
+      if (targetStep === 'start') {
+        setDemoNote((prev) => ({
+          ...createInitialDemoNote(userName),
+          id: prev.id,
+        }));
+        return;
+      }
+
+      if (targetStep === 'transcript') {
+        setDemoNote((prev) => ({
+          ...prev,
+          recordingState: 'recording',
+          aiStatus: 'transcribing',
+          durationSec: 46,
+          enableLiveTranslation: false,
+          translationMode: 'transcribe-only',
+          collaborationEnabled: false,
+          rawTranscript: fullSegs.slice(0, 2),
+          highlights: [],
+          askHistory: [],
+        }));
+        return;
+      }
+
+      if (targetStep === 'translate') {
+        setDemoNote((prev) => ({
+          ...prev,
+          recordingState: 'recording',
+          aiStatus: 'transcribing',
+          durationSec: 72,
+          enableLiveTranslation: true,
+          translationMode: 'bilingual',
+          bilingualPair: ['zh', 'en'],
+          collaborationEnabled: false,
+          rawTranscript: fullSegs.slice(0, 3),
+        }));
+        return;
+      }
+
+      if (targetStep === 'collab') {
+        setDemoNote((prev) => ({
+          ...prev,
+          recordingState: 'recording',
+          aiStatus: 'transcribing',
+          durationSec: 84,
+          enableLiveTranslation: true,
+          translationMode: 'bilingual',
+          collaborationEnabled: true,
+          linkedRoomId: demoRoom.id,
+          rawTranscript: fullSegs.slice(0, 3),
+        }));
+        setDemoRoom((prev) => ({ ...prev, status: '直播中' }));
+        return;
+      }
+
+      if (targetStep === 'mark-ask') {
+        setDemoNote((prev) => ({
+          ...prev,
+          recordingState: 'recording',
+          aiStatus: 'transcribing',
+          durationSec: 94,
+          enableLiveTranslation: true,
+          translationMode: 'bilingual',
+          collaborationEnabled: true,
+          linkedRoomId: demoRoom.id,
+          rawTranscript: fullSegs.map((s) => (s.id === 'demo-seg-3' ? { ...s, isHighlight: true } : s)),
+          highlights: [
+            {
+              id: 'demo-hl-1',
+              timestampSec: 65,
+              timeLabel: '01:05',
+              segmentId: 'demo-seg-3',
+              quote: fullSegs[2].sourceText,
+              note: '周三 15:00 彩排 · 周四中午前定稿双语讲稿',
+              createdAt: '14:32',
+            },
+          ],
+          manualNotes: '- 英文字幕延迟已降至 680ms\n- 周三 15:00 全流程彩排\n- 周四 12:00 前定稿双语讲稿',
+          askHistory: [
+            {
+              id: 'demo-ask-u1',
+              role: 'user',
+              content: '刚才确定了哪些事项？',
+              createdAt: '14:32',
+              scopeLabel: '当前会议',
+            },
+            {
+              id: 'demo-ask-a1',
+              role: 'assistant',
+              content:
+                '刚才已明确 3 项核心事项：\n1. **周三 15:00** 进行 Q1 海外发布会全流程彩排（Min / Kevin）。\n2. **周四 12:00 前** 定稿中英双语讲稿并同步海外市场组（Min）。\n3. **Sarah** 跟进二维码海报与语言清单，会后归档至「客户与商务」文件夹。',
+              createdAt: '14:32',
+              scopeLabel: '当前会议',
+              citations: [
+                {
+                  sourceType: 'current-meeting',
+                  sourceId: DEMO_NOTE_ID,
+                  sourceTitle: 'Q1 海外发布会筹备同步会',
+                  timestamp: '01:05',
+                  quote: '周三下午 3 点做全流程彩排，周四中午前定稿中英双语讲稿',
+                },
+              ],
+            },
+          ],
+        }));
+        return;
+      }
+
+      if (targetStep === 'end') {
+        setDemoNote((prev) => ({
+          ...prev,
+          recordingState: 'recording',
+          aiStatus: 'transcribing',
+          durationSec: 96,
+          enableLiveTranslation: true,
+          translationMode: 'bilingual',
+          collaborationEnabled: true,
+          linkedRoomId: demoRoom.id,
+          rawTranscript: fullSegs.map((s) => (s.id === 'demo-seg-3' ? { ...s, isHighlight: true } : s)),
+          highlights:
+            prev.highlights.length > 0
+              ? prev.highlights
+              : [
+                  {
+                    id: 'demo-hl-1',
+                    timestampSec: 65,
+                    timeLabel: '01:05',
+                    segmentId: 'demo-seg-3',
+                    quote: fullSegs[2].sourceText,
+                    note: '周三 15:00 彩排 · 周四中午前定稿双语讲稿',
+                    createdAt: '14:32',
+                  },
+                ],
+          manualNotes:
+            prev.manualNotes ||
+            '- 英文字幕延迟已降至 680ms\n- 周三 15:00 全流程彩排\n- 周四 12:00 前定稿双语讲稿',
+        }));
+        return;
+      }
+
+      if (targetStep === 'minutes') {
+        const ver = buildDemoVersion();
+        setDemoNote((prev) => ({
+          ...prev,
+          recordingState: 'ended',
+          aiStatus: 'minutes-ready',
+          durationSec: 96,
+          enableLiveTranslation: true,
+          translationMode: 'bilingual',
+          collaborationEnabled: false,
+          linkedRoomId: demoRoom.id,
+          rawTranscript: fullSegs.map((s) => (s.id === 'demo-seg-3' ? { ...s, isHighlight: true } : s)),
+          highlights:
+            prev.highlights.length > 0
+              ? prev.highlights
+              : [
+                  {
+                    id: 'demo-hl-1',
+                    timestampSec: 65,
+                    timeLabel: '01:05',
+                    segmentId: 'demo-seg-3',
+                    quote: fullSegs[2].sourceText,
+                    note: '周三 15:00 彩排 · 周四中午前定稿双语讲稿',
+                    createdAt: '14:32',
+                  },
+                ],
+          manualNotes:
+            prev.manualNotes ||
+            '- 英文字幕延迟已降至 680ms\n- 周三 15:00 全流程彩排\n- 周四 12:00 前定稿双语讲稿',
+          generatedVersions: prev.generatedVersions.length > 0 ? prev.generatedVersions : [ver],
+          activeVersionId: prev.activeVersionId || ver.id,
+          actionItems: prev.actionItems.length > 0 ? prev.actionItems : ver.actionItems || [],
+          mindMap: prev.mindMap || ver.mindMap,
+        }));
+        setDemoRoom((prev) => ({ ...prev, status: '已结束' }));
+      }
+    },
+    [demoRoom.id, onComplete, userName]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    syncSandboxToStep(activeStepId);
+    setElapsedMs(0);
+    setSpeechEnded(false);
+  }, [isOpen, activeStepId, syncSandboxToStep]);
+
+  // Voice narration: /api/tts first, smooth fallback to browser speechSynthesis, captions always shown
+  useEffect(() => {
+    if (!isOpen || isDone || !step) return;
+    stopNarration();
+    if (!voiceEnabled || paused) {
+      setSpeechEnded(true);
+      return;
     }
 
-    const promise = (async (): Promise<string | null> => {
+    const token = speechTokenRef.current + 1;
+    speechTokenRef.current = token;
+    setIsSpeaking(true);
+    setSpeechEnded(false);
+
+    const speakWithBrowserFallback = () => {
+      if (speechTokenRef.current !== token) return;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setIsSpeaking(false);
+        setSpeechEnded(true);
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(step.narration);
+        utter.lang = 'zh-CN';
+        utter.rate = 1.06;
+        utter.pitch = 1.04;
+        const voices = window.speechSynthesis.getVoices();
+        const zhFemale =
+          voices.find((v) => /zh/i.test(v.lang) && /(ting|mei|hui|xiaoxiao|sinji|female|女)/i.test(v.name)) ||
+          voices.find((v) => /zh/i.test(v.lang));
+        if (zhFemale) utter.voice = zhFemale;
+        utter.onend = () => {
+          if (speechTokenRef.current !== token) return;
+          setIsSpeaking(false);
+          setSpeechEnded(true);
+        };
+        utter.onerror = () => {
+          if (speechTokenRef.current !== token) return;
+          setIsSpeaking(false);
+          setSpeechEnded(true);
+        };
+        window.speechSynthesis.speak(utter);
+      } catch {
+        setIsSpeaking(false);
+        setSpeechEnded(true);
+      }
+    };
+
+    const run = async () => {
       try {
         const resp = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text,
-            voice: 'Zephyr',
-            language: 'zh-CN',
-          }),
+          body: JSON.stringify({ text: step.narration, voiceName: 'Kore' }),
         });
-        const data = (await resp.json().catch(() => ({}))) as {
-          audioBase64?: string;
-          mimeType?: string;
-          code?: string;
-          error?: string;
-        };
-        if (!resp.ok || !data.audioBase64) {
-          if (data.code === 'NO_API_KEY' || resp.status === 503) {
-            setVoiceUnavailable(true);
-            setVoiceNotice('自然语音需配置 GEMINI_API_KEY，已切换为纯字幕模式');
-            setVoiceEnabled(false);
-          } else if (data.error) {
-            setVoiceNotice(data.error);
-          }
-          return null;
+        if (speechTokenRef.current !== token) return;
+        if (!resp.ok) {
+          speakWithBrowserFallback();
+          return;
         }
-        const byteChars = window.atob(data.audioBase64);
-        const bytes = new Uint8Array(byteChars.length);
-        for (let i = 0; i < byteChars.length; i += 1) {
-          bytes[i] = byteChars.charCodeAt(i);
+        const contentType = resp.headers.get('content-type') || '';
+        if (!contentType.includes('audio')) {
+          speakWithBrowserFallback();
+          return;
         }
-        const blob = new Blob([bytes], { type: data.mimeType || 'audio/wav' });
+        const blob = await resp.blob();
+        if (speechTokenRef.current !== token || blob.size < 200) {
+          speakWithBrowserFallback();
+          return;
+        }
         const url = URL.createObjectURL(blob);
-        audioCacheRef.current.set(text, url);
-        return url;
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          if (speechTokenRef.current !== token) return;
+          setIsSpeaking(false);
+          setSpeechEnded(true);
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          speakWithBrowserFallback();
+        };
+        await audio.play();
       } catch {
-        setVoiceNotice('自然语音请求失败，已切换为字幕模式');
-        return null;
-      } finally {
-        audioInflightRef.current.delete(text);
+        speakWithBrowserFallback();
       }
-    })();
-
-    audioInflightRef.current.set(text, promise);
-    const url = await promise;
-    return { url };
-  }, []);
-
-  const resetTutorial = useCallback(() => {
-    stopSpeech();
-    if (typingAdvanceTimerRef.current) {
-      window.clearTimeout(typingAdvanceTimerRef.current);
-      typingAdvanceTimerRef.current = null;
-    }
-    setStepIndex(0);
-    setRightTab('notes');
-    setManualNotes('');
-    setAskInput('');
-    setAskMessages([]);
-    setVisibleTranscriptCount(0);
-    setMinutesReady(false);
-    setGeneratingMinutes(false);
-    setVoiceNotice(null);
-  }, [stopSpeech]);
-
-  useEffect(() => {
-    if (isOpen) {
-      resetTutorial();
-    } else {
-      stopSpeech();
-    }
-  }, [isOpen, resetTutorial, stopSpeech]);
-
-  useEffect(() => {
-    return () => {
-      stopSpeech();
-      if (typingAdvanceTimerRef.current) {
-        window.clearTimeout(typingAdvanceTimerRef.current);
-      }
-      audioCacheRef.current.forEach((url) => URL.revokeObjectURL(url));
-      audioCacheRef.current.clear();
     };
-  }, [stopSpeech]);
-
-  // Play natural Gemini TTS narration for the current step (never robotic OS speechSynthesis)
-  useEffect(() => {
-    if (!isOpen || !voiceEnabled || voiceUnavailable) {
-      stopSpeech();
-      setVoiceLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    const stepIdAtStart = currentStep.id;
-    stopSpeech();
-    setVoiceLoading(true);
-    setVoiceNotice(null);
-
-    fetchNaturalAudioUrl(currentStep.speechText).then(({ url }) => {
-      if (cancelled || activeStepIdRef.current !== stepIdAtStart) return;
-      setVoiceLoading(false);
-      if (!url) return;
-
-      const audio = new Audio(url);
-      audioElRef.current = audio;
-      audio.play().catch(() => {
-        // Browser may block autoplay before direct click; user can click speaker button
-        setVoiceNotice('点击右上角语音图标即可播放解说');
-      });
-
-      // Quietly prefetch next step audio for seamless transition
-      const nextStep = DEMO_STEPS[stepIndex + 1];
-      if (nextStep && !audioCacheRef.current.has(nextStep.speechText)) {
-        void fetchNaturalAudioUrl(nextStep.speechText);
-      }
-    });
+    void run();
 
     return () => {
-      cancelled = true;
-      stopSpeech();
+      stopNarration();
     };
-  }, [
-    isOpen,
-    voiceEnabled,
-    voiceUnavailable,
-    stepIndex,
-    currentStep.id,
-    currentStep.speechText,
-    fetchNaturalAudioUrl,
-    stopSpeech,
-  ]);
+  }, [isOpen, isDone, stepIndex, step, voiceEnabled, paused, stopNarration]);
 
-  // Auto-advance for passive explanation steps (step 1: intro-split)
+  // Reset post-speech buffer when step or speech state changes
   useEffect(() => {
-    if (!isOpen || !currentStep.autoAdvanceMs) return;
-    const timer = window.setTimeout(() => {
-      setStepIndex((prev) => (prev === currentStep.index ? prev + 1 : prev));
-    }, currentStep.autoAdvanceMs);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, currentStep.id, currentStep.index, currentStep.autoAdvanceMs]);
+    setPostSpeechElapsedMs(0);
+  }, [stepIndex, speechEnded, voiceEnabled]);
 
-  // Progressive live transcript reveal synced to step
-  const eligibleLines = useMemo(
-    () => DEMO_TRANSCRIPT_SCRIPT.filter((l) => l.revealAtStep <= stepIndex),
-    [stepIndex]
-  );
-
+  // Voice-first pacing: when voice is ON, ALWAYS wait until narration finishes before advancing
   useEffect(() => {
-    if (!isOpen || stepIndex === 0) {
-      setVisibleTranscriptCount(0);
-      return;
-    }
-    if (visibleTranscriptCount >= eligibleLines.length) return;
-    const t = window.setTimeout(() => {
-      setVisibleTranscriptCount((c) => Math.min(c + 1, eligibleLines.length));
-    }, visibleTranscriptCount === 0 ? 400 : 1100);
-    return () => window.clearTimeout(t);
-  }, [isOpen, stepIndex, visibleTranscriptCount, eligibleLines.length]);
+    if (!isOpen || isDone || paused || !step) return;
+    const readDurationMs = Math.max(step.durationSec, Math.ceil(step.narration.length / 4)) * 1000;
+    const postSpeechPauseMs = 1200;
 
-  useEffect(() => {
-    if (rightTab === 'transcript') {
-      transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [visibleTranscriptCount, rightTab]);
+    const tick = window.setInterval(() => {
+      if (voiceEnabled) {
+        setElapsedMs((prev) => prev + 100);
+        if (speechEnded) {
+          setPostSpeechElapsedMs((prev) => {
+            const next = prev + 100;
+            if (next >= postSpeechPauseMs) {
+              window.clearInterval(tick);
+              setStepIndex((i) => Math.min(i + 1, steps.length));
+              return 0;
+            }
+            return next;
+          });
+        }
+      } else {
+        setElapsedMs((prev) => {
+          const next = prev + 100;
+          if (next >= readDurationMs) {
+            window.clearInterval(tick);
+            setStepIndex((i) => Math.min(i + 1, steps.length));
+            return 0;
+          }
+          return next;
+        });
+      }
+    }, 100);
+    return () => window.clearInterval(tick);
+  }, [isOpen, isDone, paused, step, voiceEnabled, speechEnded, steps.length]);
 
-  // Auto-focus notepad when entering typing step
-  useEffect(() => {
-    if (isOpen && currentStep.id === 'type-notes') {
-      setRightTab('notes');
-      const t = window.setTimeout(() => notesTextareaRef.current?.focus(), 200);
-      return () => window.clearTimeout(t);
-    }
-  }, [isOpen, currentStep.id]);
-
-  // Close on Escape
+  // Keyboard shortcuts
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (e.key === 'Escape') {
+        stopNarration();
+        onClose();
+      } else if (e.key === 'ArrowRight') {
+        setStepIndex((i) => Math.min(i + 1, steps.length));
+      } else if (e.key === 'ArrowLeft') {
+        setStepIndex((i) => Math.max(i - 1, 0));
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        setPaused((p) => !p);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, steps.length, stopNarration]);
+
+  const goToStep = useCallback((idx: number) => {
+    setStepIndex(Math.max(0, Math.min(idx, steps.length)));
+    setElapsedMs(0);
+  }, [steps.length]);
+
+  const handleSandboxAsk = useCallback(async (question: string, scopeLabel: string): Promise<AskVamxMessage> => {
+    await new Promise((r) => window.setTimeout(r, 320));
+    const lower = question.trim();
+    const isGlobal = scopeLabel.includes('全部') || lower.includes('一周') || lower.includes('汇总');
+    return {
+      id: `demo-ask-a-${Date.now()}`,
+      role: 'assistant',
+      content: isGlobal
+        ? `（演示回复）基于你的「全部文件」记录，已为你汇总待办：\n1. **周三 15:00** Q1 海外发布会全流程彩排（Min / Kevin）。\n2. **周四 12:00 前** 定稿中英双语讲稿（Min）。\n3. **周四前** 提交 700ms 以内字幕延迟压测报告。`
+        : `（演示回复）针对「${lower}」，当前会议记录显示：测试环境英文字幕延迟已降至 680ms，已确认周三 15:00 开展全流程彩排，周四中午前定稿中英双语讲稿，物料由 Sarah 归档至「客户与商务」。`,
+      createdAt: '刚刚',
+      scopeLabel,
+      citations: [
+        {
+          sourceType: 'current-meeting',
+          sourceId: DEMO_NOTE_ID,
+          sourceTitle: 'Q1 海外发布会筹备同步会',
+          timestamp: '01:05',
+          quote: '确定周三下午 3 点做全流程彩排，周四中午前定稿中英双语讲稿',
+        },
+      ],
+      suggestedFollowUps: ['提炼风险与待确认问题', '起草一封同步邮件'],
+    };
+  }, []);
+
+  const handleSandboxGenerate = useCallback(
+    async (_mode: 'enhanced' | 'minutes' | 'mindmap', templateName?: string) => {
+      await new Promise((r) => window.setTimeout(r, 450));
+      const tpl = INITIAL_MEETING_TEMPLATES.find((t) => t.name === templateName);
+      const ver = buildDemoVersion(tpl?.id || 'tpl-general', templateName || '通用会议模板');
+      return {
+        version: ver,
+        actions: ver.actionItems || [],
+        mindMap: ver.mindMap,
+      };
+    },
+    []
+  );
+
+  const handleSandboxTranslate = useCallback((text: string, targetLang: string) => {
+    const seg = buildBaseSegments(userName).find((s) => s.sourceText === text);
+    if (seg?.translations?.[targetLang]) return seg.translations[targetLang];
+    if (seg?.translatedText) return seg.translatedText;
+    return targetLang === 'en' ? `[Demo EN] ${text}` : `[演示译文] ${text}`;
+  }, [userName]);
+
+  const demoNotesList = useMemo(() => [demoNote, demoSharedNote], [demoNote, demoSharedNote]);
+
+  const unreadSharedInvites = useMemo(
+    () =>
+      demoNotesList
+        .filter((n) => n.sharedWithMe && !dismissedSharedIds[n.id])
+        .map((n) => ({ id: n.id, title: n.title, sharedOwner: n.sharedOwner })),
+    [demoNotesList, dismissedSharedIds]
+  );
+
+  const mediaFolderCounts = useMemo(() => {
+    const counts: Record<string, number> = { 'folder-all': demoMediaItems.length };
+    for (const item of demoMediaItems) {
+      counts[item.folderId] = (counts[item.folderId] || 0) + 1;
+    }
+    return counts;
+  }, [demoMediaItems]);
+
+  const sidebarTutorialFocus = useMemo(():
+    | 'new-record'
+    | 'quick-bar'
+    | 'ask'
+    | 'files'
+    | 'shared'
+    | null => {
+    if (activeStepId === 'create') return 'new-record';
+    if (activeStepId === 'files') {
+      if (demoActiveSection === 'ai-notes' && demoMeetingSub === 'ask') return 'ask';
+      if (demoActiveSection === 'ai-notes' && demoMeetingSub === 'shared') return 'shared';
+      return 'files';
+    }
+    return null;
+  }, [activeStepId, demoActiveSection, demoMeetingSub]);
+
+  const meetingTutorialControl = useMemo(() => {
+    if (activeStepId === 'start') {
+      return {
+        stepKey: 'start',
+        forceTab: 'transcript' as const,
+        highlight: 'start' as const,
+      };
+    }
+    if (activeStepId === 'transcript') {
+      return {
+        stepKey: 'transcript',
+        forceTab: 'transcript' as const,
+        highlight: 'transcript' as const,
+      };
+    }
+    if (activeStepId === 'translate') {
+      return {
+        stepKey: 'translate',
+        forceTab: 'transcript' as const,
+        openLangMenu: true,
+        highlight: 'lang' as const,
+      };
+    }
+    if (activeStepId === 'collab') {
+      return {
+        stepKey: 'collab',
+        forceTab: 'transcript' as const,
+        openCollabDrawer: true,
+        highlight: 'collab' as const,
+      };
+    }
+    if (activeStepId === 'mark-ask') {
+      return {
+        stepKey: 'mark-ask',
+        forceTab: 'transcript' as const,
+        openAskCard: true,
+        selectSegIds: ['demo-seg-3'],
+        highlight: 'ask' as const,
+      };
+    }
+    if (activeStepId === 'end') {
+      return {
+        stepKey: 'end',
+        forceTab: 'transcript' as const,
+        highlight: 'end' as const,
+      };
+    }
+    if (activeStepId === 'minutes') {
+      return {
+        stepKey: 'minutes',
+        forceTab: 'ai-minutes' as const,
+        highlight: 'minutes' as const,
+      };
+    }
+    return undefined;
+  }, [activeStepId]);
+
+  const estDurationMs = step
+    ? Math.max(step.durationSec, Math.ceil(step.narration.length / 4)) * 1000
+    : 1000;
+  const stepProgressPct = !step
+    ? 100
+    : voiceEnabled
+    ? speechEnded
+      ? Math.min(100, 94 + (postSpeechElapsedMs / 1200) * 6)
+      : Math.min(94, (elapsedMs / estDurationMs) * 94)
+    : Math.min(100, (elapsedMs / estDurationMs) * 100);
 
   if (!isOpen) return null;
 
-  const displayedLines = eligibleLines.slice(0, visibleTranscriptCount);
-  const isHostIntro = currentStep.id === 'join';
-  const progressPct = Math.round(((stepIndex + 1) / DEMO_STEPS.length) * 100);
-
-  const goStep = (nextIdx: number) => {
-    const clamped = Math.max(0, Math.min(DEMO_STEPS.length - 1, nextIdx));
-    setStepIndex(clamped);
-    if (DEMO_STEPS[clamped].id === 'open-transcript') {
-      // stay on notes until user clicks Transcript tab
-    }
-    if (DEMO_STEPS[clamped].id === 'back-to-notes') {
-      setRightTab('transcript');
-    }
-    if (DEMO_STEPS[clamped].id === 'type-notes' || DEMO_STEPS[clamped].id === 'try-ask') {
-      setRightTab('notes');
-    }
-    if (DEMO_STEPS[clamped].id === 'done') {
-      setRightTab('minutes');
-      setMinutesReady(true);
-      onComplete();
-    }
-  };
-
-  const handleJoinDemo = () => {
-    setStepIndex(1);
-    setRightTab('notes');
-  };
-
-  const handleClickTab = (tab: 'notes' | 'transcript' | 'minutes') => {
-    setRightTab(tab);
-    if (tab === 'transcript' && currentStep.id === 'open-transcript') {
-      setStepIndex(3);
-    } else if (tab === 'notes' && currentStep.id === 'back-to-notes') {
-      setStepIndex(4);
-    } else if (tab === 'minutes') {
-      if (!minutesReady) {
-        setGeneratingMinutes(true);
-        window.setTimeout(() => {
-          setGeneratingMinutes(false);
-          setMinutesReady(true);
-        }, 650);
-      }
-      if (currentStep.id === 'open-minutes') {
-        setStepIndex(7);
-        onComplete();
-      }
-    }
-  };
-
-  const handleNotesChange = (val: string) => {
-    setManualNotes(val);
-    if (currentStep.id === 'type-notes' && val.trim().length >= 3) {
-      if (typingAdvanceTimerRef.current) window.clearTimeout(typingAdvanceTimerRef.current);
-      typingAdvanceTimerRef.current = window.setTimeout(() => {
-        setStepIndex((prev) => (prev === 4 ? 5 : prev));
-      }, 900);
-    }
-  };
-
-  const handleInsertSampleNote = () => {
-    const sample = '下周三交付 500 件样品；单价 128 元，税点待财务周五确认';
-    setManualNotes(sample);
-    if (currentStep.id === 'type-notes') {
-      if (typingAdvanceTimerRef.current) window.clearTimeout(typingAdvanceTimerRef.current);
-      typingAdvanceTimerRef.current = window.setTimeout(() => {
-        setStepIndex((prev) => (prev === 4 ? 5 : prev));
-      }, 700);
-    }
-  };
-
-  const handleAsk = (question: string) => {
-    const clean = question.trim();
-    if (!clean) return;
-    setAskInput('');
-    const reply = buildDemoAskReply(clean, manualNotes);
-    setAskMessages((prev) => [
-      ...prev,
-      { id: `du-${Date.now()}`, role: 'user', text: clean },
-      { id: `da-${Date.now() + 1}`, role: 'assistant', text: reply.text, quote: reply.quote },
-    ]);
-    if (currentStep.id === 'try-ask') {
-      window.setTimeout(() => {
-        setStepIndex((prev) => (prev === 5 ? 6 : prev));
-      }, 1500);
-    }
-  };
-
-  const renderHostControls = (compact = false) => (
-    <div className="flex items-center gap-1">
-      <button
-        type="button"
-        onClick={() => {
-          setVoiceUnavailable(false);
-          setVoiceNotice(null);
-          setVoiceEnabled((v) => !v);
-        }}
-        title={voiceEnabled ? '关闭自然语音解说' : '开启自然语音解说'}
-        className={`${
-          compact ? 'w-7 h-7' : 'h-7 px-2 gap-1'
-        } rounded-full bg-black/55 hover:bg-black/75 text-white/90 text-[11px] font-medium flex items-center justify-center backdrop-blur-sm transition-colors`}
+  return (
+    <div
+      className="fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-sm flex items-stretch justify-center p-0 sm:p-3 lg:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="VAMX 两分钟互动教程"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.985 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.985 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+        className="w-full h-full max-w-[1680px] sm:rounded-2xl overflow-hidden bg-white shadow-2xl border border-slate-200/80 flex flex-col lg:flex-row"
       >
-        {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-        {!compact && <span>{voiceLoading ? '合成中…' : voiceEnabled ? '自然语音' : '字幕模式'}</span>}
-      </button>
-      <button
-        type="button"
-        onClick={resetTutorial}
-        title="重新开始"
-        className="w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 text-white/90 flex items-center justify-center backdrop-blur-sm transition-colors"
-      >
-        <RotateCcw className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={onClose}
-        title="退出教程"
-        className="w-7 h-7 rounded-full bg-black/55 hover:bg-black/75 text-white/90 flex items-center justify-center backdrop-blur-sm transition-colors"
-      >
-        <X className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
+        {/* LEFT: Original Character Video Narration Stage (Mina) */}
+        <aside className="lg:w-[316px] xl:w-[352px] shrink-0 bg-slate-950 text-white flex flex-col justify-between relative overflow-hidden border-b lg:border-b-0 lg:border-r border-slate-800">
+          {/* Animated Presenter Video Portrait */}
+          <div className="relative h-[196px] sm:h-[224px] lg:h-[310px] xl:h-[348px] shrink-0 overflow-hidden">
+            <motion.img
+              src={minaHostImg}
+              alt="Mina 教程讲解员"
+              className="w-full h-full object-cover object-top"
+              animate={
+                paused || isDone
+                  ? { scale: 1.01, x: 0 }
+                  : { scale: [1.02, 1.06, 1.02], x: [0, -4, 0] }
+              }
+              transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/25 to-slate-950/35" />
 
-  // =========================================================================
-  // PHASE 0: Floating Presenter Card + Meeting Toast (mirrors Screenshots 2-4)
-  // =========================================================================
-  if (isHostIntro) {
-    return (
-      <div className="fixed inset-0 z-[70] pointer-events-none">
-        {/* Subtle dim so focus naturally draws to top-right */}
-        <div className="absolute inset-0 bg-slate-900/12 pointer-events-auto" onClick={onClose} />
-
-        <div className="fixed top-4 right-4 sm:top-6 sm:right-6 z-[71] flex flex-col items-end gap-3 pointer-events-auto w-[312px] sm:w-[340px]">
-          {/* Realistic Meeting Reminder Toast */}
-          <motion.div
-            initial={{ opacity: 0, y: -14, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
-            className="w-full rounded-2xl bg-white border border-slate-200/90 shadow-[0_14px_40px_rgba(15,23,42,0.16)] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
-          >
-            <div className="min-w-0">
-              <div className="text-[12.5px] font-semibold text-slate-900 truncate">
-                示例会议 · 跨境采购
+            {/* Top Presenter Tag */}
+            <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-slate-950/65 backdrop-blur-md border border-white/15">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="text-xs font-semibold tracking-wide">Mina</span>
+                <span className="text-[10.5px] text-white/65">互动讲解</span>
               </div>
-              <div className="text-[11px] font-mono text-slate-400 tabular-nums mt-0.5">
-                11:43–12:13
-              </div>
-            </div>
-
-            <div className="relative shrink-0">
               <button
                 type="button"
-                onClick={handleJoinDemo}
-                className="relative z-10 px-2.5 py-1.5 rounded-xl bg-amber-50/90 hover:bg-amber-100 border border-amber-200/80 flex items-center gap-2 text-left transition-colors"
+                onClick={() => {
+                  setVoiceEnabled((v) => !v);
+                  if (voiceEnabled) stopNarration();
+                }}
+                title={voiceEnabled ? '切换为仅字幕' : '开启语音讲解'}
+                className="h-7 px-2.5 rounded-full bg-slate-950/65 backdrop-blur-md border border-white/15 hover:bg-slate-900 text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
               >
-                <span className="w-6 h-6 rounded-md bg-emerald-500 text-white flex items-center justify-center shrink-0">
-                  <Video className="w-3.5 h-3.5" />
-                </span>
-                <span className="leading-tight">
-                  <span className="block text-[11px] font-semibold text-slate-900 whitespace-nowrap">
-                    进入会议
-                  </span>
-                  <span className="block text-[10px] text-slate-500 whitespace-nowrap">
-                    并开启 VAMX
-                  </span>
-                </span>
+                {voiceEnabled ? (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5 text-sky-300" />
+                    <span>语音开</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5 text-white/65" />
+                    <span>仅字幕</span>
+                  </>
+                )}
               </button>
-
-              {/* Hand-drawn VAMX blue oval ring around the Join button */}
-              <HandDrawnOval className="absolute -inset-2 w-[calc(100%+16px)] h-[calc(100%+16px)] z-20" />
-              {/* Hand-drawn curved arrow pointing up from presenter card */}
-              <HandDrawnArrow
-                className="absolute -bottom-8 right-6 w-11 h-11 z-20"
-                d="M28 42 C 26 26, 22 18, 18 8"
-                head="M10 18 L 18 6 L 27 16"
-              />
             </div>
-          </motion.div>
 
-          {/* Dark Floating Host Video Card */}
-          <motion.div
-            initial={{ opacity: 0, y: 18, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.4, delay: 0.1, ease: 'easeOut' }}
-            className="w-full rounded-2xl overflow-hidden bg-[#0F172A] text-white shadow-[0_24px_60px_rgba(15,23,42,0.45)] border border-white/10"
-          >
-            <div className="relative aspect-[16/10] overflow-hidden bg-slate-900">
-              <motion.img
-                src={demoHostImg}
-                alt="林岚 · VAMX 向导"
-                className="w-full h-full object-cover object-center"
-                animate={{ scale: [1, 1.035, 1] }}
-                transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/20" />
-
-              <div className="absolute top-2.5 right-2.5">{renderHostControls(true)}</div>
-
-              <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-sm text-[11px] font-medium flex items-center gap-2">
-                <VoiceBars active />
-                <span>林岚 · 向导</span>
+            {/* Bottom Presenter Voice Meter + Step Counter */}
+            <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-medium text-sky-300/95 tracking-wide">
+                  {isDone ? '已完成全部步骤' : `步骤 ${String(stepIndex + 1).padStart(2, '0')} / ${String(steps.length).padStart(2, '0')}`}
+                </div>
+                <div className="text-[15px] font-bold text-white leading-snug mt-0.5">
+                  {isDone ? '你已掌握 VAMX 核心流程' : step.title}
+                </div>
+              </div>
+              <div className="shrink-0 mb-1">
+                <VoiceBars active={isSpeaking && voiceEnabled && !paused && !isDone} />
               </div>
             </div>
+          </div>
 
-            <div className="p-4 space-y-3">
-              <p className="text-[14px] leading-relaxed font-medium text-white">
-                {currentStep.captionLead}
-                <span className="text-slate-400 font-normal">{currentStep.captionRest}</span>
-              </p>
+          {/* Captions & Controls */}
+          <div className="flex-1 min-h-0 flex flex-col justify-between px-4 py-3.5 lg:px-5 lg:py-4 gap-3 bg-gradient-to-b from-slate-950 to-[#0B1220]">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeStepId}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2 }}
+                className="rounded-xl bg-white/[0.06] border border-white/10 p-3.5 overflow-y-auto max-h-[160px] lg:max-h-none"
+              >
+                <p className="text-[13px] leading-relaxed text-slate-100/95">
+                  {isDone
+                    ? `太棒了 ${userName}！你已经完整走过真实 VAMX 界面中的新建、转写、实时翻译、协作、提问、AI 纪要与文件管理流程。随时可以开始你的第一条真实记录，或重新观看教程。`
+                    : step.narration}
+                </p>
+              </motion.div>
+            </AnimatePresence>
 
-              {voiceNotice && (
-                <div className="text-[11px] text-amber-300/90 leading-snug">
-                  {voiceNotice}
+            <div className="space-y-3 shrink-0">
+              {/* Compact Hint Box */}
+              {!isDone && step && (
+                <div className="rounded-lg bg-sky-500/12 border border-sky-400/25 px-3 py-2">
+                  <div className="text-[11px] font-semibold text-sky-300">{step.tipTitle}</div>
+                  <div className="text-[11.5px] text-slate-300 mt-0.5 leading-snug">{step.tipBody}</div>
                 </div>
               )}
 
+              {/* Bottom Playback Controls */}
               <div className="flex items-center justify-between gap-2 pt-1">
-                <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                  步骤 1 / {DEMO_STEPS.length}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => goToStep(stepIndex - 1)}
+                    disabled={stepIndex === 0}
+                    className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-35 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>上一步</span>
+                  </button>
+                  {!isDone && (
+                    <button
+                      type="button"
+                      onClick={() => setPaused((p) => !p)}
+                      className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/15 flex items-center justify-center transition-colors"
+                      title={paused ? '继续播放' : '暂停'}
+                    >
+                      {paused ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
+                </div>
+
+                {!isDone ? (
+                  <button
+                    type="button"
+                    onClick={() => goToStep(stepIndex + 1)}
+                    className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors"
+                  >
+                    <span>{stepIndex === steps.length - 1 ? '完成教程' : '下一步'}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={resetSandbox}
+                    className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>重看</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between text-[10.5px] text-white/45 pt-0.5 border-t border-white/10">
+                <span>模拟演示数据 · 不扣减分钟</span>
                 <button
                   type="button"
-                  onClick={handleJoinDemo}
-                  className="h-8 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-sm shadow-blue-600/25"
+                  onClick={() => {
+                    stopNarration();
+                    onClose();
+                  }}
+                  className="hover:text-white/80 transition-colors"
                 >
-                  进入示例会议
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  退出教程
                 </button>
               </div>
             </div>
-          </motion.div>
-        </div>
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // PHASE 1–7: Split-Screen Demo Meeting + Real Working Notepad
-  // =========================================================================
-  return (
-    <div className="fixed inset-0 z-[70] bg-[#0B1120] flex flex-col lg:flex-row overflow-hidden">
-      {/* LEFT STAGE: Simulated Video Meeting Room */}
-      <div className="relative flex-1 min-h-[42vh] lg:min-h-0 flex flex-col p-3 sm:p-5 bg-[#0F172A]">
-        {/* Top Bar on Video Stage */}
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="px-2.5 py-1 rounded-full bg-white/10 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0">
-              <Play className="w-3 h-3 text-[#60A5FA] fill-[#60A5FA]" />
-              2 分钟互动教程
-            </span>
-            <span className="text-xs text-slate-400 truncate hidden sm:inline">
-              步骤 {stepIndex + 1}/{DEMO_STEPS.length} · {currentStep.label}
-            </span>
           </div>
+        </aside>
 
-          <div className="flex items-center gap-1.5 shrink-0">{renderHostControls(false)}</div>
-        </div>
-
-        {/* Main Video Frame */}
-        <div className="relative flex-1 rounded-2xl overflow-hidden bg-slate-900 border border-white/10 shadow-2xl min-h-[220px]">
-          <motion.img
-            src={demoHostImg}
-            alt="林岚 · VAMX 向导"
-            className={`w-full h-full object-cover object-center transition-opacity duration-300 ${
-              camOff ? 'opacity-15 blur-sm' : 'opacity-100'
-            }`}
-            animate={{ scale: camOff ? 1 : [1, 1.028, 1] }}
-            transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
-          />
-          {camOff && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-white/80 gap-2">
-              <div className="w-16 h-16 rounded-full bg-white/10 flex items-center justify-center text-xl font-semibold">
-                林
-              </div>
-              <span className="text-xs text-white/60">已模拟关闭画面，讲解继续中</span>
-            </div>
-          )}
-
-          {/* Subtle gradient for crisp captions */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-black/15 pointer-events-none" />
-
-          {/* Speaker Name Pill */}
-          <div className="absolute bottom-3.5 left-3.5 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-sm text-white text-xs font-medium inline-flex items-center gap-2">
-            <VoiceBars active={currentStep.id !== 'done'} />
-            <span>林岚</span>
-          </div>
-
-          {/* Live Host Caption Pill */}
-          <AnimatePresence mode="wait">
-            {showCaptions && (
-              <motion.div
-                key={currentStep.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.28 }}
-                className="absolute bottom-14 sm:bottom-5 left-1/2 -translate-x-1/2 max-w-[88%] px-4 sm:px-5 py-2.5 rounded-2xl bg-black/78 backdrop-blur-md text-white text-center shadow-2xl border border-white/10"
-              >
-                <p className="text-[13.5px] sm:text-[15.5px] leading-snug font-medium">
-                  <span className="text-white">{currentStep.captionLead}</span>
-                  <span className="text-slate-300 font-normal">{currentStep.captionRest}</span>
-                </p>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Subtle Step Action Hint Pill at Top-Left */}
-          {currentStep.hintAction && (
-            <motion.div
-              key={`hint-${currentStep.id}`}
-              initial={{ opacity: 0, x: -8 }}
-              animate={{ opacity: 1, x: 0 }}
-              className="absolute top-3.5 left-3.5 px-3 py-1.5 rounded-full bg-[#2563EB]/95 backdrop-blur-xs text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 shadow-lg shadow-blue-900/30"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-              {currentStep.hintAction}
-            </motion.div>
-          )}
-
-          {voiceNotice && (
-            <div className="absolute top-3.5 right-3.5 px-2.5 py-1 rounded-full bg-black/65 backdrop-blur-sm text-amber-200 text-[11px] border border-white/10">
-              {voiceNotice}
-            </div>
-          )}
-        </div>
-
-        {/* Bottom Simulated Video Call Controls + Step Navigation */}
-        <div className="pt-3 flex items-center justify-between gap-3 flex-wrap">
-          <button
-            type="button"
-            onClick={() => goStep(stepIndex - 1)}
-            disabled={stepIndex <= 0}
-            className="h-9 px-3 rounded-lg bg-white/8 hover:bg-white/14 disabled:opacity-30 text-white/90 text-xs font-medium inline-flex items-center gap-1 transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            上一步
-          </button>
-
-          {/* Simulated Meeting Controls */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMicMuted((m) => !m)}
-              title={micMuted ? '取消静音' : '静音（示例）'}
-              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-                micMuted ? 'bg-rose-500/20 text-rose-400' : 'bg-white/12 hover:bg-white/20 text-white'
-              }`}
-            >
-              {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCamOff((c) => !c)}
-              title={camOff ? '开启画面' : '关闭画面（示例）'}
-              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-                camOff ? 'bg-rose-500/20 text-rose-400' : 'bg-white/12 hover:bg-white/20 text-white'
-              }`}
-            >
-              {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCaptions((c) => !c)}
-              title={showCaptions ? '隐藏字幕' : '显示字幕'}
-              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-                showCaptions ? 'bg-blue-500/25 text-[#93C5FD]' : 'bg-white/10 text-white/60 hover:bg-white/16'
-              }`}
-            >
-              <Captions className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => handleClickTab('transcript')}
-              title="查看实时转写"
-              className="w-10 h-10 rounded-full bg-white/12 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
-            >
-              <MonitorUp className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              title="退出示例会议"
-              className="h-10 px-4 rounded-full bg-[#EA5833] hover:bg-[#D44A27] text-white flex items-center justify-center transition-colors"
-            >
-              <PhoneOff className="w-4 h-4" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (currentStep.id === 'done') {
-                onComplete();
-                onStartRealMeeting();
-              } else {
-                goStep(stepIndex + 1);
-              }
-            }}
-            className="h-9 px-3.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors shadow-sm shadow-blue-600/25"
-          >
-            {currentStep.id === 'done' ? '开始真实会议' : '下一步'}
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* RIGHT PANEL: Real Interactive VAMX Demo Notepad */}
-      <aside className="w-full lg:w-[440px] xl:w-[470px] h-[54vh] lg:h-full bg-[#F7F9FC] border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col shrink-0">
-        {/* Progress hairline */}
-        <div className="h-[3px] w-full bg-slate-200/70">
-          <div
-            className="h-full bg-[#2563EB] transition-all duration-500"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-
-        {/* Notepad Header */}
-        <div className="px-5 pt-3.5 pb-2 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-7 px-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 inline-flex items-center gap-1 text-xs transition-colors"
-            title="返回首页"
-          >
-            <Home className="w-3.5 h-3.5" />
-            <span>返回</span>
-          </button>
-
-          <div className="h-7 px-2.5 rounded-full bg-white border border-slate-200/80 shadow-2xs inline-flex items-center gap-2">
-            <VoiceBars active={currentStep.id !== 'done'} colorClass="bg-emerald-500" />
-            <span className="text-[11px] font-medium text-slate-600">
-              {currentStep.id === 'done' ? '已结束' : '记录中'}
-            </span>
-            <button
-              type="button"
-              onClick={() => goStep(7)}
-              className="w-4 h-4 rounded bg-slate-800 hover:bg-slate-700 flex items-center justify-center"
-              title="结束并查看纪要"
-            >
-              <Square className="w-2 h-2 text-white fill-white" />
-            </button>
-          </div>
-        </div>
-
-        {/* Title & Tab Strip */}
-        <div className="px-5 pt-1 pb-3 border-b border-slate-200/70 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[20px] font-bold text-slate-900 tracking-tight truncate">
-              示例会议 · 跨境采购沟通
-            </h2>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {/* Tab: My Notes */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => handleClickTab('notes')}
-                className={`relative z-10 h-8 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors border ${
-                  rightTab === 'notes'
-                    ? 'bg-white border-slate-300/90 text-slate-900 shadow-2xs'
-                    : 'bg-transparent border-transparent text-slate-500 hover:bg-slate-200/50 hover:text-slate-900'
-                }`}
-              >
-                <ClipboardList className="w-3.5 h-3.5" />
-                我的笔记
-              </button>
-              {currentStep.id === 'back-to-notes' && (
-                <>
-                  <HandDrawnOval className="absolute -inset-1.5 w-[calc(100%+12px)] h-[calc(100%+12px)] z-20" />
-                  <HandDrawnArrow
-                    className="absolute -bottom-9 left-8 w-10 h-10 z-20"
-                    d="M28 40 C 22 28, 18 18, 16 8"
-                    head="M9 17 L 16 6 L 25 15"
-                  />
-                </>
-              )}
-            </div>
-
-            {/* Tab: Transcript */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => handleClickTab('transcript')}
-                className={`relative z-10 h-8 px-2.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors border ${
-                  rightTab === 'transcript'
-                    ? 'bg-white border-slate-300/90 text-slate-900 shadow-2xs'
-                    : 'bg-transparent border-transparent text-slate-500 hover:bg-slate-200/50 hover:text-slate-900'
-                }`}
-              >
-                <Quote className="w-3.5 h-3.5" />
-                转写
-                {displayedLines.length > 0 && (
-                  <span className="text-[10px] font-mono text-emerald-600 tabular-nums">
-                    {displayedLines.length}
-                  </span>
-                )}
-              </button>
-              {currentStep.id === 'open-transcript' && (
-                <>
-                  <HandDrawnOval className="absolute -inset-1.5 w-[calc(100%+12px)] h-[calc(100%+12px)] z-20" />
-                  <HandDrawnArrow
-                    className="absolute -bottom-9 left-6 w-10 h-10 z-20"
-                    d="M26 40 C 22 28, 18 18, 15 8"
-                    head="M8 17 L 15 6 L 24 15"
-                  />
-                </>
-              )}
-            </div>
-
-            {/* Tab: AI Minutes */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => handleClickTab('minutes')}
-                className={`relative z-10 h-8 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors border ${
-                  rightTab === 'minutes'
-                    ? 'bg-[#EEF4FF] border-blue-200 text-[#2563EB] shadow-2xs'
-                    : 'bg-transparent border-transparent text-slate-500 hover:bg-slate-200/50 hover:text-slate-900'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                AI 纪要
-              </button>
-              {currentStep.id === 'open-minutes' && (
-                <>
-                  <HandDrawnOval className="absolute -inset-1.5 w-[calc(100%+12px)] h-[calc(100%+12px)] z-20" />
-                  <HandDrawnArrow
-                    className="absolute -bottom-9 left-6 w-10 h-10 z-20"
-                    d="M26 40 C 22 28, 18 18, 16 8"
-                    head="M9 17 L 16 6 L 25 15"
-                  />
-                </>
-              )}
-            </div>
-
-            <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-slate-400">
-              <Users className="w-3.5 h-3.5" />
-              2
-            </span>
-          </div>
-        </div>
-
-        {/* Scrollable Content Area */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          {rightTab === 'notes' && (
-            <div className="space-y-3 h-full flex flex-col">
-              {currentStep.id === 'type-notes' && (
-                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#EEF4FF] border border-blue-200/80 text-xs text-slate-700">
-                  <span>在下方随手写两句关键词试试 👇</span>
+        {/* RIGHT: Clickable Top Stepper + REAL Reused VAMX Application */}
+        <section className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#F6F8FC] relative">
+          {/* Top Clickable Stepper Bar */}
+          <header className="h-12 shrink-0 bg-white border-b border-slate-200/80 px-3 sm:px-4 flex items-center justify-between gap-2 z-20">
+            <div className="flex items-center gap-1 overflow-x-auto min-w-0 py-1">
+              {steps.map((s, idx) => {
+                const isCurrent = idx === stepIndex && !isDone;
+                const isPassed = idx < stepIndex || isDone;
+                return (
                   <button
+                    key={s.id}
                     type="button"
-                    onClick={handleInsertSampleNote}
-                    className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold whitespace-nowrap shrink-0 transition-colors"
+                    onClick={() => goToStep(idx)}
+                    className={`relative h-7 px-2.5 rounded-full text-[11.5px] font-medium whitespace-nowrap transition-all overflow-hidden shrink-0 ${
+                      isCurrent
+                        ? 'bg-[#EEF4FF] text-[#2563EB] ring-1 ring-blue-300/80 font-semibold'
+                        : isPassed
+                        ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
                   >
-                    填入示例笔记
-                  </button>
-                </div>
-              )}
-
-              <textarea
-                ref={notesTextareaRef}
-                value={manualNotes}
-                onChange={(e) => handleNotesChange(e.target.value)}
-                placeholder="在这里随手记几个关键词…&#10;例如：下周三发 500 件 / 单价 128 元 / 税点周五确认"
-                className={`flex-1 min-h-[150px] w-full resize-none bg-transparent text-[14px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none rounded-xl transition-all ${
-                  currentStep.id === 'type-notes'
-                    ? 'p-3 bg-white border-2 border-[#2563EB] shadow-xs'
-                    : 'p-1'
-                }`}
-              />
-
-              {/* Show Ask VAMX conversation right inside notepad */}
-              {askMessages.length > 0 && (
-                <div className="space-y-2.5 pt-2 border-t border-slate-200/70">
-                  {askMessages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                        m.role === 'user'
-                          ? 'bg-slate-900 text-white ml-8'
-                          : 'bg-white border border-slate-200 text-slate-800 mr-2 shadow-2xs'
-                      }`}
-                    >
-                      {m.role === 'assistant' && (
-                        <div className="text-[11px] font-semibold text-[#2563EB] inline-flex items-center gap-1 mb-1">
-                          <Sparkles className="w-3 h-3" />
-                          Ask VAMX
-                        </div>
-                      )}
-                      <div className="whitespace-pre-wrap">{m.text}</div>
-                      {m.quote && (
-                        <div className="mt-2 pt-1.5 border-t border-slate-100 text-[11px] text-slate-400">
-                          引用：{m.quote}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {rightTab === 'transcript' && (
-            <div className="space-y-3">
-              <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                <span>实时语音转写 · 中文</span>
-                <span className="inline-flex items-center gap-1 text-emerald-600 font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  正在识别
-                </span>
-              </div>
-
-              {displayedLines.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">
-                  正在等待发言声音流入…
-                </div>
-              ) : (
-                displayedLines.map((line) => (
-                  <motion.div
-                    key={line.id}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-start gap-2.5"
-                  >
-                    <span className="text-[11px] font-mono text-slate-400 tabular-nums pt-1 w-10 shrink-0">
-                      {line.time}
+                    <span className="relative z-10 inline-flex items-center gap-1">
+                      <span className="text-[10px] opacity-75">{idx + 1}</span>
+                      <span>{s.shortLabel}</span>
                     </span>
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-[11px] font-semibold text-[#2563EB]">
-                        {line.speaker}
-                      </div>
-                      <div className="inline-block rounded-2xl rounded-tl-sm bg-[#EBF2FF] text-slate-800 px-3 py-2 text-[13px] leading-relaxed">
-                        {line.text}
-                      </div>
-                    </div>
-                  </motion.div>
-                ))
-              )}
-
-              {visibleTranscriptCount < DEMO_TRANSCRIPT_SCRIPT.length && (
-                <div className="pl-12 text-xs text-slate-400 inline-flex items-center gap-1">
-                  <span>正在继续收音</span>
-                  <span className="animate-pulse">•••</span>
-                </div>
-              )}
-              <div ref={transcriptEndRef} />
-            </div>
-          )}
-
-          {rightTab === 'minutes' && (
-            <div className="space-y-4">
-              {generatingMinutes ? (
-                <div className="py-14 flex flex-col items-center justify-center gap-2.5 text-slate-500 text-xs">
-                  <Sparkles className="w-5 h-5 text-[#2563EB] animate-pulse" />
-                  <span>正在结合你的笔记与实时转写生成 AI 纪要…</span>
-                </div>
-              ) : (
-                <>
-                  <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-2xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#2563EB] inline-flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5" />
-                        AI 智能纪要（示例）
-                      </span>
-                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-                        已关联原文
-                      </span>
-                    </div>
-
-                    <div className="space-y-2 text-[12.5px] leading-relaxed text-slate-700">
-                      <div className="font-semibold text-slate-900">核心结论</div>
-                      <ul className="space-y-1.5 pl-4 list-disc">
-                        <li>越南海防仓计划下周三前发运 <strong>500 件样品</strong></li>
-                        <li>单价初步按 <strong>128 元</strong>核算（含加急空运费用）</li>
-                        <li>最终税点由财务团队在 <strong>周五前</strong>确认</li>
-                      </ul>
-                    </div>
-
-                    {manualNotes.trim() && (
-                      <div className="pt-2 border-t border-slate-100 space-y-1 text-xs">
-                        <div className="font-semibold text-slate-900">已融合你的随手笔记</div>
-                        <p className="text-slate-600 bg-amber-50/70 border border-amber-100 rounded-lg px-2.5 py-2 whitespace-pre-wrap">
-                          {manualNotes.trim()}
-                        </p>
-                      </div>
+                    {isCurrent && (
+                      <span
+                        className="absolute bottom-0 left-0 h-[2px] bg-[#2563EB] transition-[width] duration-100"
+                        style={{ width: `${stepProgressPct}%` }}
+                      />
                     )}
+                  </button>
+                );
+              })}
+            </div>
 
-                    <div className="pt-2 border-t border-slate-100 space-y-1.5 text-xs">
-                      <div className="font-semibold text-slate-900">待办清单</div>
-                      <div className="flex items-center gap-2 text-slate-700">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>跟进海防仓 500 件样品发运</span>
-                        <span className="ml-auto text-[11px] font-mono text-slate-400">下周三</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-slate-700">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>财务确认最终税点及含税单价</span>
-                        <span className="ml-auto text-[11px] font-mono text-slate-400">本周五</span>
-                      </div>
-                    </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!isDone && (
+                <button
+                  type="button"
+                  onClick={() => goToStep(steps.length)}
+                  className="h-7 px-2.5 rounded-lg text-[11.5px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap"
+                >
+                  跳过教程
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  stopNarration();
+                  onClose();
+                }}
+                title="关闭教程"
+                className="h-7 w-7 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+
+          {/* Real VAMX Product Stage (CSS containing block + portal target keeps fixed drawers/modals strictly inside right pane and above sticky headers!) */}
+          <div ref={setStageEl} className="flex-1 min-h-0 flex overflow-hidden relative [transform:translate3d(0,0,0)]">
+            {isDone ? (
+              <div className="w-full h-full flex items-center justify-center p-6 bg-gradient-to-br from-[#F6F8FC] via-white to-[#EEF4FF]">
+                <motion.div
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="max-w-lg w-full rounded-2xl bg-white border border-slate-200/80 shadow-[0_24px_60px_-24px_rgba(15,23,42,0.18)] px-8 py-9 text-center space-y-6"
+                >
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-6 h-6" />
                   </div>
-
-                  {/* Completion CTA Card */}
-                  <div className="rounded-2xl bg-[#EEF4FF] border border-blue-200/80 p-4 space-y-3">
-                    <div className="flex items-center gap-2 text-slate-900 font-semibold text-sm">
-                      <CheckCircle2 className="w-4 h-4 text-[#2563EB]" />
-                      上手完成！核心 4 步已掌握
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      以后开会只需要：<strong>新建记录 → 随手记关键词 → 会中问 Ask VAMX → 会后一键出纪要</strong>。
+                  <div className="space-y-2">
+                    <h2 className="text-xl font-bold text-slate-900">互动教程已完成</h2>
+                    <p className="text-sm text-slate-500 leading-relaxed">
+                      你已体验过真实 VAMX 的新建、转写、实时翻译、会议协作、会中提问、AI 纪要与文件管理。本次未创建正式文件，也未启动录音或消耗分钟。
                     </p>
-                    <div className="flex items-center gap-2 pt-0.5">
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopNarration();
+                        onStartRealMeeting();
+                      }}
+                      className="h-10 px-6 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>新建一条记录</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetSandbox}
+                      className="h-10 px-6 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <RotateCcw className="w-4 h-4 shrink-0" />
+                      <span>重新观看教程</span>
+                    </button>
+                  </div>
+                </motion.div>
+              </div>
+            ) : (
+              <>
+                {/* REAL VAMX Sidebar */}
+                <VamxSidebar
+                  embedded
+                  tutorialFocus={sidebarTutorialFocus}
+                  activeSection={demoActiveSection}
+                  meetingSubSection={demoMeetingSub}
+                  onSelectSection={(sec) => {
+                    setDemoActiveSection(sec);
+                  }}
+                  onSelectMeetingSub={(sub) => {
+                    setDemoActiveSection('ai-notes');
+                    setDemoMeetingSub(sub);
+                  }}
+                  onOpenCreateRoom={() => {
+                    setDemoActiveSection('ai-notes');
+                    setDemoMeetingSub('detail');
+                    goToStep(4);
+                  }}
+                  onQuickNewRecording={() => {
+                    if (activeStepId === 'create') {
+                      goToStep(1);
+                    } else {
+                      setDemoActiveSection('ai-notes');
+                      setDemoMeetingSub('detail');
+                    }
+                  }}
+                  onCreateTextNote={() => {
+                    setDemoActiveSection('media-assistant');
+                  }}
+                  onOpenImportModal={() => {
+                    setDemoActiveSection('media-assistant');
+                  }}
+                  onOpenQuickSearch={() => {
+                    setDemoActiveSection('media-assistant');
+                  }}
+                  onSelectConversation={(convId) => {
+                    setDemoActiveSection('ai-notes');
+                    setDemoMeetingSub('ask');
+                    setDemoActiveConvId(convId);
+                  }}
+                  recentConversations={demoConversations}
+                  activeConversationId={demoActiveConvId}
+                  mediaCount={demoMediaItems.length}
+                  mediaFolders={demoFolders}
+                  mediaFolderCounts={mediaFolderCounts}
+                  selectedMediaFolderId={demoSelectedFolderId}
+                  onSelectMediaFolder={(fid) => {
+                    setDemoSelectedFolderId(fid);
+                    setDemoActiveSection('media-assistant');
+                  }}
+                  onAddMediaFolder={(name, meta) => {
+                    setDemoFolders((prev) => [
+                      ...prev,
+                      { id: `demo-f-${Date.now()}`, name, description: meta?.description, icon: meta?.icon },
+                    ]);
+                  }}
+                  activeActorContext="org-a-host"
+                  onChangeActorContext={() => {}}
+                  currentOrgId="org-a"
+                  quota={INITIAL_QUOTA_STATE}
+                  billingConfig={DEFAULT_BILLING_CONFIG}
+                  collapsed={demoSidebarCollapsed}
+                  onToggleCollapse={() => setDemoSidebarCollapsed((c) => !c)}
+                  hasActiveRecording={demoNote.recordingState === 'recording'}
+                  unreadSharedInvites={unreadSharedInvites}
+                  onOpenSharedNote={() => {
+                    setDemoActiveSection('ai-notes');
+                    setDemoMeetingSub('shared');
+                  }}
+                  onDismissAllSharedInvites={(ids) => {
+                    const next = { ...dismissedSharedIds };
+                    ids.forEach((id) => {
+                      next[id] = true;
+                    });
+                    setDismissedSharedIds(next);
+                  }}
+                />
+
+                {/* REAL Main Content Area */}
+                <div className="flex-1 min-w-0 min-h-0 h-full overflow-hidden relative bg-[#F6F8FC]">
+                  {/* Supplemental Desktop Meeting-Detection Reminder on Step 1 */}
+                  {activeStepId === 'create' && reminderVisible && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="absolute top-3 right-3 z-40 w-[300px] rounded-xl bg-white border border-blue-200/90 shadow-[0_12px_32px_rgba(15,23,42,0.12)] p-3 flex items-start gap-2.5"
+                    >
+                      <span className="w-8 h-8 rounded-lg bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center shrink-0">
+                        <Bell className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-slate-900">检测到会议活动（桌面提醒）</div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                          点击后进入统一记录页，不会自动开始录音。
+                        </p>
+                        <div className="flex items-center gap-2 mt-2">
+                          <button
+                            type="button"
+                            onClick={() => goToStep(1)}
+                            className="h-6 px-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium"
+                          >
+                            打开记录页
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReminderVisible(false)}
+                            className="text-[11px] text-slate-400 hover:text-slate-600"
+                          >
+                            忽略
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+
+                  {demoActiveSection === 'ai-notes' && demoMeetingSub === 'detail' ? (
+                    <MeetingDetailView
+                      embedded
+                      portalContainer={stageEl}
+                      note={demoNote}
+                      currentUserName={userName}
+                      allNotes={demoNotesList}
+                      customers={[]}
+                      templates={INITIAL_MEETING_TEMPLATES}
+                      mediaFolders={demoFolders}
+                      availableMinutes={1500}
+                      audioBars={
+                        demoNote.recordingState === 'recording'
+                          ? [35, 72, 48, 92, 60, 44, 78, 52]
+                          : [22, 22, 22, 22, 22, 22, 22, 22]
+                      }
+                      audioLevel={demoNote.recordingState === 'recording' ? 62 : 0}
+                      micPermission="granted"
+                      systemAudioActive={demoNote.recordingState === 'recording'}
+                      interimText={
+                        demoNote.recordingState === 'recording'
+                          ? '正在实时识别双语发言内容…（教程模拟流）'
+                          : ''
+                      }
+                      isCurrentRecordingSession={demoNote.recordingState === 'recording'}
+                      floatingMode={demoSubtitleFloat ? 'controls' : 'hidden'}
+                      showSubtitleFloat={demoSubtitleFloat}
+                      linkedRoom={demoRoom}
+                      tutorialControl={meetingTutorialControl}
+                      sandboxAskHandler={handleSandboxAsk}
+                      sandboxGenerateHandler={handleSandboxGenerate}
+                      sandboxTranslateHandler={handleSandboxTranslate}
+                      onBack={() => {
+                        setDemoActiveSection('media-assistant');
+                        setDemoMeetingSub('home');
+                      }}
+                      onUpdateNote={(noteId, updater) => {
+                        if (noteId === demoNote.id) setDemoNote(updater);
+                        else if (noteId === demoSharedNote.id) setDemoSharedNote(updater);
+                      }}
+                      onStartRecording={async () => {
+                        const segs = buildBaseSegments(userName);
+                        setDemoNote((prev) => ({
+                          ...prev,
+                          recordingState: 'recording',
+                          aiStatus: 'transcribing',
+                          durationSec: 46,
+                          rawTranscript: prev.rawTranscript.length > 0 ? prev.rawTranscript : segs.slice(0, 2),
+                        }));
+                        if (activeStepId === 'start') {
+                          goToStep(2);
+                        }
+                      }}
+                      onPauseRecording={() => {
+                        setDemoNote((prev) => ({ ...prev, recordingState: 'paused' }));
+                      }}
+                      onResumeRecording={() => {
+                        setDemoNote((prev) => ({ ...prev, recordingState: 'recording' }));
+                      }}
+                      onEndRecording={() => {
+                        const segs = buildBaseSegments(userName);
+                        const ver = buildDemoVersion();
+                        setDemoNote((prev) => ({
+                          ...prev,
+                          recordingState: 'ended',
+                          aiStatus: 'minutes-ready',
+                          durationSec: Math.max(prev.durationSec, 96),
+                          collaborationEnabled: false,
+                          rawTranscript: prev.rawTranscript.length > 0 ? prev.rawTranscript : segs,
+                          generatedVersions: prev.generatedVersions.length > 0 ? prev.generatedVersions : [ver],
+                          activeVersionId: prev.activeVersionId || ver.id,
+                          actionItems: prev.actionItems.length > 0 ? prev.actionItems : ver.actionItems || [],
+                          mindMap: prev.mindMap || ver.mindMap,
+                        }));
+                        setDemoRoom((prev) => ({ ...prev, status: '已结束' }));
+                        if (activeStepId === 'end' || activeStepId === 'mark-ask') {
+                          goToStep(7);
+                        }
+                      }}
+                      onOpenFloating={(mode) => setDemoSubtitleFloat(mode !== 'hidden')}
+                      onToggleSubtitleFloat={(open) => setDemoSubtitleFloat(open)}
+                      onEnableCollaboration={() => {
+                        setDemoNote((prev) => ({
+                          ...prev,
+                          collaborationEnabled: true,
+                          linkedRoomId: demoRoom.id,
+                        }));
+                        setDemoRoom((prev) => ({ ...prev, status: '直播中' }));
+                      }}
+                      onUpdateRoom={(_roomId, updater) => setDemoRoom(updater)}
+                      onEndCollaboration={() => {
+                        setDemoNote((prev) => ({ ...prev, collaborationEnabled: false }));
+                        setDemoRoom((prev) => ({ ...prev, status: '已结束' }));
+                      }}
+                      onCreateCustomTemplate={() => {}}
+                      onSyncCrmDraft={() => {}}
+                      onDeductMinutes={() => true}
+                      onPopoutToGlobalAsk={() => {
+                        setDemoActiveSection('ai-notes');
+                        setDemoMeetingSub('ask');
+                        goToStep(8);
+                      }}
+                    />
+                  ) : demoActiveSection === 'ai-notes' && demoMeetingSub === 'ask' ? (
+                    <div className="h-full overflow-y-auto bg-[#F6F8FC]">
+                      <GlobalAskVamxView
+                        notes={demoNotesList}
+                        rooms={[demoRoom]}
+                        mediaItems={demoMediaItems}
+                        mediaFolders={demoFolders}
+                        templates={INITIAL_MEETING_TEMPLATES}
+                        customers={[]}
+                        conversations={demoConversations}
+                        activeConversationId={demoActiveConvId}
+                        onSelectConversation={(id) => setDemoActiveConvId(id)}
+                        onSaveConversations={(updater) => setDemoConversations(updater)}
+                        onOpenNote={() => {
+                          setDemoActiveSection('ai-notes');
+                          setDemoMeetingSub('detail');
+                        }}
+                        sandboxAskHandler={handleSandboxAsk}
+                      />
+                    </div>
+                  ) : demoActiveSection === 'ai-notes' && demoMeetingSub === 'shared' ? (
+                    <div className="h-full overflow-y-auto bg-[#F6F8FC]">
+                      <SharedNotesView
+                        notes={demoNotesList}
+                        onOpenNote={() => {
+                          setDemoActiveSection('ai-notes');
+                          setDemoMeetingSub('detail');
+                        }}
+                        onUpdateNote={(noteId, updater) => {
+                          if (noteId === demoNote.id) setDemoNote(updater);
+                          else if (noteId === demoSharedNote.id) setDemoSharedNote(updater);
+                        }}
+                        dismissedInviteNoticeIds={dismissedSharedIds}
+                        onDismissInviteNotice={(id) =>
+                          setDismissedSharedIds((prev) => ({ ...prev, [id]: true }))
+                        }
+                        onDismissAllInviteNotices={(ids) => {
+                          const next = { ...dismissedSharedIds };
+                          ids.forEach((id) => {
+                            next[id] = true;
+                          });
+                          setDismissedSharedIds(next);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <MediaAssistantView
+                      embedded
+                      folders={demoFolders}
+                      items={demoMediaItems}
+                      meetingNotes={[demoNote]}
+                      templates={INITIAL_MEETING_TEMPLATES}
+                      availableMinutes={1500}
+                      selectedFolderId={demoSelectedFolderId}
+                      onSelectFolderId={(fid) => setDemoSelectedFolderId(fid)}
+                      onAddFolder={(name, meta) => {
+                        setDemoFolders((prev) => [
+                          ...prev,
+                          { id: `demo-f-${Date.now()}`, name, description: meta?.description, icon: meta?.icon },
+                        ]);
+                      }}
+                      onUpdateMediaItem={(itemId, patch) => {
+                        setDemoMediaItems((prev) =>
+                          prev.map((it) => (it.id === itemId ? { ...it, ...patch } : it))
+                        );
+                      }}
+                      onOpenMeetingNote={() => {
+                        setDemoActiveSection('ai-notes');
+                        setDemoMeetingSub('detail');
+                        if (activeStepId === 'create') goToStep(1);
+                      }}
+                      onAskInVamx={() => {
+                        setDemoActiveSection('ai-notes');
+                        setDemoMeetingSub('ask');
+                        goToStep(8);
+                      }}
+                      onStartAiRecordingInFolder={() => {
+                        setDemoActiveSection('ai-notes');
+                        setDemoMeetingSub('detail');
+                        goToStep(1);
+                      }}
+                      onTranscribeImport={(params) => {
+                        setDemoMediaItems((prev) => [
+                          {
+                            id: `demo-imp-${Date.now()}`,
+                            folderId: params.folderId === 'folder-all' ? 'folder-product' : params.folderId,
+                            fileName: params.fileName,
+                            title: params.fileName.replace(/\.[^.]+$/, ''),
+                            fileExt: params.sourceType === 'link' ? 'LINK' : 'MP3',
+                            durationSec: params.durationSec || 600,
+                            billedMinutes: 0,
+                            sourceType: params.sourceType,
+                            sourceUrl: params.sourceUrl,
+                            status: '成功',
+                            createdAt: '刚刚',
+                            transcriptExcerpt: '（教程模拟导入，未产生真实转录或分钟扣减）',
+                            fullTranscript: '（教程模拟导入内容）',
+                          },
+                          ...prev,
+                        ]);
+                        return { ok: true };
+                      }}
+                      onGoToPricing={() => {}}
+                    />
+                  )}
+
+                  {/* Quick floating view switch on the final Files step to help explore Ask VAMX & Shared */}
+                  {activeStepId === 'files' && (
+                    <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 p-1 rounded-full bg-white/95 backdrop-blur-md border border-slate-200 shadow-lg">
                       <button
                         type="button"
                         onClick={() => {
-                          onComplete();
-                          onStartRealMeeting();
+                          setDemoActiveSection('media-assistant');
+                          setDemoMeetingSub('home');
                         }}
-                        className="flex-1 h-9 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shadow-xs shadow-blue-600/20"
+                        className={`h-7 px-3 rounded-full text-xs font-medium transition-colors ${
+                          demoActiveSection === 'media-assistant'
+                            ? 'bg-[#2563EB] text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
                       >
-                        <Mic className="w-3.5 h-3.5" />
-                        开始我的真实会议
+                        全部文件
                       </button>
                       <button
                         type="button"
-                        onClick={resetTutorial}
-                        className="h-9 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium inline-flex items-center gap-1 transition-colors"
+                        onClick={() => {
+                          setDemoActiveSection('ai-notes');
+                          setDemoMeetingSub('ask');
+                        }}
+                        className={`h-7 px-3 rounded-full text-xs font-medium inline-flex items-center gap-1 transition-colors ${
+                          demoActiveSection === 'ai-notes' && demoMeetingSub === 'ask'
+                            ? 'bg-[#2563EB] text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        再看一遍
+                        <Sparkles className="w-3 h-3" />
+                        跨文件 Ask VAMX
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDemoActiveSection('ai-notes');
+                          setDemoMeetingSub('shared');
+                        }}
+                        className={`h-7 px-3 rounded-full text-xs font-medium transition-colors ${
+                          demoActiveSection === 'ai-notes' && demoMeetingSub === 'shared'
+                            ? 'bg-[#2563EB] text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        与我共享
                       </button>
                     </div>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Bottom Ask VAMX Bar with Quick Chips (mirrors Screenshot #8) */}
-        <div className="p-3 pt-2 bg-white border-t border-slate-200/80 space-y-2">
-          <div className="flex flex-col items-start gap-1">
-            {QUICK_ASK_CHIPS.map((chip, idx) => {
-              const highlightThis = currentStep.id === 'try-ask' && idx === 0;
-              return (
-                <div key={chip.id} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRightTab('notes');
-                      handleAsk(chip.label);
-                    }}
-                    className={`relative z-10 px-2.5 py-1 rounded-lg text-[12px] flex items-center gap-1.5 transition-colors ${
-                      highlightThis
-                        ? 'text-[#1D4ED8] font-semibold bg-[#EEF4FF]'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Sparkles className="w-3 h-3 text-[#2563EB] shrink-0" />
-                    {chip.label}
-                  </button>
-                  {highlightThis && (
-                    <>
-                      <HandDrawnOval className="absolute -inset-1.5 w-[calc(100%+12px)] h-[calc(100%+12px)] z-20" />
-                      <HandDrawnArrow
-                        className="absolute -top-9 left-16 w-9 h-9 z-20"
-                        d="M30 6 C 24 16, 18 24, 14 36"
-                        head="M6 27 L 13 38 L 23 30"
-                      />
-                    </>
                   )}
-                </div>
-              );
-            })}
-          </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setRightTab('notes');
-              handleAsk(askInput);
-            }}
-            className={`h-10 pl-3.5 pr-1.5 rounded-full bg-white flex items-center gap-2 transition-all ${
-              currentStep.id === 'try-ask'
-                ? 'border-2 border-[#2563EB] shadow-xs'
-                : 'border border-slate-200 focus-within:border-[#2563EB]'
-            }`}
-          >
-            <input
-              type="text"
-              value={askInput}
-              onChange={(e) => setAskInput(e.target.value)}
-              placeholder="向 Ask VAMX 提问任何内容…"
-              className="flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none min-w-0"
-            />
-            <button
-              type="submit"
-              disabled={!askInput.trim()}
-              className="h-7 w-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center disabled:opacity-30 shrink-0 transition-colors"
-              aria-label="提问"
-            >
-              <Send className="w-3 h-3" />
-            </button>
-          </form>
-        </div>
-      </aside>
+                  {/* Suppress unused state warning when overlay toggled via tutorial */}
+                  {demoSubtitleOverlay ? null : null}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      </motion.div>
     </div>
   );
 };

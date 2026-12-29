@@ -94,7 +94,7 @@ function isPendingValue(val: string | undefined): boolean {
 
 export interface RoomArchiveDetailProps {
   room: InterpretationRoom;
-  activeActorContext: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest';
+  activeActorContext: 'org-a-host' | 'interpreter' | 'guest';
   onUpdateRoom: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;
   onMoveToTrash: (room: InterpretationRoom) => void;
   onRecordAudit: (
@@ -1688,15 +1688,15 @@ export const RoomArchiveDetail: React.FC<RoomArchiveDetailProps> = ({
                 <div className="text-xs font-semibold text-slate-500">
                   {t.archive.actionItemsLabel}
                 </div>
-                <div className="border border-slate-200/80 rounded-xl overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-200/80">
+                <div className="border border-slate-200/80 rounded-xl max-h-[420px] overflow-auto projection-scroll">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500">
                       <tr>
-                        <th className="py-2.5 px-3 font-medium">{t.archive.colTask}</th>
-                        <th className="py-2.5 px-3 font-medium">{t.archive.colOwner}</th>
-                        <th className="py-2.5 px-3 font-medium">{t.archive.colDeadline}</th>
-                        <th className="py-2.5 px-3 font-medium text-right">{t.archive.colSource}</th>
-                        {!isArchived && <th className="py-2.5 px-3 w-16" />}
+                        <th className="py-2.5 px-3 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">{t.archive.colTask}</th>
+                        <th className="py-2.5 px-3 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">{t.archive.colOwner}</th>
+                        <th className="py-2.5 px-3 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">{t.archive.colDeadline}</th>
+                        <th className="py-2.5 px-3 font-medium text-right bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">{t.archive.colSource}</th>
+                        {!isArchived && <th className="py-2.5 px-3 w-16 bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]" />}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -2277,7 +2277,7 @@ export const TrashManagerPanel: React.FC<TrashManagerPanelProps> = ({
 
 export interface ArchiveAndMinutesViewProps {
   rooms: InterpretationRoom[];
-  activeActorContext: 'org-a-host' | 'org-b-admin' | 'interpreter' | 'guest';
+  activeActorContext: 'org-a-host' | 'interpreter' | 'guest';
   selectedRoomId?: string;
   onSelectRoom?: (id: string) => void;
   onUpdateRoom: (roomId: string, updater: (prev: InterpretationRoom) => InterpretationRoom) => void;

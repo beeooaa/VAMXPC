@@ -64,6 +64,7 @@ interface AudienceExperienceViewProps {
   previewAsInterpreter?: boolean;
   joinNotFoundCode?: string | null;
   onRetryJoinLookup?: (code: string) => Promise<boolean> | void;
+  onExitPreview?: () => void;
 }
 
 type ClientTerminal = 'pc-public' | 'app-native' | 'h5-mobile' | 'share-h5';
@@ -107,6 +108,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   previewAsInterpreter = false,
   joinNotFoundCode = null,
   onRetryJoinLookup,
+  onExitPreview,
 }) => {
   const { locale, t, statusName } = useI18n();
   const activeRooms = rooms.filter((r) => !r.inTrash);
@@ -270,11 +272,15 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     }
   }, [room?.id, room?.inviteCode]);
 
+  const isRolePreview = Boolean(onExitPreview);
+
   useEffect(() => {
     if (!room) return;
-    if (embeddedPreview) {
+    if (embeddedPreview || (isRolePreview && !hasLeftManuallyRef.current)) {
       setJoinedRoomId(room.id);
+      setEntrySim('ok');
     }
+    setForceFullPreview(false);
     const mode = normalizeRoomLanguageMode(room);
     if (lastRoomSyncKeyRef.current !== room.id) {
       lastRoomSyncKeyRef.current = room.id;
@@ -286,7 +292,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       setViewerPwdError('');
       setViewerPwdInput('');
     }
-  }, [room?.id, embeddedPreview]);
+  }, [room?.id, embeddedPreview, previewAsInterpreter, isDirectGuest, isRolePreview]);
 
   useEffect(() => {
     if (!room) return;
@@ -2163,6 +2169,8 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
         className={
           embeddedPreview
             ? 'w-full h-[580px] rounded-xl bg-slate-950 text-white flex flex-col justify-between overflow-hidden border border-slate-800'
+            : isRolePreview
+            ? 'fixed inset-x-0 top-12 bottom-0 z-20 bg-slate-950 text-white flex flex-col justify-between'
             : 'fixed inset-0 z-40 bg-slate-950 text-white flex flex-col justify-between'
         }
       >
@@ -2642,7 +2650,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                 {isStandaloneJoin ? t.audience.standaloneBrand.replace(/^VAMX\s*/i, '') : t.audience.directGuestTitle}
               </span>
             </div>
-            {!isStandaloneJoin && (
+            {!isStandaloneJoin && !onExitPreview && (
               <button
                 type="button"
                 onClick={() => setForceFullPreview(true)}
@@ -2715,7 +2723,14 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
             {isDirectGuest && (
               <button
                 type="button"
-                onClick={() => setForceFullPreview(false)}
+                onClick={() => {
+                  setForceFullPreview(false);
+                  if (isSubtitleMeeting && !isJoined && room?.id) {
+                    hasLeftManuallyRef.current = false;
+                    setJoinedRoomId(room.id);
+                    setEntrySim('ok');
+                  }
+                }}
                 className="text-xs font-medium text-[#2563EB] hover:underline"
               >
                 {t.audience.backToSimplePlayer}

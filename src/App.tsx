@@ -2630,11 +2630,11 @@ function VamxAppContent() {
     if (joinLookupState === 'loading') {
       return (
         <StandaloneGuestShell>
-          <div className="w-full max-w-[440px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] p-9 text-center space-y-4">
-            <div className="w-9 h-9 rounded-full border-2 border-[#2563EB] border-t-transparent animate-spin mx-auto" />
+          <div className="w-full max-w-[400px] mx-auto bg-white rounded-[20px] border border-slate-200/70 shadow-[0_20px_60px_-24px_rgba(15,23,42,0.10)] p-10 text-center space-y-4">
+            <div className="w-8 h-8 rounded-full border-2 border-[#2563EB] border-t-transparent animate-spin mx-auto" />
             <div className="space-y-1">
-              <div className="text-base font-semibold text-slate-900">正在连接会议房间...</div>
-              <p className="text-xs text-slate-500 font-mono tabular-nums tracking-[0.2em]">
+              <div className="text-[15px] font-medium text-slate-900">正在打开会议...</div>
+              <p className="text-xs text-slate-400 font-mono tabular-nums tracking-[0.2em]">
                 {activeJoinCode || initialJoin.joinCode}
               </p>
             </div>
@@ -2643,8 +2643,18 @@ function VamxAppContent() {
       );
     }
 
+    const activeStandaloneRoom = rooms.find((r) => !r.inTrash && r.id === selectedRoomId);
+    const guestShellSubtitle =
+      joinLookupState !== 'not_found' && activeStandaloneRoom?.humanInterpretationEnabled
+        ? locale === 'en'
+          ? 'Simultaneous Interpretation'
+          : locale === 'vi'
+          ? 'Phòng phiên dịch song song'
+          : '同声传译室'
+        : undefined;
+
     return (
-      <StandaloneGuestShell>
+      <StandaloneGuestShell subtitle={guestShellSubtitle}>
         <AudienceExperienceView
           rooms={rooms}
           selectedRoomId={selectedRoomId}
@@ -2664,7 +2674,7 @@ function VamxAppContent() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-white text-[#0F172A]">
+    <div className="h-dvh overflow-hidden flex flex-col md:flex-row bg-white text-[#0F172A]">
       <VamxSidebar
         activeSection={activeSection}
         meetingSubSection={meetingSubSection}
@@ -2743,7 +2753,10 @@ function VamxAppContent() {
         onDismissAllSharedInvites={handleDismissAllSharedInvites}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen bg-[#F7F9FC]">
+      <div
+        data-app-scroll-container
+        className="flex-1 min-w-0 min-h-0 flex flex-col overflow-y-auto overflow-x-hidden bg-[#F7F9FC]"
+      >
       {activeSection === 'workbench' && activeActorContext !== 'guest' && activeActorContext !== 'interpreter' && (
         <div className="bg-white border-b border-slate-200/80 px-5 xl:px-8">
           <div className="flex items-center gap-6 h-11">
@@ -2787,7 +2800,7 @@ function VamxAppContent() {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 flex flex-col">
+      <div className="flex-1 shrink-0 flex flex-col">
         {activeActorContext === 'guest' || activeActorContext === 'interpreter' || activeSection === 'audience' ? (
           <AudienceExperienceView
             key={activeActorContext}
@@ -3139,7 +3152,9 @@ function VamxAppContent() {
           } else {
             setMeetingSubSection('home');
           }
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          document
+            .querySelector('[data-app-scroll-container]')
+            ?.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onCloseWidget={() => {
           setFloatingMode('hidden');

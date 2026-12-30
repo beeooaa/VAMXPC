@@ -189,6 +189,7 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
   useEffect(() => {
     try {
       window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+      window.dispatchEvent(new Event('vamx-profile-updated'));
     } catch {
       // Ignore storage quota issues
     }

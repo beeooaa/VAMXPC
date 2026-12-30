@@ -243,7 +243,7 @@ export const TRANSLATIONS = {
       nicknameLabel: '访客昵称（可选）',
       captchaLabel: '连续输错达到阈值，请输入图形验证码（输入 VAMX）',
       captchaPlaceholder: '输入 VAMX',
-      recordingNotice: '我已知晓本场会议开启双轨录音与合规归档（听众端不申请麦克风权限，仅订阅允许的音频与字幕）。',
+      recordingNotice: '我了解会议原文、译文、发言人原声和译员广播音频将保存为会议记录，访问权限由创建人管理。',
       joinButton: '免登录加入房间收听',
       edgeTesterTitle: '入场异常分支与撤权状态测试（对应 M01 / S08）',
       simStates: {
@@ -933,7 +933,7 @@ export const TRANSLATIONS = {
       nicknameLabel: 'Nickname (Optional)',
       captchaLabel: 'Rate limit reached: enter captcha (type VAMX)',
       captchaPlaceholder: 'Enter VAMX',
-      recordingNotice: 'I acknowledge dual-track recording and archival compliance (audience never triggers microphone permissions).',
+      recordingNotice: 'I understand the transcript, translation, speaker audio, and interpreter audio will be saved as meeting records, managed by the host.',
       joinButton: 'Join Without Login',
       edgeTesterTitle: 'Entry Error & Revocation State Tester (M01 / S08)',
       simStates: {
@@ -1623,7 +1623,7 @@ export const TRANSLATIONS = {
       nicknameLabel: 'Tên hiển thị (Tùy chọn)',
       captchaLabel: 'Vượt ngưỡng thử sai: nhập mã xác thực (nhập VAMX)',
       captchaPlaceholder: 'Nhập VAMX',
-      recordingNotice: 'Tôi đã đọc thông báo ghi âm 2 kênh & lưu trữ tuân thủ (thiết bị thính giả không xin quyền Micro).',
+      recordingNotice: 'Tôi hiểu rằng bản gốc, bản dịch, âm thanh diễn giả và phiên dịch sẽ được lưu làm biên bản cuộc họp, do người tạo quản lý.',
       joinButton: 'Vào nghe không cần đăng nhập',
       edgeTesterTitle: 'Kiểm thử nhánh lỗi & thu hồi quyền (M01 / S08)',
       simStates: {

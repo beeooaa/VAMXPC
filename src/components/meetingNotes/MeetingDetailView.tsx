@@ -115,6 +115,38 @@ import { RecordCollaborationDrawer } from './RecordCollaborationDrawer';
 import { SubtitleOverlayModal } from './SubtitleOverlayModal';
 import { TemplateCatalogModal } from './TemplateCatalogModal';
 
+function renderFormattedAskText(text: string): React.ReactNode {
+  const lines = text.split('\n');
+  return lines.map((line, lineIdx) => {
+    const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    return (
+      <React.Fragment key={lineIdx}>
+        {tokens.map((token, tokIdx) => {
+          if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+            return (
+              <strong key={tokIdx} className="font-semibold text-slate-900">
+                {token.slice(2, -2)}
+              </strong>
+            );
+          }
+          if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+            return (
+              <code
+                key={tokIdx}
+                className="px-1 py-0.5 rounded bg-slate-100 text-[12px] font-mono text-slate-800"
+              >
+                {token.slice(1, -1)}
+              </code>
+            );
+          }
+          return <React.Fragment key={tokIdx}>{token}</React.Fragment>;
+        })}
+        {lineIdx < lines.length - 1 ? '\n' : null}
+      </React.Fragment>
+    );
+  });
+}
+
 interface MeetingDetailViewProps {
   note: MeetingNoteRecord;
   currentUserName?: string;
@@ -468,11 +500,13 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
   const recordStateInfo = getMeetingRecordStateInfo(note);
   const aiStatusInfo = getMeetingAiStatusInfo(note);
 
-  // Granola bottom floating Ask anything bar + upward expanding card
+  // Granola bottom floating Ask anything bar + upward expanding card (collapsed by default to avoid blocking content)
+  const [askOpen, setAskOpen] = useState(false);
   const [askFocused, setAskFocused] = useState(false);
   const [askCardOpen, setAskCardOpen] = useState(false);
   const [askExpanded, setAskExpanded] = useState(false);
   const [showAllRecipes, setShowAllRecipes] = useState(false);
+  const isAskDockOpen = askOpen || askCardOpen || askFocused || hl === 'ask';
   const [showAskHistoryDropdown, setShowAskHistoryDropdown] = useState(false);
   const [showScopeMenu, setShowScopeMenu] = useState(false);
   const [askInput, setAskInput] = useState('');
@@ -1618,7 +1652,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       )}
 
       {/* Calm Distraction-Free Action Header */}
-      <header className="sticky top-0 z-30 px-5 sm:px-8 h-12 bg-white/95 backdrop-blur-md border-b border-slate-200/70 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 shrink-0 px-5 sm:px-8 min-h-14 py-2.5 bg-white/95 backdrop-blur-md border-b border-slate-200/70 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -1632,7 +1666,16 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           {showStickyTitle ? (
             <button
               type="button"
-              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              onClick={(e) => {
+                const container =
+                  e.currentTarget.closest('[data-app-scroll-container]') ||
+                  e.currentTarget.closest('.overflow-y-auto');
+                if (container) {
+                  container.scrollTo({ top: 0, behavior: 'smooth' });
+                } else {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
               title={`${note.title || '未命名记录'}（点击回到顶部）`}
               className="text-[13px] font-semibold text-slate-900 hover:text-[#2563EB] truncate max-w-[240px] sm:max-w-[340px] lg:max-w-[420px] text-left transition-colors"
             >
@@ -1674,7 +1717,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() =>
@@ -2234,7 +2277,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
       {/* Calm Distraction-Free Document Canvas */}
       <main
         className={`flex-1 w-full max-w-[920px] mx-auto px-6 sm:px-10 pt-8 space-y-5 ${
-          isPureTextNote ? 'pb-14' : 'pb-28'
+          isPureTextNote ? 'pb-14' : 'pb-20'
         }`}
       >
         {/* Live Listener Speaking Request / Active Remote Speaker Banner (in-meeting only) */}
@@ -2385,7 +2428,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         {/* Compact Toolbar — Pure Text Mode vs Post-Meeting vs In-Meeting */}
         <div
           ref={toolbarRef}
-          className="sticky top-12 z-20 -mx-6 sm:-mx-10 px-6 sm:px-10 py-2.5 bg-[#F6F8FC] border-b border-slate-200/70 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2"
+          className="sticky top-14 z-20 -mx-6 sm:-mx-10 px-6 sm:px-10 py-2.5 bg-[#F6F8FC] border-b border-slate-200/70 flex flex-wrap items-center justify-between gap-x-3 gap-y-2"
         >
           {isPureTextNote ? (
             <>
@@ -2518,7 +2561,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             </div>
           ) : (
           /* In-Meeting: [ 我的笔记/AI 纪要 ▾ | 转写记录 ] + Real-time Language Select */
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <div className="relative inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200/70 shrink-0">
               <button
                 type="button"
@@ -2681,7 +2724,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
             </div>
 
             {/* Unified 4-Mode Language & Translation Drawer Trigger (In-Meeting Only) */}
-            <div className="relative min-w-0">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -3321,7 +3364,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 
           {/* Right: Copy, Search (+ Audio Player Toggle ONLY Post-Meeting, + Live Mic Controls ONLY In-Meeting) */}
           {!isPureTextNote && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 max-w-full">
             {!isPostMeeting && activeTab === 'transcript' && (filteredSegments.length > 0 || !isTranscribeOnly) && (
               <>
                 {filteredSegments.length > 0 && (
@@ -5304,9 +5347,9 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
 
       {/* Mathematically Centered Sticky Bottom Selection Action Bar + Ask VAMX Command Bar (Hidden in pure text mode) */}
       {!isPureTextNote && (
-      <div className="sticky bottom-5 px-6 pb-5 pt-2 pointer-events-none z-40 space-y-2.5">
+      <div className="sticky bottom-3 px-4 sm:px-6 pb-2 pt-1.5 pointer-events-none z-40 space-y-2">
         {selectedSegments.length > 0 && (
-          <div className="pointer-events-auto mx-auto max-w-2xl flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-[#2563EB]/30 shadow-[0_12px_32px_rgba(37,99,235,0.14)] text-xs">
+          <div className="pointer-events-auto mx-auto max-w-2xl flex flex-wrap items-center justify-center gap-1 px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_8px_24px_rgba(15,23,42,0.10)] text-xs">
             <span className="inline-flex items-center gap-1.5 pl-1 pr-2 font-semibold text-slate-900 whitespace-nowrap">
               <span className="w-5 h-5 rounded-full bg-[#2563EB] text-white text-[11px] font-bold inline-flex items-center justify-center tabular-nums">
                 {selectedSegments.length}
@@ -5389,6 +5432,26 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           </div>
         )}
 
+        {!isAskDockOpen ? (
+          <div className="pointer-events-none flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setAskOpen(true);
+                setAskFocused(true);
+                if (note.askHistory.length > 0) {
+                  setAskCardOpen(false);
+                }
+                window.setTimeout(() => askInputRef.current?.focus(), 20);
+              }}
+              className="pointer-events-auto h-9 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 hover:border-[#2563EB]/50 shadow-[0_6px_22px_rgba(15,23,42,0.09)] text-xs font-medium text-slate-700 hover:text-[#2563EB] inline-flex items-center gap-1.5 transition-all cursor-pointer"
+              title="打开 Ask VAMX"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Ask VAMX</span>
+            </button>
+          </div>
+        ) : (
         <div
           className={`pointer-events-auto mx-auto bg-white transition-shadow duration-150 ${
             askExpanded ? 'max-w-4xl' : 'max-w-2xl'
@@ -5404,7 +5467,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
           {askCardOpen && (
             <div className="flex flex-col bg-white rounded-2xl">
               {/* Top Mini Header */}
-              <div className="px-4 py-2.5 border-b border-slate-100 bg-white rounded-t-2xl flex items-center justify-between gap-2">
+              <div className="px-4 py-2 border-b border-slate-100 bg-white rounded-t-2xl flex items-center justify-between gap-2">
                 <div className="relative">
                   <button
                     type="button"
@@ -5465,10 +5528,15 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      stopAskVoiceInput();
                       setAskCardOpen(false);
                       setAskFocused(false);
+                      setAskOpen(false);
+                      setShowAllRecipes(false);
+                      setShowScopeMenu(false);
+                      setShowAskHistoryDropdown(false);
                     }}
-                    title="收起对话卡片"
+                    title="收起 Ask VAMX"
                     className="h-7 w-7 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-800 flex items-center justify-center transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -5479,8 +5547,8 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               {/* Scrollable Answer Body */}
               <div
                 ref={askScrollRef}
-                className={`px-5 py-4 overflow-y-auto space-y-4 ${
-                  askExpanded ? 'max-h-[58vh]' : 'max-h-[42vh]'
+                className={`px-4 py-3 overflow-y-auto space-y-3 ${
+                  askExpanded ? 'max-h-[52vh]' : 'max-h-[34vh]'
                 }`}
               >
                 {note.askHistory.length === 0 ? (
@@ -5498,7 +5566,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           <span>{msg.content}</span>
                         </div>
                       ) : (
-                        <div className="w-full space-y-2.5 text-[13.5px] leading-relaxed text-slate-800">
+                        <div className="w-full space-y-2 text-[13px] leading-[1.65] text-slate-700">
                           <div
                             className={`whitespace-pre-wrap ${
                               msg.error
@@ -5506,7 +5574,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                                 : ''
                             }`}
                           >
-                            {msg.content}
+                            {msg.error ? msg.content : renderFormattedAskText(msg.content)}
                           </div>
 
                           {!msg.error && msg.citations && msg.citations.length > 0 && (
@@ -5531,7 +5599,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                           )}
 
                           {!msg.error && (
-                            <div className="flex items-center gap-1.5 pt-0.5 text-slate-400">
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-slate-400">
                               <button
                                 type="button"
                                 onClick={() => void handleAsk(`请基于上一条回答继续展开说明关键细节和依据：${msg.content.slice(0, 100)}`)}
@@ -5704,7 +5772,11 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                 onChange={(e) => setAskInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape' && !askInput.trim() && !askCardOpen) {
+                    stopAskVoiceInput();
+                    setAskOpen(false);
                     setAskFocused(false);
+                    setShowAllRecipes(false);
+                    setShowScopeMenu(false);
                     askInputRef.current?.blur();
                   }
                 }}
@@ -5827,11 +5899,31 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
                       <Send className="w-3 h-3" />
                     </button>
                   )}
+
+                  {!askCardOpen && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopAskVoiceInput();
+                        setAskOpen(false);
+                        setAskFocused(false);
+                        setShowAllRecipes(false);
+                        setShowScopeMenu(false);
+                        askInputRef.current?.blur();
+                      }}
+                      title="收起 Ask VAMX"
+                      aria-label="收起 Ask VAMX"
+                      className="h-7 w-7 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           </form>
         </div>
+        )}
       </div>
       )}
 

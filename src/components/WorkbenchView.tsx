@@ -2432,6 +2432,27 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              onUpdateRoom(room.id, (prev) => ({
+                                ...prev,
+                                postMeetingCaptionsAllowed: !prev.postMeetingCaptionsAllowed,
+                              }));
+                              setShowMoreMenu(false);
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center justify-between"
+                          >
+                            <span>会后允许回看字幕</span>
+                            <span
+                              className={`text-[11px] font-medium ${
+                                room.postMeetingCaptionsAllowed ? 'text-emerald-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {room.postMeetingCaptionsAllowed ? '已开启' : '默认关闭'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
                               setShowMoreMenu(false);
                               setShowHandoverModal(true);
                             }}
@@ -3462,24 +3483,48 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 
               {isHumanInterp && (
                 <div className="pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <Headphones className="w-3.5 h-3.5 text-[#2563EB]" />
                     <span>
                       人工同传通道：{activeInterpreter?.name || '待指派'} ·{' '}
-                      {room.speechLineName} ·{' '}
+                      {room.interpreterBroadcastPaused ? (
+                        <span className="text-amber-700 font-medium">译音广播已暂停</span>
+                      ) : (
+                        room.speechLineName
+                      )}{' '}
+                      ·{' '}
                       {room.recordingEnabled
                         ? '原声/译音双轨独立录制已开启'
                         : '仅实时广播与字幕（无默认录音）'}
                     </span>
                   </div>
                   {roleView === '主持人' && (
-                    <button
-                      type="button"
-                      onClick={() => setShowHandoverModal(true)}
-                      className="text-[#2563EB] hover:underline font-medium"
-                    >
-                      切换/交接译员
-                    </button>
+                    <div className="flex items-center gap-3">
+                      {room.status !== '已结束' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateRoom(room.id, (prev) => ({
+                              ...prev,
+                              interpreterBroadcastPaused: !prev.interpreterBroadcastPaused,
+                            }))
+                          }
+                          className={`font-medium hover:underline ${
+                            room.interpreterBroadcastPaused ? 'text-amber-700' : 'text-slate-600'
+                          }`}
+                          title="仅停止或恢复人工译音广播，不影响发言人原声与 AI 字幕"
+                        >
+                          {room.interpreterBroadcastPaused ? '恢复译员广播' : '暂停译员广播'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowHandoverModal(true)}
+                        className="text-[#2563EB] hover:underline font-medium"
+                      >
+                        切换/交接译员
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

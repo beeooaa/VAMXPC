@@ -5,13 +5,11 @@ import {
   ChevronRight,
   Clock,
   Crown,
-  FileAudio,
   FileText,
   Gift,
   Home,
   Keyboard,
   KeyRound,
-  Languages,
   Link2,
   LogIn,
   Menu,
@@ -40,7 +38,7 @@ import {
   MeetingNoteSubSection,
 } from '../types/meetingNotes';
 import { BillingConfig, MediaFolder, OrgId, QuotaState, TopSection } from '../types/vamx';
-import { DEFAULT_BILLING_CONFIG, computeBucketSummary, computeEquivalentDurations } from '../utils/billingEngine';
+import { DEFAULT_BILLING_CONFIG, computeBucketSummary } from '../utils/billingEngine';
 import { AccountSubTab } from './AccountPlanView';
 import { FOLDER_ICON_OPTIONS, FolderIcon } from './FolderIcon';
 
@@ -159,9 +157,78 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
   const [renamingConvValue, setRenamingConvValue] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [userProfile, setUserProfile] = useState<{ name: string; avatarUrl: string }>(() => {
+    try {
+      const raw = window.localStorage.getItem('vamx_account_profile_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { name?: string; avatarUrl?: string };
+        return {
+          name: parsed.name?.trim() || 'Min',
+          avatarUrl: parsed.avatarUrl || '',
+        };
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return { name: 'Min', avatarUrl: '' };
+  });
   const quotaRef = useRef<HTMLDivElement | null>(null);
+  const quotaCloseTimerRef = useRef<number | null>(null);
   const userRef = useRef<HTMLDivElement | null>(null);
   const shortcutsRef = useRef<HTMLDivElement | null>(null);
+
+  const openQuotaPopover = () => {
+    if (quotaCloseTimerRef.current) {
+      window.clearTimeout(quotaCloseTimerRef.current);
+      quotaCloseTimerRef.current = null;
+    }
+    setShowUserMenu(false);
+    setShowQuotaPopover(true);
+  };
+
+  const scheduleCloseQuotaPopover = () => {
+    if (quotaCloseTimerRef.current) {
+      window.clearTimeout(quotaCloseTimerRef.current);
+    }
+    quotaCloseTimerRef.current = window.setTimeout(() => {
+      setShowQuotaPopover(false);
+      quotaCloseTimerRef.current = null;
+    }, 140);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (quotaCloseTimerRef.current) {
+        window.clearTimeout(quotaCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncProfile = () => {
+      try {
+        const raw = window.localStorage.getItem('vamx_account_profile_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as { name?: string; avatarUrl?: string };
+          setUserProfile({
+            name: parsed.name?.trim() || 'Min',
+            avatarUrl: parsed.avatarUrl || '',
+          });
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    };
+    window.addEventListener('vamx-profile-updated', syncProfile);
+    window.addEventListener('storage', syncProfile);
+    return () => {
+      window.removeEventListener('vamx-profile-updated', syncProfile);
+      window.removeEventListener('storage', syncProfile);
+    };
+  }, []);
+
+  const displayUserName = userProfile.name || 'Min';
+  const displayUserInitial = (displayUserName.trim()[0] || 'V').toUpperCase();
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -206,7 +273,6 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
   const quotaSummary = computeBucketSummary(quota, billingConfig);
   const monthlyRemaining = quotaSummary.monthlyRemainingMin;
   const totalAvailableMin = quotaSummary.totalAvailableMin;
-  const equiv = computeEquivalentDurations(totalAvailableMin, billingConfig);
 
   const handleOpenAccount = (tab: AccountSubTab) => {
     setShowQuotaPopover(false);
@@ -385,9 +451,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           title="新建记录"
           className={`w-full h-9 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[13px] font-medium flex items-center justify-center gap-1.5 shadow-[0_1px_2px_rgba(37,99,235,0.24)] transition-all ${
             tutorialFocus === 'new-record'
-              ? 'ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] opacity-100 relative z-20'
+              ? 'ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] shadow-[0_0_0_5px_rgba(37,99,235,0.22),0_8px_20px_-4px_rgba(37,99,235,0.42)] opacity-100 relative z-20 scale-[1.01]'
               : tutorialFocus
-              ? 'opacity-45 hover:opacity-90'
+              ? 'opacity-35 hover:opacity-85'
               : ''
           }`}
         >
@@ -441,9 +507,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           <div
             className={`mt-2 grid grid-cols-3 rounded-[10px] bg-white border border-slate-200/80 divide-x divide-slate-100 overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-all ${
               tutorialFocus === 'quick-bar'
-                ? 'ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] opacity-100 relative z-20'
+                ? 'border-[#2563EB] ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] shadow-[0_0_0_5px_rgba(37,99,235,0.18),0_8px_20px_-4px_rgba(37,99,235,0.32)] opacity-100 relative z-20 scale-[1.01]'
                 : tutorialFocus
-                ? 'opacity-45 hover:opacity-90'
+                ? 'opacity-35 hover:opacity-85'
                 : ''
             }`}
           >
@@ -519,9 +585,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 : 'text-slate-600 hover:bg-slate-200/55 hover:text-slate-900'
             } ${
               tutorialFocus === 'ask'
-                ? 'ring-2 ring-[#2563EB] ring-offset-1 ring-offset-[#F8FAFC] opacity-100 relative z-20 bg-[#EEF4FF] text-[#2563EB]'
+                ? 'bg-[#DBEAFE] text-[#1D4ED8] font-semibold ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] shadow-[0_0_0_5px_rgba(37,99,235,0.18),0_8px_20px_-4px_rgba(37,99,235,0.30)] opacity-100 relative z-20 scale-[1.01]'
                 : tutorialFocus
-                ? 'opacity-45 hover:opacity-90'
+                ? 'opacity-35 hover:opacity-85'
                 : ''
             }`}
           >
@@ -758,9 +824,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                       : 'text-slate-600 hover:bg-slate-200/45 hover:text-slate-900 font-medium'
                   } ${
                     tutorialFocus === 'files'
-                      ? 'ring-2 ring-[#2563EB] ring-offset-1 ring-offset-[#F8FAFC] opacity-100 relative z-20'
+                      ? 'bg-[#DBEAFE] text-[#1D4ED8] font-semibold ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] shadow-[0_0_0_5px_rgba(37,99,235,0.18),0_8px_20px_-4px_rgba(37,99,235,0.30)] opacity-100 relative z-20 scale-[1.01]'
                       : tutorialFocus
-                      ? 'opacity-45 hover:opacity-90'
+                      ? 'opacity-35 hover:opacity-85'
                       : ''
                   }`}
                 >
@@ -870,9 +936,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             isCollapsed
           )} ${
             tutorialFocus === 'shared'
-              ? 'ring-2 ring-[#2563EB] ring-offset-1 ring-offset-[#F8FAFC] opacity-100 relative z-20'
+              ? 'bg-[#DBEAFE] text-[#1D4ED8] font-semibold ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] shadow-[0_0_0_5px_rgba(37,99,235,0.18),0_8px_20px_-4px_rgba(37,99,235,0.30)] opacity-100 relative z-20 scale-[1.01]'
               : tutorialFocus
-              ? 'opacity-45 hover:opacity-90'
+              ? 'opacity-35 hover:opacity-85'
               : ''
           }`}
         >
@@ -1209,44 +1275,28 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           const renderQuotaBadge = (compact: boolean) => (
             <button
               type="button"
+              onMouseEnter={openQuotaPopover}
+              onMouseLeave={scheduleCloseQuotaPopover}
+              onFocus={openQuotaPopover}
+              onBlur={scheduleCloseQuotaPopover}
               onClick={() => {
                 setShowQuotaPopover((v) => !v);
                 setShowUserMenu(false);
               }}
-              title={`${t.header.minutesRemainingPrefix} ${totalAvailableMin.toLocaleString()} ${t.header.minutesUnit}（点击查看明细）`}
-              aria-label={`剩余 ${totalAvailableMin.toLocaleString()} 分钟，点击查看额度明细`}
-              className={`relative overflow-hidden border transition-colors inline-flex items-center justify-center shrink-0 tabular-nums ${pillToneClass} ${
-                compact
-                  ? 'w-9 h-7 rounded-lg text-[10px] font-mono font-semibold'
-                  : 'h-[26px] px-1.5 rounded-md gap-1 text-[10.5px] font-mono font-semibold'
+              aria-label={`剩余 ${totalAvailableMin.toLocaleString()} 分钟`}
+              className={`relative rounded-lg transition-colors inline-flex items-center justify-center shrink-0 ${
+                compact ? 'w-8 h-8' : 'w-7 h-7'
+              } ${
+                showQuotaPopover
+                  ? isLow
+                    ? 'bg-amber-50 text-amber-600'
+                    : 'bg-[#EEF4FF] text-[#2563EB]'
+                  : isLow
+                  ? 'text-amber-500 hover:bg-amber-50'
+                  : 'text-slate-400 hover:text-[#2563EB] hover:bg-slate-200/60'
               }`}
             >
-              {compact ? (
-                <span className="leading-none -translate-y-px">{compactNumber}</span>
-              ) : (
-                <>
-                  <Clock
-                    className={`w-3 h-3 shrink-0 -translate-y-px ${
-                      isLow ? 'text-amber-500' : 'text-[#2563EB]/80'
-                    }`}
-                  />
-                  <span className="leading-none -translate-y-px">
-                    {totalAvailableMin.toLocaleString()}
-                  </span>
-                  <span className="text-[10px] font-sans font-normal opacity-65 leading-none -translate-y-px">
-                    分
-                  </span>
-                </>
-              )}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-slate-100"
-              >
-                <span
-                  className={`block h-full transition-all duration-300 ${barColorClass}`}
-                  style={{ width: `${Math.max(meterPct, totalAvailableMin > 0 ? 6 : 0)}%` }}
-                />
-              </span>
+              <Clock className="w-4 h-4 shrink-0" />
             </button>
           );
 
@@ -1266,12 +1316,20 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                         setShowUserMenu((v) => !v);
                         setShowQuotaPopover(false);
                       }}
-                      title="账号与设置"
+                      title={`${displayUserName} · 账号与设置`}
                       className="w-8 h-8 rounded-full hover:bg-slate-200/55 flex items-center justify-center transition-colors"
                     >
-                      <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-                        M
-                      </div>
+                      {userProfile.avatarUrl ? (
+                        <img
+                          src={userProfile.avatarUrl}
+                          alt={displayUserName}
+                          className="w-7 h-7 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                          {displayUserInitial}
+                        </div>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1286,12 +1344,20 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                       }}
                       className="w-full flex items-center gap-2 px-1 py-0.5 rounded-lg text-left"
                     >
-                      <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-                        M
-                      </div>
+                      {userProfile.avatarUrl ? (
+                        <img
+                          src={userProfile.avatarUrl}
+                          alt={displayUserName}
+                          className="w-7 h-7 rounded-full object-cover ring-1 ring-slate-200/80 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-7 h-7 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                          {displayUserInitial}
+                        </div>
+                      )}
                       <div className="min-w-0 flex-1">
                         <div className="text-[12.5px] font-semibold text-slate-800 truncate leading-tight">
-                          VAMX 空间
+                          {displayUserName}
                         </div>
                         <div className="text-[11px] text-slate-400 truncate leading-tight mt-0.5 tabular-nums">
                           {tierLabel}
@@ -1307,124 +1373,79 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 </div>
               )}
 
-              {activeActorContext === 'org-a-host' && showQuotaPopover && (
+              {activeActorContext === 'org-a-host' && showQuotaPopover && (() => {
+                const monthlySharePct =
+                  totalAvailableMin > 0
+                    ? Math.round((monthlyRemaining / totalAvailableMin) * 100)
+                    : 0;
+                const extraSharePct =
+                  totalAvailableMin > 0 ? Math.max(0, 100 - monthlySharePct) : 0;
+
+                return (
                 <div
                   data-quota-popover
-                  className="fixed md:absolute left-3 md:left-full bottom-16 md:bottom-0 md:ml-2 w-80 bg-white rounded-xl border border-slate-200 shadow-2xl p-4 space-y-3 z-50"
+                  onMouseEnter={openQuotaPopover}
+                  onMouseLeave={scheduleCloseQuotaPopover}
+                  className="fixed md:absolute left-3 md:left-full bottom-16 md:bottom-0 md:ml-2.5 w-[248px] bg-white rounded-2xl border border-slate-200/90 shadow-[0_18px_40px_-12px_rgba(15,23,42,0.16),0_2px_8px_rgba(15,23,42,0.05)] p-3.5 space-y-3 z-50"
                 >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-900">
-                      剩余 AI 服务额度
-                      <span className="ml-1.5 text-[10px] font-normal text-slate-400">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-medium text-slate-500">
+                        剩余额度
+                      </span>
+                      <span className="text-[11px] font-medium text-slate-400 shrink-0">
                         {quota.planTier === 'pro'
                           ? quota.billingCycle === 'yearly'
                             ? '专业年度版'
                             : '专业月度版'
                           : '免费版'}
                       </span>
-                    </span>
-                    <span className="font-mono font-bold text-[#2563EB] tabular-nums">
-                      {totalAvailableMin.toLocaleString()} 分钟
-                    </span>
-                  </div>
+                    </div>
 
-                  {/* Clear Estimated Usable Durations */}
-                  <div className="space-y-1.5 text-[11px] bg-[#F8FAFC] rounded-lg p-2.5 border border-slate-200/70">
-                    <div className="flex items-center justify-between tabular-nums">
-                      <span className="text-slate-600">
-                        音视频转写{' '}
-                        <span className="text-slate-400 font-mono">
-                          {billingConfig.multipliers.transcription}x
-                        </span>
+                    <div className="flex items-baseline gap-1 tabular-nums">
+                      <span
+                        className={`text-[24px] font-semibold tracking-tight leading-none ${
+                          isLow ? 'text-amber-600' : 'text-slate-900'
+                        }`}
+                      >
+                        {totalAvailableMin.toLocaleString()}
                       </span>
-                      <span className="text-slate-800">
-                        预计可使用{' '}
-                        <strong className="font-mono">
-                          {equiv.transcriptionMin.toLocaleString()}
-                        </strong>{' '}
-                        分钟
-                      </span>
+                      <span className="text-[11.5px] text-slate-400">分钟</span>
                     </div>
-                    <div className="flex items-center justify-between tabular-nums">
-                      <span className="text-slate-600">
-                        实时文字翻译{' '}
-                        <span className="text-slate-400 font-mono">
-                          {billingConfig.multipliers.realtimeText}x
-                        </span>
-                      </span>
-                      <span className="text-slate-800">
-                        预计可使用{' '}
-                        <strong className="font-mono">
-                          {equiv.realtimeTextMin.toLocaleString()}
-                        </strong>{' '}
-                        分钟
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between tabular-nums">
-                      <span className="text-slate-600">
-                        会议同传{' '}
-                        <span className="text-slate-400 font-mono">
-                          {billingConfig.multipliers.interpretation}x
-                        </span>
-                      </span>
-                      <span className="text-[#2563EB]">
-                        预计可使用{' '}
-                        <strong className="font-mono">
-                          {equiv.interpretationMin.toLocaleString()}
-                        </strong>{' '}
-                        分钟
-                      </span>
-                    </div>
-                  </div>
 
-                  <div className="space-y-2 text-xs bg-slate-50 rounded-lg p-3 border border-slate-200/70">
-                    <div>
-                      <div className="flex items-center justify-between tabular-nums">
-                        <span className="text-slate-600">本月套餐额度</span>
-                        <span className="font-mono font-semibold text-slate-900">
-                          {monthlyRemaining.toLocaleString()} /{' '}
-                          {quotaSummary.monthlyTotalMin.toLocaleString()} 分钟
-                        </span>
+                    <div className="space-y-1.5 pt-0.5">
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden flex gap-0.5">
+                        {monthlySharePct > 0 && (
+                          <span
+                            className="h-full bg-[#2563EB] rounded-l-full transition-all duration-300"
+                            style={{ width: `${monthlySharePct}%` }}
+                          />
+                        )}
+                        {extraSharePct > 0 && (
+                          <span
+                            className="h-full bg-emerald-500 rounded-r-full transition-all duration-300"
+                            style={{ width: `${extraSharePct}%` }}
+                          />
+                        )}
                       </div>
-                      <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
-                        刷新日: {quota.monthlyResetDate}（未用不结转）
-                      </div>
-                    </div>
-                    <div className="pt-2 border-t border-slate-200/70 space-y-1">
-                      <div className="flex items-center justify-between tabular-nums">
-                        <span className="text-slate-600">额外分钟（最早到期优先）</span>
-                        <span className="font-mono font-semibold text-emerald-700">
-                          {quotaSummary.extraRemainingMin.toLocaleString()} 分钟
+                      <div className="flex items-center justify-between text-[10.5px] text-slate-500 tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
+                          本月 {monthlyRemaining.toLocaleString()} 分
                         </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5 tabular-nums">
-                        <span>
-                          充值{' '}
-                          <strong className="text-slate-700 font-medium">
-                            {quotaSummary.topupRemainingMin}分
-                          </strong>
-                        </span>
-                        <span>
-                          奖励{' '}
-                          <strong className="text-slate-700 font-medium">
-                            {quotaSummary.referralRemainingMin}分
-                          </strong>
-                        </span>
-                        <span>
-                          迁移{' '}
-                          <strong className="text-slate-700 font-medium">
-                            {quotaSummary.legacyRemainingMin}分
-                          </strong>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          额外 {quotaSummary.extraRemainingMin.toLocaleString()} 分
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
                     <button
                       type="button"
                       onClick={() => handleOpenAccount('plan')}
-                      className="h-8 px-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+                      className="h-8 px-2.5 text-[11.5px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
                     >
                       我的套餐
                     </button>
@@ -1434,13 +1455,14 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                         setShowQuotaPopover(false);
                         goSection('pricing');
                       }}
-                      className="h-8 px-2.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg"
+                      className="h-8 px-2.5 text-[11.5px] font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap"
                     >
                       购买时长包
                     </button>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {showUserMenu && (
             <div

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -146,12 +147,13 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     }
     guestSessionRef.current = {
       memberId: `guest-${tag.toLowerCase()}`,
-      defaultNickname: `听众访客-${tag}`,
+      defaultNickname: `访客-${tag}`,
     };
   }
   const [nickname, setNickname] = useState(
-    requestedSpeakerName || guestSessionRef.current.defaultNickname
+    requestedSpeakerName || (isStandaloneJoin ? '' : guestSessionRef.current.defaultNickname)
   );
+  const [editingInviteCode, setEditingInviteCode] = useState(false);
   const [agreedRecordingNotice, setAgreedRecordingNotice] = useState(true);
   const [joinedRoomId, setJoinedRoomId] = useState<string | null>(() =>
     isStandaloneJoin ? null : room?.id || null
@@ -213,6 +215,8 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   const [interpreterMicOn, setInterpreterMicOn] = useState(false);
   const [interpreterMicError, setInterpreterMicError] = useState<string | null>(null);
   const [interpreterMicBusy, setInterpreterMicBusy] = useState(false);
+  const [editingInterpUttId, setEditingInterpUttId] = useState<string | null>(null);
+  const [editingInterpDraft, setEditingInterpDraft] = useState('');
   const interpreterMediaStreamRef = useRef<MediaStream | null>(null);
   const remoteSpeechRecRef = useRef<{ start: () => void; stop: () => void } | null>(null);
   const remoteMediaStreamRef = useRef<MediaStream | null>(null);
@@ -328,6 +332,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       room.status === '已发布'
     ) {
       stopRemoteMicCapture();
+      stopInterpreterMicCapture();
       audioEngine.stopAllTones();
       setIsPlaying(false);
       setPlaybackState('paused');
@@ -337,9 +342,15 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       setRecoveryLog('房间已结束，您已退出实时音频链路');
       return;
     }
-    if (room.status === '暂停' && remoteMicActive) {
+    if (room.status === '暂停' && (remoteMicActive || interpreterMicOn)) {
       stopRemoteMicCapture();
-      setRemoteMicError('主持人已暂停会议，麦克风已自动关闭，恢复后可重新开麦。');
+      stopInterpreterMicCapture();
+      setRemoteMicError('主持人已暂停会议，麦克风已自动关闭，恢复后需手动重新开麦。');
+      setInterpreterMicError('主持人已暂停会议，译音麦已自动关闭，恢复后需手动重新开麦。');
+    }
+    if (room.interpreterBroadcastPaused && interpreterMicOn) {
+      stopInterpreterMicCapture();
+      setInterpreterMicError('主持人已暂停人工译音广播，译音麦已关闭；发言人原声与 AI 字幕不受影响。');
     }
     const trackedGuest = wasJoinedGuestRef.current;
     if (
@@ -361,7 +372,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       stopRemoteMicCapture();
       setRecoveryLog('主持人已结束您的发言或切换至其他音源');
     }
-  }, [room?.id, room?.status, room?.members, room?.activeSpeakerId, joinedRoomId, joinedMemberId, remoteMicActive]);
+  }, [room?.id, room?.status, room?.interpreterBroadcastPaused, room?.members, room?.activeSpeakerId, joinedRoomId, joinedMemberId, remoteMicActive, interpreterMicOn]);
 
   useEffect(() => {
     if (!subtitleScrollRef.current) return;
@@ -719,6 +730,14 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     if (!isPrimaryInterpreterParticipant || interpreterMicBusy) return;
     if (room.status === '已结束' || room.status === '可审阅' || room.status === '已发布') {
       setRecoveryLog('会议已结束，无法开启人工译音麦克风');
+      return;
+    }
+    if (room.status === '暂停') {
+      setInterpreterMicError('会议暂停中，恢复后可手动开启译音麦。');
+      return;
+    }
+    if (room.interpreterBroadcastPaused) {
+      setInterpreterMicError('主持人已暂停人工译音广播，恢复后再开启译音麦。');
       return;
     }
     setInterpreterMicError(null);
@@ -1222,8 +1241,9 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       return { title: t.audience.simStates.expired, desc: `Code: ${requestedJoinCode}` };
     }
     if (
-      isStandaloneJoin &&
-      (room.status === '已结束' || room.status === '可审阅' || room.status === '已发布')
+      room.status === '已结束' ||
+      room.status === '可审阅' ||
+      room.status === '已发布'
     ) {
       return { title: statusName('已结束'), desc: t.archive.deniedGuestDesc };
     }
@@ -1683,18 +1703,36 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                 </div>
               ) : (
                 <>
+                  {room.interpreterBroadcastPaused && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200/80 text-[11px] text-amber-800 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>主持人已暂停人工译音广播，当前仅发言人原声与 AI 参考字幕保持实时。</span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100/80 rounded-lg">
                     {[
-                      { id: 'interpreted', label: `人工同传译音 (${room.targetLang})` },
-                      { id: 'original', label: `发言人原声 (${room.sourceLang})` },
-                      { id: 'mixed', label: '原声+译音混听' },
+                      {
+                        id: 'interpreted',
+                        label: `人工同传译音 (${room.targetLang})`,
+                        unavailable: Boolean(room.interpreterBroadcastPaused),
+                      },
+                      { id: 'original', label: `发言人原声 (${room.sourceLang})`, unavailable: false },
+                      {
+                        id: 'mixed',
+                        label: '原声+译音混听',
+                        unavailable: Boolean(room.interpreterBroadcastPaused),
+                      },
                     ].map((m) => (
                       <button
                         key={m.id}
                         type="button"
+                        disabled={m.unavailable}
                         onClick={() => handleModeSwitch(m.id as ListenMode)}
+                        title={m.unavailable ? '人工译音广播已暂停，暂不可选' : undefined}
                         className={`h-8 text-xs font-medium rounded-md transition-colors truncate px-1.5 ${
-                          listenMode === m.id
+                          m.unavailable
+                            ? 'text-slate-400 opacity-60 cursor-not-allowed'
+                            : listenMode === m.id
                             ? 'bg-white text-[#2563EB] shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
@@ -1704,7 +1742,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                     ))}
                   </div>
 
-                  {listenMode === 'mixed' ? (
+                  {listenMode === 'mixed' && !room.interpreterBroadcastPaused ? (
                     <div className="grid grid-cols-2 gap-4 pt-1">
                       <div>
                         <div className="flex justify-between text-[11px] text-slate-500 mb-1">
@@ -1740,7 +1778,11 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                       <div className="flex justify-between text-[11px] text-slate-500 mb-1">
                         <span className="inline-flex items-center gap-1">
                           <Volume2 className="w-3.5 h-3.5 text-slate-400" />
-                          收听音量（{listenMode === 'interpreted' ? '人工同传译音' : '发言人原声'}）
+                          收听音量（
+                          {listenMode === 'interpreted' && !room.interpreterBroadcastPaused
+                            ? '人工同传译音'
+                            : '发言人原声'}
+                          ）
                         </span>
                         <span className="font-mono">{masterVolume}%</span>
                       </div>
@@ -1758,10 +1800,11 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               )
             ) : room.aiVoiceBroadcastEnabled ? (
               <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100/80 rounded-lg">
+                <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100/80 rounded-lg">
                   {[
-                    { id: 'interpreted', label: `AI 语音播报 (${activeAudienceSubLabel})` },
                     { id: 'original', label: `发言人原声 (${room.sourceLang})` },
+                    { id: 'interpreted', label: `AI 语音播报 (${activeAudienceSubLabel})` },
+                    { id: 'mixed', label: '双轨混听' },
                   ].map((m) => (
                     <button
                       key={m.id}
@@ -1777,23 +1820,56 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                     </button>
                   ))}
                 </div>
-                <div>
-                  <div className="flex justify-between text-[11px] text-slate-500 mb-1">
-                    <span className="inline-flex items-center gap-1">
-                      <Volume2 className="w-3.5 h-3.5 text-slate-400" />
-                      收听音量（{listenMode === 'interpreted' ? 'AI 语音播报' : '发言人原声'}）
-                    </span>
-                    <span className="font-mono">{masterVolume}%</span>
+                {listenMode === 'mixed' ? (
+                  <div className="grid grid-cols-2 gap-4 pt-1">
+                    <div>
+                      <div className="flex justify-between text-[11px] text-slate-500 mb-1">
+                        <span>发言人原声音量</span>
+                        <span className="font-mono">{originalVolume}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={originalVolume}
+                        onChange={(e) => setOriginalVolume(Number(e.target.value))}
+                        className="w-full accent-[#2563EB]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[11px] text-slate-500 mb-1">
+                        <span>AI 译音音量</span>
+                        <span className="font-mono">{interpretedVolume}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={interpretedVolume}
+                        onChange={(e) => setInterpretedVolume(Number(e.target.value))}
+                        className="w-full accent-emerald-600"
+                      />
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={masterVolume}
-                    onChange={(e) => setMasterVolume(Number(e.target.value))}
-                    className="w-full accent-[#2563EB]"
-                  />
-                </div>
+                ) : (
+                  <div>
+                    <div className="flex justify-between text-[11px] text-slate-500 mb-1">
+                      <span className="inline-flex items-center gap-1">
+                        <Volume2 className="w-3.5 h-3.5 text-slate-400" />
+                        收听音量（{listenMode === 'interpreted' ? 'AI 语音播报' : '发言人原声'}）
+                      </span>
+                      <span className="font-mono">{masterVolume}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={masterVolume}
+                      onChange={(e) => setMasterVolume(Number(e.target.value))}
+                      className="w-full accent-[#2563EB]"
+                    />
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-2">
@@ -2069,25 +2145,41 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                   {room.utterances
                     .filter((u) => showDrafts || u.status === 'confirmed' || isInterpreterParticipant)
                     .map((u) => {
-                      const isHumanUtt = Boolean(
-                        room.humanInterpretationEnabled &&
-                          u.interpreterName &&
-                          !u.interpreterName.includes('AI') &&
-                          u.interpreterName !== '待指派'
+                      const hasInterpreterConfirmed = Boolean(
+                        room.humanInterpretationEnabled && u.interpreterConfirmedText?.trim()
                       );
+                      const aiRefText = getAudienceUttTranslation(u);
                       const aiRefFailed = isUtteranceAiRefFailed(u);
+                      const isEditingThisUtt = editingInterpUttId === u.id;
                       return (
                       <div key={u.id} className="py-3 space-y-1.5">
-                        <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 flex-wrap">
-                          <span>{u.timeLabel}</span>
-                          <span>·</span>
-                          <span>{u.speakerRole}</span>
-                          <span>·</span>
-                          <span>
-                            {selectedAudienceSubLang === '__mutual__' && u.targetLang
-                              ? getCatalogLangLabel(u.targetLang, locale)
-                              : activeAudienceSubLabel}
-                          </span>
+                        <div className="text-[11px] font-mono text-slate-400 flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{u.timeLabel}</span>
+                            <span>·</span>
+                            <span>{u.speakerRole}</span>
+                            <span>·</span>
+                            <span>
+                              {selectedAudienceSubLang === '__mutual__' && u.targetLang
+                                ? getCatalogLangLabel(u.targetLang, locale)
+                                : activeAudienceSubLabel}
+                            </span>
+                          </div>
+                          {isPrimaryInterpreterParticipant &&
+                            room.humanInterpretationEnabled &&
+                            roomLangMode !== 'transcribe-only' &&
+                            !isEditingThisUtt && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingInterpUttId(u.id);
+                                  setEditingInterpDraft(u.interpreterConfirmedText || aiRefText || '');
+                                }}
+                                className="font-sans text-[11px] text-[#2563EB] hover:underline"
+                              >
+                                {hasInterpreterConfirmed ? '修改确认稿' : '校对确认'}
+                              </button>
+                            )}
                         </div>
                         {(captionMode === 'bilingual' || captionMode === 'source' || isInterpreterParticipant) && (
                           <div className="flex items-start gap-1.5">
@@ -2111,40 +2203,118 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                         )}
                         {(captionMode === 'bilingual' || captionMode === 'target' || isInterpreterParticipant) &&
                           roomLangMode !== 'transcribe-only' && (
-                            <div className="flex items-start gap-1.5">
-                              {(room.humanInterpretationEnabled || isInterpreterParticipant) && (
-                                <span
-                                  className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium border ${
-                                    aiRefFailed
-                                      ? 'bg-amber-50 border-amber-200/80 text-amber-700'
-                                      : isInterpreterParticipant || !isHumanUtt
-                                      ? 'bg-[#EEF4FF] border-blue-200/80 text-[#2563EB]'
-                                      : 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
-                                  }`}
+                            <div className="space-y-1.5">
+                              {isEditingThisUtt ? (
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    const trimmed = editingInterpDraft.trim();
+                                    onUpdateRoom(room.id, (prev) => ({
+                                      ...prev,
+                                      utterances: prev.utterances.map((item) =>
+                                        item.id === u.id
+                                          ? {
+                                              ...item,
+                                              interpreterConfirmedText: trimmed || undefined,
+                                              interpreterConfirmedBy: trimmed
+                                                ? currentGuestName || '主译员'
+                                                : undefined,
+                                              status: trimmed ? 'confirmed' : item.status,
+                                            }
+                                          : item
+                                      ),
+                                    }));
+                                    setEditingInterpUttId(null);
+                                    setEditingInterpDraft('');
+                                  }}
+                                  className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-0.5"
                                 >
-                                  {isInterpreterParticipant || !isHumanUtt ? 'AI 参考译文' : '人工译文'}
-                                </span>
-                              )}
-                              {aiRefFailed ? (
-                                <p className="text-xs italic text-amber-700/90 mt-0.5">
-                                  AI 参考译文暂不可用（不影响继续人工同传）
-                                </p>
+                                  <input
+                                    type="text"
+                                    value={editingInterpDraft}
+                                    onChange={(e) => setEditingInterpDraft(e.target.value)}
+                                    placeholder="输入译员人工确认的译文..."
+                                    autoFocus
+                                    className="flex-1 h-8 px-2.5 text-xs bg-white border border-[#2563EB] rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/15"
+                                  />
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="submit"
+                                      className="h-8 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium"
+                                    >
+                                      保存
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingInterpUttId(null);
+                                        setEditingInterpDraft('');
+                                      }}
+                                      className="h-8 px-2.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs"
+                                    >
+                                      取消
+                                    </button>
+                                  </div>
+                                </form>
                               ) : (
-                                <p
-                                  className={`font-medium ${
-                                    room.humanInterpretationEnabled && !isInterpreterParticipant && isHumanUtt
-                                      ? 'text-emerald-800'
-                                      : 'text-slate-900'
-                                  } ${
-                                    captionFontSize === 'lg'
-                                      ? 'text-lg'
-                                      : captionFontSize === 'sm'
-                                      ? 'text-xs'
-                                      : 'text-sm'
-                                  }`}
-                                >
-                                  {getAudienceUttTranslation(u)}
-                                </p>
+                                <>
+                                  {hasInterpreterConfirmed && (
+                                    <div className="flex items-start gap-1.5">
+                                      <span className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-[10px] font-medium">
+                                        人工确认
+                                      </span>
+                                      <p
+                                        className={`font-medium text-emerald-900 ${
+                                          captionFontSize === 'lg'
+                                            ? 'text-lg'
+                                            : captionFontSize === 'sm'
+                                            ? 'text-xs'
+                                            : 'text-sm'
+                                        }`}
+                                      >
+                                        {u.interpreterConfirmedText}
+                                      </p>
+                                    </div>
+                                  )}
+
+                                  {(!hasInterpreterConfirmed || isInterpreterParticipant || captionMode === 'bilingual') && (
+                                    <div className="flex items-start gap-1.5">
+                                      {(room.humanInterpretationEnabled || isInterpreterParticipant) && (
+                                        <span
+                                          className={`shrink-0 mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                                            aiRefFailed
+                                              ? 'bg-amber-50 border-amber-200/80 text-amber-700'
+                                              : 'bg-[#EEF4FF] border-blue-200/80 text-[#2563EB]'
+                                          }`}
+                                        >
+                                          AI 参考译文
+                                        </span>
+                                      )}
+                                      {aiRefFailed ? (
+                                        <p className="text-xs italic text-amber-700/90 mt-0.5">
+                                          AI 参考译文暂不可用（不影响继续人工同传）
+                                        </p>
+                                      ) : (
+                                        <p
+                                          className={`${
+                                            hasInterpreterConfirmed
+                                              ? 'text-slate-500 text-xs'
+                                              : 'font-medium text-slate-900'
+                                          } ${
+                                            !hasInterpreterConfirmed &&
+                                            (captionFontSize === 'lg'
+                                              ? 'text-lg'
+                                              : captionFontSize === 'sm'
+                                              ? 'text-xs'
+                                              : 'text-sm')
+                                          }`}
+                                        >
+                                          {aiRefText}
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+                                </>
                               )}
                             </div>
                           )}
@@ -2286,7 +2456,21 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  AI 语音播报
+                  AI 译音
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleModeSwitch('mixed');
+                    if (playbackState !== 'playing') handlePlayToggle();
+                  }}
+                  className={`h-7 px-2.5 rounded-md font-medium transition-colors ${
+                    playbackState === 'playing' && listenMode === 'mixed'
+                      ? 'bg-[#2563EB] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  双轨混听
                 </button>
               </div>
             ) : (
@@ -2665,6 +2849,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     room.status === '已发布';
 
   const canViewEndedCaptions =
+    Boolean(room.postMeetingCaptionsAllowed) &&
     room.utterances.length > 0 &&
     (!room.humanInterpretationEnabled || room.audienceCaptionsEnabled);
 
@@ -2703,10 +2888,10 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     if (!agreedRecordingNotice) {
       setJoinCodeError(
         locale === 'en'
-          ? 'Please confirm the meeting notice before joining.'
+          ? 'Please confirm the notice below before joining.'
           : locale === 'vi'
-          ? 'Vui lòng xác nhận thông báo cuộc họp trước khi tham gia.'
-          : '请先勾选确认会议记录与归档告知'
+          ? 'Vui lòng xác nhận lưu ý bên dưới trước khi vào.'
+          : '请先勾选下方的提示后再进入'
       );
       return;
     }
@@ -2733,25 +2918,25 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   };
 
   const renderStandaloneNotFoundCard = () => (
-    <div className="w-full max-w-[460px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden vamx-float-in">
-      <div className="px-7 pt-9 pb-8 text-center space-y-5">
-        <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
-          <AlertCircle className="w-6 h-6" />
+    <div className="w-full max-w-[420px] mx-auto bg-white rounded-[20px] border border-slate-200/70 shadow-[0_20px_60px_-24px_rgba(15,23,42,0.10)] overflow-hidden vamx-float-in">
+      <div className="px-7 sm:px-8 pt-9 pb-8 text-center space-y-5">
+        <div className="w-11 h-11 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+          <AlertCircle className="w-5 h-5" />
         </div>
         <div className="space-y-2">
-          <h1 className="text-lg font-semibold text-slate-900 tracking-tight">
+          <h1 className="text-lg font-semibold text-slate-900 tracking-tight text-balance">
             {locale === 'en'
-              ? 'Meeting Not Found'
+              ? "Couldn't find this meeting"
               : locale === 'vi'
-              ? 'Không tìm thấy cuộc họp'
-              : '未找到邀请码对应的会议'}
+              ? 'Không tìm thấy cuộc họp này'
+              : '没找到这场会议'}
           </h1>
           <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
             {locale === 'en'
-              ? 'This invite code may have expired or was not created in the current environment.'
+              ? 'Double-check the 6-digit code with the host, or enter a new code below.'
               : locale === 'vi'
-              ? 'Mã mời có thể đã hết hạn hoặc chưa được tạo trên hệ thống hiện tại.'
-              : '请确认主持人已在当前服务环境中开启该会议，或输入新的 6 位数字邀请码重试。'}
+              ? 'Vui lòng kiểm tra lại mã 6 số với người chủ trì hoặc nhập mã mới bên dưới.'
+              : '请核对邀请码是否正确，或联系主持人确认会议已开始。'}
           </p>
           <p className="text-xs font-mono tabular-nums text-slate-400 tracking-[0.18em]">
             {joinNotFoundCode}
@@ -2768,7 +2953,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
           >
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                {locale === 'en' ? 'Room Invite Code' : locale === 'vi' ? 'Mã mời phòng' : '房间邀请码'}
+                {locale === 'en' ? 'Invite Code' : locale === 'vi' ? 'Mã mời' : '邀请码'}
               </label>
               <input
                 type="text"
@@ -2777,7 +2962,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                 value={manualJoinCodeInput}
                 onChange={(e) => setManualJoinCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="000000"
-                className="w-full h-11 px-4 text-center font-mono tabular-nums text-base font-semibold tracking-[0.28em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
+                className="w-full h-11 px-4 text-center font-mono tabular-nums text-base font-medium tracking-[0.26em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
               />
             </div>
             <button
@@ -2826,66 +3011,72 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     const durationText = formatRoomDuration(room);
     const titleText = room.humanInterpretationEnabled
       ? locale === 'en'
-        ? 'Interpretation Session Ended'
+        ? 'This session has ended'
         : locale === 'vi'
         ? 'Phiên phiên dịch đã kết thúc'
         : '本次传译已结束'
       : locale === 'en'
-      ? 'Live Caption Session Ended'
+      ? 'This meeting has ended'
       : locale === 'vi'
-      ? 'Phiên phụ đề trực tiếp đã kết thúc'
-      : '本次字幕会议已结束';
+      ? 'Cuộc họp đã kết thúc'
+      : '这场会议已结束';
 
     return (
-      <div className="w-full max-w-[540px] mx-auto space-y-5 vamx-float-in">
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden">
+      <div className="w-full max-w-[520px] mx-auto space-y-5 vamx-float-in">
+        <div className="bg-white rounded-[20px] border border-slate-200/70 shadow-[0_20px_60px_-24px_rgba(15,23,42,0.10)] overflow-hidden">
           <div className="px-7 sm:px-10 pt-10 pb-8 text-center space-y-6">
-            <div className="w-12 h-12 rounded-full bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center mx-auto">
-              <Check className="w-6 h-6" strokeWidth={2.5} />
+            <div className="w-11 h-11 rounded-full bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center mx-auto">
+              <Check className="w-5 h-5" strokeWidth={2.5} />
             </div>
 
             <div className="space-y-1.5">
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight text-balance">
+              <h1 className="text-xl font-semibold text-slate-900 tracking-tight text-balance">
                 {titleText}
               </h1>
-              <p className="text-sm font-semibold text-slate-700">{room.name}</p>
+              <p className="text-sm text-slate-600">{room.name}</p>
             </div>
 
             {/* Clean unboxed session metadata summary */}
             <div className="border-y border-slate-100 py-4 grid grid-cols-3 gap-3 text-center">
               <div className="space-y-1 min-w-0">
                 <div className="text-[11px] text-slate-400">
-                  {locale === 'en' ? 'Languages' : locale === 'vi' ? 'Ngôn ngữ' : '语言方向'}
+                  {locale === 'en' ? 'Languages' : locale === 'vi' ? 'Ngôn ngữ' : '语言'}
                 </div>
-                <div className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
+                <div className="text-xs sm:text-sm font-medium text-slate-800 truncate">
                   {getLanguageDirectionText()}
                 </div>
               </div>
               <div className="space-y-1 min-w-0">
                 <div className="text-[11px] text-slate-400 inline-flex items-center justify-center gap-1">
                   <Clock className="w-3 h-3" />
-                  <span>{locale === 'en' ? 'Duration' : locale === 'vi' ? 'Thời lượng' : '房间时长'}</span>
+                  <span>{locale === 'en' ? 'Duration' : locale === 'vi' ? 'Thời lượng' : '时长'}</span>
                 </div>
-                <div className="text-xs sm:text-sm font-semibold font-mono tabular-nums text-slate-800">
+                <div className="text-xs sm:text-sm font-medium font-mono tabular-nums text-slate-800">
                   {durationText}
                 </div>
               </div>
               <div className="space-y-1 min-w-0">
                 <div className="text-[11px] text-slate-400">
-                  {locale === 'en' ? 'Captions' : locale === 'vi' ? 'Phụ đề' : '记录条数'}
+                  {locale === 'en' ? 'Captions' : locale === 'vi' ? 'Phụ đề' : '字幕'}
                 </div>
-                <div className="text-xs sm:text-sm font-semibold font-mono tabular-nums text-slate-800">
+                <div className="text-xs sm:text-sm font-medium font-mono tabular-nums text-slate-800">
                   {room.utterances.length}
                 </div>
               </div>
             </div>
 
             <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
-              {locale === 'en'
-                ? 'The invite code is now expired and live broadcast has stopped. Meeting archive access is managed by the host.'
+              {canViewEndedCaptions
+                ? locale === 'en'
+                  ? 'This invite code is no longer active. You can review the captions below as authorized by the host.'
+                  : locale === 'vi'
+                  ? 'Mã mời không còn hiệu lực. Bạn có thể xem lại phụ đề theo quyền do người tạo cấp.'
+                  : '邀请码已结束使用。创建人已开启会后字幕回看，你可以在下方查看本场字幕。'
+                : locale === 'en'
+                ? 'This invite code is no longer active. Post-meeting captions and recordings are private by default — contact the host for access.'
                 : locale === 'vi'
-                ? 'Mã mời đã hết hiệu lực và phát sóng đã dừng. Quyền truy cập hồ sơ cuộc họp do người tạo quản lý.'
-                : '邀请码已失效，广播与收听已停止。创建人管理会议档案的访问权限。'}
+                ? 'Mã mời không còn hiệu lực. Nội dung sau cuộc họp mặc định không mở công khai — liên hệ người tạo để được cấp quyền.'
+                : '邀请码已结束使用。会后字幕与录音默认不对外开放，如需访问请联系创建人单独授权。'}
             </p>
 
             {/* Primary & secondary actions */}
@@ -2903,19 +3094,19 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                   }
                   setShowSwitchCodeInput((v) => !v);
                 }}
-                className="w-full sm:w-auto h-10 px-6 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                className="w-full sm:w-auto h-10 px-6 text-sm font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>
                   {onExitPreview
                     ? locale === 'en'
                       ? 'Back to Workbench'
-                      : '返回会议工作台'
+                      : '返回工作台'
                     : locale === 'en'
                     ? 'Back to Meetings'
                     : locale === 'vi'
                     ? 'Quay lại danh sách'
-                    : '返回房间列表'}
+                    : '返回列表'}
                 </span>
               </button>
 
@@ -3080,10 +3271,10 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
         : errInfo.desc;
 
     return (
-      <div className="w-full max-w-[460px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden vamx-float-in">
-        <div className="px-7 pt-9 pb-8 text-center space-y-5">
-          <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
-            <AlertCircle className="w-6 h-6" />
+      <div className="w-full max-w-[420px] mx-auto bg-white rounded-[20px] border border-slate-200/70 shadow-[0_20px_60px_-24px_rgba(15,23,42,0.10)] overflow-hidden vamx-float-in">
+        <div className="px-7 sm:px-8 pt-9 pb-8 text-center space-y-5">
+          <div className="w-11 h-11 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+            <AlertCircle className="w-5 h-5" />
           </div>
           <div className="space-y-1.5">
             <h1 className="text-lg font-semibold text-slate-900 tracking-tight">
@@ -3106,15 +3297,15 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                 setEntrySim('ok');
                 setJoinedRoomId(null);
               }}
-              className="h-10 px-5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors"
+              className="h-10 px-5 text-sm font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors"
             >
-              {entrySim === 'removed' ? '返回入场页' : t.audience.retryJoin}
+              {entrySim === 'removed' ? '返回' : t.audience.retryJoin}
             </button>
             {(onExitPreview || onReturnHome) && (
               <button
                 type="button"
                 onClick={() => (onExitPreview ? onExitPreview() : onReturnHome?.())}
-                className="h-10 px-4 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors"
+                className="h-10 px-4 text-sm font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors"
               >
                 {locale === 'en' ? 'Back' : '返回首页'}
               </button>
@@ -3126,7 +3317,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   };
 
   const renderStandalonePasswordCard = () => (
-    <div className="w-full max-w-[440px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden vamx-float-in">
+    <div className="w-full max-w-[400px] mx-auto bg-white rounded-[20px] border border-slate-200/70 shadow-[0_20px_60px_-24px_rgba(15,23,42,0.10)] overflow-hidden vamx-float-in">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -3134,21 +3325,21 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
             setViewerPwdError('');
             setUnlockedViewerRoomIds((prev) => ({ ...prev, [room.id]: true }));
           } else {
-            setViewerPwdError('访问密码不正确，请核对主持人提供的 4 位数字密码');
+            setViewerPwdError('密码不太对，请确认主持人给的 4 位数字');
           }
         }}
-        className="px-7 pt-9 pb-8 text-center space-y-5"
+        className="px-7 sm:px-8 pt-9 pb-8 text-center space-y-5"
       >
-        <div className="w-12 h-12 rounded-full bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center mx-auto">
+        <div className="w-11 h-11 rounded-full bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center mx-auto">
           <Lock className="w-5 h-5" />
         </div>
         <div className="space-y-1.5">
           <h1 className="text-lg font-semibold text-slate-900 tracking-tight">
-            该会议已启用密码访问
+            {locale === 'en' ? 'Enter meeting password' : locale === 'vi' ? 'Nhập mật khẩu cuộc họp' : '请输入密码进入会议'}
           </h1>
           <p className="text-xs text-slate-500">{room.name}</p>
-          <p className="text-xs text-slate-500 pt-0.5">
-            请输入主持人提供的 4 位数字观看密码
+          <p className="text-xs text-slate-400 pt-0.5">
+            {locale === 'en' ? '4-digit code from the host' : '输入主持人提供的 4 位数字密码'}
           </p>
         </div>
 
@@ -3163,7 +3354,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               setViewerPwdError('');
             }}
             placeholder="••••"
-            className="w-full h-12 px-4 text-center font-mono tabular-nums text-xl font-semibold tracking-[0.45em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10"
+            className="w-full h-12 px-4 text-center font-mono tabular-nums text-xl font-medium tracking-[0.45em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10"
           />
           {viewerPwdError && (
             <p className="text-xs text-rose-600 text-center">{viewerPwdError}</p>
@@ -3173,131 +3364,154 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
         <button
           type="submit"
           disabled={viewerPwdInput.trim().length !== 4}
-          className="w-full h-11 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 rounded-xl transition-colors"
+          className="w-full h-11 text-sm font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 rounded-xl transition-colors"
         >
-          验证并继续
+          {locale === 'en' ? 'Continue' : '继续'}
         </button>
       </form>
     </div>
   );
 
   const renderStandaloneJoinCard = () => {
-    const isCodeMatched = inviteInput.trim() === room.inviteCode;
+    const isCodeMatched = inviteInput.trim() === room.inviteCode && inviteInput.trim().length === 6;
+    const showCodeInput = !isCodeMatched || editingInviteCode;
     const isInvitedSpeakerLink = Boolean(requestedSpeakerName);
     const recordingNoticeCopy =
       room.recordingEnabled === true
-        ? locale === 'en'
-          ? 'I understand that meeting transcripts, translations, speaker audio, and interpreter broadcasts will be saved as meeting records, managed by the host.'
+        ? room.humanInterpretationEnabled
+          ? locale === 'en'
+            ? 'I understand the transcript, translation, speaker audio, and interpreter audio will be saved as meeting records, managed by the host.'
+            : locale === 'vi'
+            ? 'Tôi hiểu rằng bản gốc, bản dịch, âm thanh diễn giả và phiên dịch sẽ được lưu làm biên bản cuộc họp, do người tạo quản lý.'
+            : '我了解会议原文、译文、发言人原声和译员广播音频将保存为会议记录，访问权限由创建人管理。'
+          : locale === 'en'
+          ? 'I understand the transcript, translation, and speaker audio will be saved as meeting records, managed by the host.'
           : locale === 'vi'
-          ? 'Tôi hiểu rằng bản ghi, bản dịch, âm thanh diễn giả và phiên dịch sẽ được lưu làm hồ sơ cuộc họp do người tạo quản lý.'
-          : '我了解会议原文、译文、发言人原声和译员广播音频将保存为会议记录，访问权限由创建人管理。'
+          ? 'Tôi hiểu rằng bản gốc, bản dịch và âm thanh diễn giả sẽ được lưu làm biên bản cuộc họp, do người tạo quản lý.'
+          : '我了解会议原文、译文和发言人原声将保存为会议记录，访问权限由创建人管理。'
         : locale === 'en'
-        ? 'I understand that live transcripts and captions follow the host workspace policy. Audio recording is disabled by default for this room.'
+        ? 'I understand the transcript and translated captions will be saved as meeting records (audio is not recorded), managed by the host.'
         : locale === 'vi'
-        ? 'Tôi hiểu rằng phụ đề trực tiếp tuân theo chính sách phòng họp. Phòng này mặc định không ghi âm.'
-        : '我了解会议实时原文与译文字幕将按房间规则展示与留存，本场会议默认不开启音频录制。';
+        ? 'Tôi hiểu rằng phụ đề gốc và bản dịch sẽ được lưu làm biên bản cuộc họp (không ghi âm), do người tạo quản lý.'
+        : '我了解会议原文与译文字幕将保存为会议记录（本场不录制音频），访问权限由创建人管理。';
 
     return (
-      <div className="w-full max-w-[460px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden vamx-float-in">
-        {/* Clean Card Header */}
-        <div className="px-7 pt-7 pb-5 border-b border-slate-100 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <h1 className="text-lg font-bold text-slate-900 tracking-tight">
-                {room.humanInterpretationEnabled
-                  ? locale === 'en'
-                    ? 'Join Interpretation Room'
-                    : locale === 'vi'
-                    ? 'Tham gia phòng phiên dịch'
-                    : '加入同声传译室'
-                  : locale === 'en'
-                  ? 'Join Live Caption Room'
+      <div className="w-full max-w-[420px] mx-auto bg-white rounded-[20px] border border-slate-200/70 shadow-[0_20px_60px_-24px_rgba(15,23,42,0.10)] overflow-hidden vamx-float-in">
+        {/* Meeting-First Header */}
+        <div className="px-7 sm:px-8 pt-8 pb-6 space-y-2.5">
+          <div className="text-xs flex items-center gap-1.5 flex-wrap text-slate-500">
+            {room.humanInterpretationEnabled && (
+              <>
+                <span className="text-[#2563EB] font-medium">
+                  {locale === 'en' ? 'Interpretation' : locale === 'vi' ? 'Phiên dịch' : '人工同传'}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <span
+              className={
+                room.status === '直播中'
+                  ? 'text-emerald-600 font-medium'
+                  : room.status === '暂停'
+                  ? 'text-amber-600 font-medium'
+                  : 'text-slate-500'
+              }
+            >
+              {room.status === '直播中'
+                ? locale === 'en'
+                  ? 'Live now'
                   : locale === 'vi'
-                  ? 'Tham gia phòng phụ đề trực tiếp'
-                  : '加入实时字幕会议'}
-              </h1>
-              <p className="text-xs text-slate-500">
-                {isInvitedSpeakerLink
-                  ? locale === 'en'
-                    ? 'Invited speaker link · No app download required'
-                    : '受邀发言人链接 · 无需下载 App 浏览器直连'
-                  : locale === 'en'
-                  ? 'Confirm the 6-digit invite code to join directly in your browser.'
-                  : locale === 'vi'
-                  ? 'Xác nhận mã mời 6 chữ số để tham gia với tư cách người nghe.'
-                  : '确认主持人提供的 6 位邀请码，以听众身份免下载加入。'}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center shrink-0">
-              <Headphones className="w-5 h-5" />
-            </div>
+                  ? 'Đang diễn ra'
+                  : '进行中'
+                : statusName(room.status)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">
+              {locale === 'en'
+                ? `${room.activeAudienceCount} here`
+                : locale === 'vi'
+                ? `${room.activeAudienceCount} người`
+                : `${room.activeAudienceCount} 人在线`}
+            </span>
           </div>
 
-          {/* Quiet Unboxed Meeting Context Line */}
-          <div className="pt-1 space-y-0.5">
-            <div className="text-sm font-semibold text-slate-900 truncate">{room.name}</div>
-            <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
-              <span>{getLanguageDirectionText()}</span>
-              <span aria-hidden="true">·</span>
-              <span
-                className={
-                  room.status === '直播中'
-                    ? 'text-emerald-700 font-medium'
-                    : room.status === '暂停'
-                    ? 'text-amber-700 font-medium'
-                    : 'text-slate-600'
-                }
-              >
-                {statusName(room.status)}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{room.activeAudienceCount} 人在线</span>
-              {room.humanInterpretationEnabled && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[#2563EB] font-medium">含人工同传</span>
-                </>
-              )}
-            </div>
-          </div>
+          <h1 className="text-xl sm:text-[22px] font-semibold text-slate-900 tracking-tight leading-snug text-balance">
+            {room.name}
+          </h1>
+
+          <p className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
+            <span>{getLanguageDirectionText()}</span>
+            {isInvitedSpeakerLink && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{locale === 'en' ? 'Speaker invite' : '受邀发言'}</span>
+              </>
+            )}
+          </p>
         </div>
 
-        {/* Clean Form Body */}
-        <form onSubmit={(e) => void handleStandaloneJoinSubmit(e)} className="px-7 py-6 space-y-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="standalone-invite-code" className="text-xs font-medium text-slate-700">
-                {locale === 'en' ? 'Room Invite Code' : locale === 'vi' ? 'Mã mời phòng' : '房间邀请码'}
-              </label>
-              {isCodeMatched && (
-                <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>{locale === 'en' ? 'Verified' : '已匹配'}</span>
-                </span>
-              )}
+        {/* Calm Join Form */}
+        <form
+          onSubmit={(e) => void handleStandaloneJoinSubmit(e)}
+          className="px-7 sm:px-8 pt-5 pb-7 border-t border-slate-100 space-y-5"
+        >
+          {showCodeInput ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label htmlFor="standalone-invite-code" className="text-xs font-medium text-slate-700">
+                  {locale === 'en' ? 'Invite code' : locale === 'vi' ? 'Mã mời' : '邀请码'}
+                </label>
+                {isCodeMatched && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingInviteCode(false)}
+                    className="text-xs text-slate-400 hover:text-slate-600 transition-colors"
+                  >
+                    {locale === 'en' ? 'Done' : '完成'}
+                  </button>
+                )}
+              </div>
+              <input
+                id="standalone-invite-code"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                autoFocus={editingInviteCode}
+                value={inviteInput}
+                onChange={(e) => {
+                  setInviteInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  setJoinCodeError(null);
+                }}
+                placeholder="输入 6 位邀请码"
+                className="w-full h-11 px-4 font-mono tabular-nums text-base font-medium tracking-[0.24em] text-slate-900 placeholder:text-slate-400 placeholder:tracking-normal placeholder:font-sans placeholder:text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
+              />
             </div>
-            <input
-              id="standalone-invite-code"
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={inviteInput}
-              onChange={(e) => {
-                setInviteInput(e.target.value.replace(/\D/g, '').slice(0, 6));
-                setJoinCodeError(null);
-              }}
-              placeholder="000000"
-              className="w-full h-11 px-4 font-mono tabular-nums text-base font-semibold tracking-[0.26em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
-            />
-          </div>
+          ) : (
+            <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2 text-slate-500">
+                <span>{locale === 'en' ? 'Invite code' : locale === 'vi' ? 'Mã mời' : '邀请码'}</span>
+                <span className="font-mono tabular-nums text-slate-800 tracking-[0.14em] font-medium">
+                  {inviteInput}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingInviteCode(true)}
+                className="text-slate-400 hover:text-[#2563EB] transition-colors cursor-pointer"
+              >
+                {locale === 'en' ? 'Change' : locale === 'vi' ? 'Đổi' : '更换'}
+              </button>
+            </div>
+          )}
 
           <div className="space-y-1.5">
-            <label htmlFor="standalone-nickname" className="text-xs font-medium text-slate-700">
-              {locale === 'en'
-                ? 'Nickname (Optional)'
-                : locale === 'vi'
-                ? 'Biệt danh (tùy chọn)'
-                : '昵称（选填）'}
+            <label htmlFor="standalone-nickname" className="text-xs font-medium text-slate-700 flex items-center gap-1.5">
+              <span>
+                {locale === 'en' ? 'Your name' : locale === 'vi' ? 'Tên của bạn' : '你的昵称'}
+              </span>
+              <span className="text-slate-400 font-normal">
+                {locale === 'en' ? '(optional)' : locale === 'vi' ? '(tùy chọn)' : '选填'}
+              </span>
             </label>
             <input
               id="standalone-nickname"
@@ -3309,14 +3523,16 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
                 isInvitedSpeakerLink
                   ? requestedSpeakerName || ''
                   : locale === 'en'
-                  ? 'e.g. Alex / Lin'
-                  : '例如：林先生 / Alex'
+                  ? 'What should we call you?'
+                  : locale === 'vi'
+                  ? 'Mọi người nên gọi bạn là gì?'
+                  : '怎么称呼你？'
               }
-              className="w-full h-10 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
+              className="w-full h-11 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
             />
           </div>
 
-          <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
+          <label className="flex items-start gap-2.5 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={agreedRecordingNotice}
@@ -3326,51 +3542,50 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               }}
               className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#2563EB] accent-[#2563EB] shrink-0"
             />
-            <span className="text-xs text-slate-600 leading-relaxed">{recordingNoticeCopy}</span>
+            <span className="text-xs text-slate-500 leading-relaxed">{recordingNoticeCopy}</span>
           </label>
 
           {joinCodeError && (
             <p className="text-xs text-rose-600 leading-relaxed">{joinCodeError}</p>
           )}
 
-          <div className="flex items-center justify-end gap-2.5 pt-2">
-            {(onExitPreview || onReturnHome) && (
-              <button
-                type="button"
-                onClick={() => (onExitPreview ? onExitPreview() : onReturnHome?.())}
-                className="h-10 px-4 text-sm font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors whitespace-nowrap"
-              >
-                {locale === 'en' ? 'Cancel' : locale === 'vi' ? 'Hủy' : '取消'}
-              </button>
-            )}
+          <div className="space-y-3 pt-1">
             <button
               type="submit"
               disabled={retryingJoinLookup || inviteInput.trim().length !== 6}
-              className={`${
-                onExitPreview || onReturnHome ? 'flex-1 sm:flex-none sm:px-6' : 'w-full'
-              } h-10 px-5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 rounded-xl inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap`}
+              className="w-full h-11 px-5 text-sm font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 rounded-xl inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed"
             >
-              {retryingJoinLookup ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : room.humanInterpretationEnabled ? (
-                <Headphones className="w-4 h-4" />
-              ) : (
-                <Maximize2 className="w-4 h-4" />
-              )}
               <span>
                 {room.humanInterpretationEnabled
                   ? locale === 'en'
-                    ? 'Join & Listen'
+                    ? 'Join & listen'
                     : locale === 'vi'
                     ? 'Vào phòng nghe'
-                    : '加入房间'
+                    : '进入并收听'
                   : locale === 'en'
-                  ? 'Join Live Captions'
+                  ? 'Enter meeting'
                   : locale === 'vi'
-                  ? 'Vào phòng phụ đề'
-                  : '加入房间'}
+                  ? 'Vào cuộc họp'
+                  : '进入会议'}
               </span>
+              {retryingJoinLookup ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <ArrowRight className="w-4 h-4" />
+              )}
             </button>
+
+            {(onExitPreview || onReturnHome) && (
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => (onExitPreview ? onExitPreview() : onReturnHome?.())}
+                  className="text-xs text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                >
+                  {locale === 'en' ? 'Go back' : locale === 'vi' ? 'Quay lại' : '返回'}
+                </button>
+              </div>
+            )}
           </div>
         </form>
       </div>
@@ -3379,6 +3594,14 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
 
   // Single-Screen Direct Scan/Guest Listener Layout
   if (singleScreenGuestMode) {
+    if (isMeetingEndedState && !joinNotFoundCode) {
+      return (
+        <div className={embeddedPreview ? 'w-full p-4 bg-[#F7F9FC] rounded-xl' : 'w-full flex flex-col items-center justify-center py-8 px-4'}>
+          {renderStandaloneEndedCard()}
+        </div>
+      );
+    }
+
     if (
       isSubtitleMeeting &&
       !joinNotFoundCode &&

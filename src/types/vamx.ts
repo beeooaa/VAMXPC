@@ -284,6 +284,8 @@ export interface UtteranceSegment {
   targetLang?: string;
   draftTranslation: string;
   confirmedTranslation: string;
+  interpreterConfirmedText?: string;
+  interpreterConfirmedBy?: string;
   translationsByLang?: Record<string, string>;
   status: 'draft' | 'confirmed' | 'failed' | 'retranslating';
   terminologyMatched: string[];
@@ -402,6 +404,8 @@ export interface InterpretationRoom {
   shareShortCode: string;
   entryOpen: boolean;
   audienceCaptionsEnabled: boolean;
+  postMeetingCaptionsAllowed?: boolean;
+  interpreterBroadcastPaused?: boolean;
   aiEnabled: boolean;
   aiFaultSimulated: boolean;
   speechLineId: string;

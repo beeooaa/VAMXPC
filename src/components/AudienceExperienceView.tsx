@@ -1,8 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Clock,
+  Copy,
+  FileText,
   Hand,
   Headphones,
   Lock,
@@ -65,6 +70,7 @@ interface AudienceExperienceViewProps {
   joinNotFoundCode?: string | null;
   onRetryJoinLookup?: (code: string) => Promise<boolean> | void;
   onExitPreview?: () => void;
+  onReturnHome?: () => void;
 }
 
 type ClientTerminal = 'pc-public' | 'app-native' | 'h5-mobile' | 'share-h5';
@@ -109,6 +115,7 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   joinNotFoundCode = null,
   onRetryJoinLookup,
   onExitPreview,
+  onReturnHome,
 }) => {
   const { locale, t, statusName } = useI18n();
   const activeRooms = rooms.filter((r) => !r.inTrash);
@@ -156,6 +163,12 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   const [viewerPwdInput, setViewerPwdInput] = useState('');
   const [viewerPwdError, setViewerPwdError] = useState('');
   const [unlockedViewerRoomIds, setUnlockedViewerRoomIds] = useState<Record<string, boolean>>({});
+  const [showEndedTranscript, setShowEndedTranscript] = useState(false);
+  const [endedCaptionMode, setEndedCaptionMode] = useState<CaptionMode>('bilingual');
+  const [copiedEndedTranscript, setCopiedEndedTranscript] = useState(false);
+  const [joinCodeError, setJoinCodeError] = useState<string | null>(null);
+  const [showSwitchCodeInput, setShowSwitchCodeInput] = useState(false);
+  const [switchCodeValue, setSwitchCodeValue] = useState('');
   const hasLeftManuallyRef = useRef(false);
   const subtitleScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -458,8 +471,16 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
 
   const processJoinWithCode = (rawCode: string, sourceLabel?: string): boolean => {
     const cleanCode = rawCode.trim();
+    setJoinCodeError(null);
     if (!agreedRecordingNotice) {
+      const msg =
+        locale === 'en'
+          ? 'Please confirm the meeting recording and archive notice first.'
+          : locale === 'vi'
+          ? 'Vui lòng xác nhận thông báo ghi âm và lưu trữ trước khi vào.'
+          : '请先勾选确认会议记录与归档告知';
       setRecoveryLog(t.audience.recordingNotice);
+      setJoinCodeError(msg);
       return false;
     }
 
@@ -2141,24 +2162,6 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
   };
 
   const isSubtitleMeeting = !room.humanInterpretationEnabled;
-  const shouldAutoEnterSubtitleScreen =
-    isSubtitleMeeting &&
-    isStandaloneJoin &&
-    !joinNotFoundCode &&
-    !errInfo &&
-    viewerPwdUnlocked &&
-    joinedRoomId !== room.id &&
-    !hasLeftManuallyRef.current;
-
-  useEffect(() => {
-    if (shouldAutoEnterSubtitleScreen) {
-      setAgreedRecordingNotice(true);
-      processJoinWithCode(
-        room.inviteCode,
-        requestedSpeakerName ? '受邀发言人链接' : '邀请链接直连'
-      );
-    }
-  }, [shouldAutoEnterSubtitleScreen, room.id, room.inviteCode]);
 
   const renderSubtitleFullscreenStage = () => {
     const visibleUtterances = room.utterances.slice(-10);
@@ -2623,6 +2626,757 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
     );
   };
 
+  // Helpers for redesigned standalone join / ended / status screens
+  const formatRoomDuration = (r: InterpretationRoom): string => {
+    const totalSec = Math.max(
+      r.tracks.original.durationSec || 0,
+      r.tracks.interpreted.durationSec || 0,
+      r.utterances.length > 0 ? r.utterances[r.utterances.length - 1].timestampSec : 0
+    );
+    if (totalSec <= 0) return '—';
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const mm = String(mins).padStart(2, '0');
+    const ss = String(secs).padStart(2, '0');
+    return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+  };
+
+  const getLanguageDirectionText = (): string => {
+    if (room.humanInterpretationEnabled) {
+      return `${getCatalogLangLabel(fixedSrcLang, locale)} → ${getCatalogLangLabel(room.targetLang, locale)}`;
+    }
+    if (roomLangMode === 'bilingual') {
+      return `${getCatalogLangLabel(bilingualA, locale)} ↔ ${getCatalogLangLabel(bilingualB, locale)}`;
+    }
+    if (roomLangMode === 'multilingual') {
+      return `${multiInputLangs.map((c) => getCatalogLangLabel(c, locale)).join('/')} → ${activeAudienceSubLabel}`;
+    }
+    if (roomLangMode === 'transcribe-only') {
+      return `${getCatalogLangLabel(fixedSrcLang, locale)} · 仅转写`;
+    }
+    return `${getCatalogLangLabel(fixedSrcLang, locale)} → ${activeAudienceSubLabel}`;
+  };
+
+  const isMeetingEndedState =
+    entrySim === 'ended' ||
+    room.status === '已结束' ||
+    room.status === '可审阅' ||
+    room.status === '已发布';
+
+  const canViewEndedCaptions =
+    room.utterances.length > 0 &&
+    (!room.humanInterpretationEnabled || room.audienceCaptionsEnabled);
+
+  const handleCopyEndedTranscript = () => {
+    const text = room.utterances
+      .map((u) => {
+        const tr = getAudienceUttTranslation(u);
+        if (endedCaptionMode === 'source') return `[${u.timeLabel}] ${u.speakerRole}: ${u.sourceText}`;
+        if (endedCaptionMode === 'target') return `[${u.timeLabel}] ${tr}`;
+        return `[${u.timeLabel}] ${u.speakerRole}\n${u.sourceText}\n${tr}`;
+      })
+      .join('\n\n');
+    try {
+      void navigator.clipboard.writeText(text);
+      setCopiedEndedTranscript(true);
+      setTimeout(() => setCopiedEndedTranscript(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleStandaloneJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = inviteInput.replace(/\D/g, '').slice(0, 6);
+    setJoinCodeError(null);
+    if (clean.length !== 6) {
+      setJoinCodeError(
+        locale === 'en'
+          ? 'Please enter a valid 6-digit invite code.'
+          : locale === 'vi'
+          ? 'Vui lòng nhập mã mời gồm 6 chữ số.'
+          : '请输入完整的 6 位数字邀请码'
+      );
+      return;
+    }
+    if (!agreedRecordingNotice) {
+      setJoinCodeError(
+        locale === 'en'
+          ? 'Please confirm the meeting notice before joining.'
+          : locale === 'vi'
+          ? 'Vui lòng xác nhận thông báo cuộc họp trước khi tham gia.'
+          : '请先勾选确认会议记录与归档告知'
+      );
+      return;
+    }
+
+    const matchedLocal = activeRooms.find((r) => r.inviteCode === clean);
+    if (!matchedLocal && onRetryJoinLookup) {
+      setRetryingJoinLookup(true);
+      try {
+        await onRetryJoinLookup(clean);
+      } finally {
+        setRetryingJoinLookup(false);
+      }
+      return;
+    }
+
+    const target = matchedLocal || room;
+    const ok = processJoinWithCode(
+      clean,
+      requestedSpeakerName ? '受邀发言人链接' : '邀请链接直连'
+    );
+    if (ok && target.humanInterpretationEnabled) {
+      handlePlayToggle();
+    }
+  };
+
+  const renderStandaloneNotFoundCard = () => (
+    <div className="w-full max-w-[460px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden vamx-float-in">
+      <div className="px-7 pt-9 pb-8 text-center space-y-5">
+        <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+          <AlertCircle className="w-6 h-6" />
+        </div>
+        <div className="space-y-2">
+          <h1 className="text-lg font-semibold text-slate-900 tracking-tight">
+            {locale === 'en'
+              ? 'Meeting Not Found'
+              : locale === 'vi'
+              ? 'Không tìm thấy cuộc họp'
+              : '未找到邀请码对应的会议'}
+          </h1>
+          <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto">
+            {locale === 'en'
+              ? 'This invite code may have expired or was not created in the current environment.'
+              : locale === 'vi'
+              ? 'Mã mời có thể đã hết hạn hoặc chưa được tạo trên hệ thống hiện tại.'
+              : '请确认主持人已在当前服务环境中开启该会议，或输入新的 6 位数字邀请码重试。'}
+          </p>
+          <p className="text-xs font-mono tabular-nums text-slate-400 tracking-[0.18em]">
+            {joinNotFoundCode}
+          </p>
+        </div>
+
+        {onRetryJoinLookup && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleRetryLookup(manualJoinCodeInput);
+            }}
+            className="space-y-3 pt-1 text-left"
+          >
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                {locale === 'en' ? 'Room Invite Code' : locale === 'vi' ? 'Mã mời phòng' : '房间邀请码'}
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={manualJoinCodeInput}
+                onChange={(e) => setManualJoinCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="000000"
+                className="w-full h-11 px-4 text-center font-mono tabular-nums text-base font-semibold tracking-[0.28em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={retryingJoinLookup || manualJoinCodeInput.trim().length !== 6}
+              className="w-full h-11 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 rounded-xl transition-colors"
+            >
+              {retryingJoinLookup
+                ? locale === 'en'
+                  ? 'Looking up...'
+                  : '正在查找...'
+                : locale === 'en'
+                ? 'Join Meeting'
+                : '进入会议'}
+            </button>
+          </form>
+        )}
+
+        <div className="flex items-center justify-center gap-4 pt-1 text-xs">
+          {onRetryJoinLookup && joinNotFoundCode && (
+            <button
+              type="button"
+              disabled={retryingJoinLookup}
+              onClick={() => void handleRetryLookup(joinNotFoundCode)}
+              className="text-slate-600 hover:text-slate-900 font-medium inline-flex items-center gap-1.5 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${retryingJoinLookup ? 'animate-spin' : ''}`} />
+              <span>{locale === 'en' ? 'Retry lookup' : '重新检测该邀请码'}</span>
+            </button>
+          )}
+          {(onExitPreview || onReturnHome) && (
+            <button
+              type="button"
+              onClick={() => (onExitPreview ? onExitPreview() : onReturnHome?.())}
+              className="text-[#2563EB] hover:text-[#1D4ED8] font-medium transition-colors"
+            >
+              {locale === 'en' ? 'Back to home' : '返回首页'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderStandaloneEndedCard = () => {
+    const durationText = formatRoomDuration(room);
+    const titleText = room.humanInterpretationEnabled
+      ? locale === 'en'
+        ? 'Interpretation Session Ended'
+        : locale === 'vi'
+        ? 'Phiên phiên dịch đã kết thúc'
+        : '本次传译已结束'
+      : locale === 'en'
+      ? 'Live Caption Session Ended'
+      : locale === 'vi'
+      ? 'Phiên phụ đề trực tiếp đã kết thúc'
+      : '本次字幕会议已结束';
+
+    return (
+      <div className="w-full max-w-[540px] mx-auto space-y-5 vamx-float-in">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden">
+          <div className="px-7 sm:px-10 pt-10 pb-8 text-center space-y-6">
+            <div className="w-12 h-12 rounded-full bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center mx-auto">
+              <Check className="w-6 h-6" strokeWidth={2.5} />
+            </div>
+
+            <div className="space-y-1.5">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight text-balance">
+                {titleText}
+              </h1>
+              <p className="text-sm font-semibold text-slate-700">{room.name}</p>
+            </div>
+
+            {/* Clean unboxed session metadata summary */}
+            <div className="border-y border-slate-100 py-4 grid grid-cols-3 gap-3 text-center">
+              <div className="space-y-1 min-w-0">
+                <div className="text-[11px] text-slate-400">
+                  {locale === 'en' ? 'Languages' : locale === 'vi' ? 'Ngôn ngữ' : '语言方向'}
+                </div>
+                <div className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
+                  {getLanguageDirectionText()}
+                </div>
+              </div>
+              <div className="space-y-1 min-w-0">
+                <div className="text-[11px] text-slate-400 inline-flex items-center justify-center gap-1">
+                  <Clock className="w-3 h-3" />
+                  <span>{locale === 'en' ? 'Duration' : locale === 'vi' ? 'Thời lượng' : '房间时长'}</span>
+                </div>
+                <div className="text-xs sm:text-sm font-semibold font-mono tabular-nums text-slate-800">
+                  {durationText}
+                </div>
+              </div>
+              <div className="space-y-1 min-w-0">
+                <div className="text-[11px] text-slate-400">
+                  {locale === 'en' ? 'Captions' : locale === 'vi' ? 'Phụ đề' : '记录条数'}
+                </div>
+                <div className="text-xs sm:text-sm font-semibold font-mono tabular-nums text-slate-800">
+                  {room.utterances.length}
+                </div>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500 leading-relaxed max-w-sm mx-auto">
+              {locale === 'en'
+                ? 'The invite code is now expired and live broadcast has stopped. Meeting archive access is managed by the host.'
+                : locale === 'vi'
+                ? 'Mã mời đã hết hiệu lực và phát sóng đã dừng. Quyền truy cập hồ sơ cuộc họp do người tạo quản lý.'
+                : '邀请码已失效，广播与收听已停止。创建人管理会议档案的访问权限。'}
+            </p>
+
+            {/* Primary & secondary actions */}
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onExitPreview) {
+                    onExitPreview();
+                    return;
+                  }
+                  if (onReturnHome) {
+                    onReturnHome();
+                    return;
+                  }
+                  setShowSwitchCodeInput((v) => !v);
+                }}
+                className="w-full sm:w-auto h-10 px-6 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>
+                  {onExitPreview
+                    ? locale === 'en'
+                      ? 'Back to Workbench'
+                      : '返回会议工作台'
+                    : locale === 'en'
+                    ? 'Back to Meetings'
+                    : locale === 'vi'
+                    ? 'Quay lại danh sách'
+                    : '返回房间列表'}
+                </span>
+              </button>
+
+              {canViewEndedCaptions && (
+                <button
+                  type="button"
+                  onClick={() => setShowEndedTranscript((v) => !v)}
+                  className="w-full sm:w-auto h-10 px-5 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <FileText className="w-4 h-4 text-slate-400" />
+                  <span>
+                    {showEndedTranscript
+                      ? locale === 'en'
+                        ? 'Hide Transcript'
+                        : '收起字幕记录'
+                      : locale === 'en'
+                      ? 'View Transcript'
+                      : '查看本场字幕'}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                      showEndedTranscript ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              )}
+            </div>
+
+            {onRetryJoinLookup && (
+              <div className="pt-1">
+                {!showSwitchCodeInput ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSwitchCodeInput(true);
+                      setSwitchCodeValue('');
+                    }}
+                    className="text-xs text-slate-400 hover:text-[#2563EB] transition-colors"
+                  >
+                    {locale === 'en' ? 'Have another invite code?' : '有新的邀请码？点此加入其他会议'}
+                  </button>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (switchCodeValue.trim().length === 6) {
+                        void handleRetryLookup(switchCodeValue.trim());
+                      }
+                    }}
+                    className="flex items-center gap-2 max-w-xs mx-auto pt-1"
+                  >
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={switchCodeValue}
+                      onChange={(e) => setSwitchCodeValue(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="输入 6 位邀请码"
+                      className="flex-1 h-9 px-3 text-center font-mono tabular-nums text-sm tracking-[0.2em] border border-slate-200 rounded-lg focus:outline-none focus:border-[#2563EB]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={retryingJoinLookup || switchCodeValue.trim().length !== 6}
+                      className="h-9 px-3.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 rounded-lg whitespace-nowrap"
+                    >
+                      {locale === 'en' ? 'Join' : '加入'}
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Clean, calm, collapsible light-mode caption recap */}
+          {showEndedTranscript && canViewEndedCaptions && (
+            <div className="border-t border-slate-100 bg-slate-50/50">
+              <div className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100">
+                <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-lg">
+                  {[
+                    { id: 'bilingual', label: t.audience.captionModeBilingual },
+                    { id: 'target', label: t.audience.captionModeTarget },
+                    { id: 'source', label: t.audience.captionModeSource },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setEndedCaptionMode(opt.id as CaptionMode)}
+                      className={`h-7 px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        endedCaptionMode === opt.id
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyEndedTranscript}
+                  className="h-7 px-2.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded-md inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                >
+                  {copiedEndedTranscript ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">已复制</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5 text-slate-400" />
+                      <span>复制记录</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="max-h-[300px] overflow-y-auto divide-y divide-slate-100 px-6">
+                {room.utterances.map((u) => (
+                  <div key={u.id} className="py-3.5 space-y-1">
+                    <div className="text-[11px] font-mono tabular-nums text-slate-400 flex items-center gap-1.5">
+                      <span>{u.timeLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-sans">{u.speakerRole}</span>
+                    </div>
+                    {(endedCaptionMode === 'bilingual' || endedCaptionMode === 'source') && (
+                      <p className="text-xs text-slate-600 leading-relaxed">{u.sourceText}</p>
+                    )}
+                    {(endedCaptionMode === 'bilingual' || endedCaptionMode === 'target') &&
+                      roomLangMode !== 'transcribe-only' && (
+                        <p className="text-sm font-medium text-slate-900 leading-relaxed">
+                          {getAudienceUttTranslation(u)}
+                        </p>
+                      )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {room.endedAt && (
+          <p className="text-center text-[11px] text-slate-400 font-mono tabular-nums">
+            {locale === 'en' ? 'Ended at' : '结束于'} {room.endedAt}
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  const renderStandaloneStatusCard = () => {
+    if (!errInfo) return null;
+    if (isMeetingEndedState) return renderStandaloneEndedCard();
+
+    const descText =
+      entrySim === 'removed'
+        ? '您已被主持人移出房间，实时音频与字幕连接已断开。'
+        : entrySim === 'closed'
+        ? '主持人已关闭当前会议入场入口，如需加入请联系主持人重新开启。'
+        : entrySim === 'full'
+        ? `当前房间人数已达上限（${room.activeAudienceCount}/${room.maxSeats}），请稍后再试。`
+        : errInfo.desc;
+
+    return (
+      <div className="w-full max-w-[460px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden vamx-float-in">
+        <div className="px-7 pt-9 pb-8 text-center space-y-5">
+          <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-semibold text-slate-900 tracking-tight">
+              {errInfo.title}
+            </h1>
+            <p className="text-xs font-medium text-slate-500">{room.name}</p>
+            <p className="text-xs text-slate-500 leading-relaxed max-w-xs mx-auto pt-1">
+              {descText}
+            </p>
+          </div>
+
+          <div className="flex items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (isStandaloneJoin && requestedJoinCode && onRetryJoinLookup) {
+                  void handleRetryLookup(requestedJoinCode);
+                  return;
+                }
+                setEntrySim('ok');
+                setJoinedRoomId(null);
+              }}
+              className="h-10 px-5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors"
+            >
+              {entrySim === 'removed' ? '返回入场页' : t.audience.retryJoin}
+            </button>
+            {(onExitPreview || onReturnHome) && (
+              <button
+                type="button"
+                onClick={() => (onExitPreview ? onExitPreview() : onReturnHome?.())}
+                className="h-10 px-4 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors"
+              >
+                {locale === 'en' ? 'Back' : '返回首页'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderStandalonePasswordCard = () => (
+    <div className="w-full max-w-[440px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden vamx-float-in">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (viewerPwdInput.trim() === (room.viewerPassword || '').trim()) {
+            setViewerPwdError('');
+            setUnlockedViewerRoomIds((prev) => ({ ...prev, [room.id]: true }));
+          } else {
+            setViewerPwdError('访问密码不正确，请核对主持人提供的 4 位数字密码');
+          }
+        }}
+        className="px-7 pt-9 pb-8 text-center space-y-5"
+      >
+        <div className="w-12 h-12 rounded-full bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center mx-auto">
+          <Lock className="w-5 h-5" />
+        </div>
+        <div className="space-y-1.5">
+          <h1 className="text-lg font-semibold text-slate-900 tracking-tight">
+            该会议已启用密码访问
+          </h1>
+          <p className="text-xs text-slate-500">{room.name}</p>
+          <p className="text-xs text-slate-500 pt-0.5">
+            请输入主持人提供的 4 位数字观看密码
+          </p>
+        </div>
+
+        <div className="space-y-2 text-left">
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={4}
+            value={viewerPwdInput}
+            onChange={(e) => {
+              setViewerPwdInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+              setViewerPwdError('');
+            }}
+            placeholder="••••"
+            className="w-full h-12 px-4 text-center font-mono tabular-nums text-xl font-semibold tracking-[0.45em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10"
+          />
+          {viewerPwdError && (
+            <p className="text-xs text-rose-600 text-center">{viewerPwdError}</p>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          disabled={viewerPwdInput.trim().length !== 4}
+          className="w-full h-11 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 rounded-xl transition-colors"
+        >
+          验证并继续
+        </button>
+      </form>
+    </div>
+  );
+
+  const renderStandaloneJoinCard = () => {
+    const isCodeMatched = inviteInput.trim() === room.inviteCode;
+    const isInvitedSpeakerLink = Boolean(requestedSpeakerName);
+    const recordingNoticeCopy =
+      room.recordingEnabled === true
+        ? locale === 'en'
+          ? 'I understand that meeting transcripts, translations, speaker audio, and interpreter broadcasts will be saved as meeting records, managed by the host.'
+          : locale === 'vi'
+          ? 'Tôi hiểu rằng bản ghi, bản dịch, âm thanh diễn giả và phiên dịch sẽ được lưu làm hồ sơ cuộc họp do người tạo quản lý.'
+          : '我了解会议原文、译文、发言人原声和译员广播音频将保存为会议记录，访问权限由创建人管理。'
+        : locale === 'en'
+        ? 'I understand that live transcripts and captions follow the host workspace policy. Audio recording is disabled by default for this room.'
+        : locale === 'vi'
+        ? 'Tôi hiểu rằng phụ đề trực tiếp tuân theo chính sách phòng họp. Phòng này mặc định không ghi âm.'
+        : '我了解会议实时原文与译文字幕将按房间规则展示与留存，本场会议默认不开启音频录制。';
+
+    return (
+      <div className="w-full max-w-[460px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] overflow-hidden vamx-float-in">
+        {/* Clean Card Header */}
+        <div className="px-7 pt-7 pb-5 border-b border-slate-100 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <h1 className="text-lg font-bold text-slate-900 tracking-tight">
+                {room.humanInterpretationEnabled
+                  ? locale === 'en'
+                    ? 'Join Interpretation Room'
+                    : locale === 'vi'
+                    ? 'Tham gia phòng phiên dịch'
+                    : '加入同声传译室'
+                  : locale === 'en'
+                  ? 'Join Live Caption Room'
+                  : locale === 'vi'
+                  ? 'Tham gia phòng phụ đề trực tiếp'
+                  : '加入实时字幕会议'}
+              </h1>
+              <p className="text-xs text-slate-500">
+                {isInvitedSpeakerLink
+                  ? locale === 'en'
+                    ? 'Invited speaker link · No app download required'
+                    : '受邀发言人链接 · 无需下载 App 浏览器直连'
+                  : locale === 'en'
+                  ? 'Confirm the 6-digit invite code to join directly in your browser.'
+                  : locale === 'vi'
+                  ? 'Xác nhận mã mời 6 chữ số để tham gia với tư cách người nghe.'
+                  : '确认主持人提供的 6 位邀请码，以听众身份免下载加入。'}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center shrink-0">
+              <Headphones className="w-5 h-5" />
+            </div>
+          </div>
+
+          {/* Quiet Unboxed Meeting Context Line */}
+          <div className="pt-1 space-y-0.5">
+            <div className="text-sm font-semibold text-slate-900 truncate">{room.name}</div>
+            <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
+              <span>{getLanguageDirectionText()}</span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={
+                  room.status === '直播中'
+                    ? 'text-emerald-700 font-medium'
+                    : room.status === '暂停'
+                    ? 'text-amber-700 font-medium'
+                    : 'text-slate-600'
+                }
+              >
+                {statusName(room.status)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{room.activeAudienceCount} 人在线</span>
+              {room.humanInterpretationEnabled && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#2563EB] font-medium">含人工同传</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Clean Form Body */}
+        <form onSubmit={(e) => void handleStandaloneJoinSubmit(e)} className="px-7 py-6 space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label htmlFor="standalone-invite-code" className="text-xs font-medium text-slate-700">
+                {locale === 'en' ? 'Room Invite Code' : locale === 'vi' ? 'Mã mời phòng' : '房间邀请码'}
+              </label>
+              {isCodeMatched && (
+                <span className="text-[11px] font-medium text-emerald-700 inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>{locale === 'en' ? 'Verified' : '已匹配'}</span>
+                </span>
+              )}
+            </div>
+            <input
+              id="standalone-invite-code"
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={inviteInput}
+              onChange={(e) => {
+                setInviteInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                setJoinCodeError(null);
+              }}
+              placeholder="000000"
+              className="w-full h-11 px-4 font-mono tabular-nums text-base font-semibold tracking-[0.26em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="standalone-nickname" className="text-xs font-medium text-slate-700">
+              {locale === 'en'
+                ? 'Nickname (Optional)'
+                : locale === 'vi'
+                ? 'Biệt danh (tùy chọn)'
+                : '昵称（选填）'}
+            </label>
+            <input
+              id="standalone-nickname"
+              type="text"
+              maxLength={24}
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              placeholder={
+                isInvitedSpeakerLink
+                  ? requestedSpeakerName || ''
+                  : locale === 'en'
+                  ? 'e.g. Alex / Lin'
+                  : '例如：林先生 / Alex'
+              }
+              className="w-full h-10 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-3 focus:ring-blue-600/10 transition-all"
+            />
+          </div>
+
+          <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={agreedRecordingNotice}
+              onChange={(e) => {
+                setAgreedRecordingNotice(e.target.checked);
+                if (e.target.checked) setJoinCodeError(null);
+              }}
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#2563EB] accent-[#2563EB] shrink-0"
+            />
+            <span className="text-xs text-slate-600 leading-relaxed">{recordingNoticeCopy}</span>
+          </label>
+
+          {joinCodeError && (
+            <p className="text-xs text-rose-600 leading-relaxed">{joinCodeError}</p>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            {(onExitPreview || onReturnHome) && (
+              <button
+                type="button"
+                onClick={() => (onExitPreview ? onExitPreview() : onReturnHome?.())}
+                className="h-10 px-4 text-sm font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors whitespace-nowrap"
+              >
+                {locale === 'en' ? 'Cancel' : locale === 'vi' ? 'Hủy' : '取消'}
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={retryingJoinLookup || inviteInput.trim().length !== 6}
+              className={`${
+                onExitPreview || onReturnHome ? 'flex-1 sm:flex-none sm:px-6' : 'w-full'
+              } h-10 px-5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 rounded-xl inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap`}
+            >
+              {retryingJoinLookup ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : room.humanInterpretationEnabled ? (
+                <Headphones className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+              <span>
+                {room.humanInterpretationEnabled
+                  ? locale === 'en'
+                    ? 'Join & Listen'
+                    : locale === 'vi'
+                    ? 'Vào phòng nghe'
+                    : '加入房间'
+                  : locale === 'en'
+                  ? 'Join Live Captions'
+                  : locale === 'vi'
+                  ? 'Vào phòng phụ đề'
+                  : '加入房间'}
+              </span>
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  };
+
   // Single-Screen Direct Scan/Guest Listener Layout
   if (singleScreenGuestMode) {
     if (
@@ -2633,6 +3387,69 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
       isJoined
     ) {
       return renderSubtitleFullscreenStage();
+    }
+
+    if (isStandaloneJoin) {
+      return (
+        <div className="w-full flex flex-col items-center">
+          {joinNotFoundCode
+            ? renderStandaloneNotFoundCard()
+            : errInfo
+            ? renderStandaloneStatusCard()
+            : !viewerPwdUnlocked
+            ? renderStandalonePasswordCard()
+            : !isJoined
+            ? renderStandaloneJoinCard()
+            : renderListenerPlayerCard()}
+
+          {largeCaptionOverlay && (!room.humanInterpretationEnabled || room.audienceCaptionsEnabled) && (
+            <div className="fixed inset-0 z-50 bg-slate-950 text-white p-6 flex flex-col justify-between">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>
+                  {t.audience.largeCaptionHeader} · {room.name}（
+                  {roomLangMode === 'bilingual'
+                    ? `${getCatalogLangLabel(bilingualA, locale)} ↔ ${getCatalogLangLabel(bilingualB, locale)}`
+                    : roomLangMode === 'multilingual'
+                    ? `多语识别 → ${activeAudienceSubLabel}`
+                    : `${getCatalogLangLabel(fixedSrcLang, locale)} → ${activeAudienceSubLabel}`}
+                  ）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLargeCaptionOverlay(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-700"
+                >
+                  {t.audience.exitLargeCaption}
+                </button>
+              </div>
+
+              <div className="max-w-4xl mx-auto space-y-6">
+                {room.utterances.slice(-2).map((u) => (
+                  <div key={u.id} className="space-y-2">
+                    <p className="text-lg text-slate-300">{u.sourceText}</p>
+                    <p className="text-3xl sm:text-4xl font-semibold leading-snug text-white">
+                      {getAudienceUttTranslation(u)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <Volume2 className="w-4 h-4" />
+                  {t.audience.listenModeLabel}:{' '}
+                  {listenMode === 'interpreted'
+                    ? t.audience.modeInterpreted
+                    : listenMode === 'original'
+                    ? t.audience.modeOriginal
+                    : t.audience.modeMixed}
+                </span>
+                <span>{t.audience.largeCaptionFooterRule}</span>
+              </div>
+            </div>
+          )}
+        </div>
+      );
     }
 
     return (
@@ -2647,10 +3464,10 @@ export const AudienceExperienceView: React.FC<AudienceExperienceViewProps> = ({
               />
               <span className="text-slate-300 shrink-0" aria-hidden="true">·</span>
               <span className="truncate font-medium text-slate-600">
-                {isStandaloneJoin ? t.audience.standaloneBrand.replace(/^VAMX\s*/i, '') : t.audience.directGuestTitle}
+                {t.audience.directGuestTitle}
               </span>
             </div>
-            {!isStandaloneJoin && !onExitPreview && (
+            {!onExitPreview && (
               <button
                 type="button"
                 onClick={() => setForceFullPreview(true)}

@@ -19,6 +19,7 @@ import { GlobalSelectEnhancer } from './components/GlobalSelectEnhancer';
 import { PricingView } from './components/PricingView';
 import { RealtimeTranslateView } from './components/RealtimeTranslateView';
 import { ReferralCenterView } from './components/ReferralCenterView';
+import { StandaloneGuestShell } from './components/StandaloneGuestShell';
 import { VamxSidebar } from './components/VamxSidebar';
 import { WorkbenchView } from './components/WorkbenchView';
 import {
@@ -178,7 +179,9 @@ function getInitialJoinIntent(): {
 function VamxAppContent() {
   const { t, locale } = useI18n();
   const initialJoin = useMemo(() => getInitialJoinIntent(), []);
-  const isJoinLinkRoute = Boolean(initialJoin.joinCode);
+  const [isJoinLinkRoute, setIsJoinLinkRoute] = useState<boolean>(() =>
+    Boolean(initialJoin.joinCode)
+  );
 
   const [rooms, setRooms] = useState<InterpretationRoom[]>(() => loadStoredRooms());
   const roomsRef = useRef<InterpretationRoom[]>(rooms);
@@ -1227,8 +1230,8 @@ function VamxAppContent() {
       const d = new Date();
       const dateLabel = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
       const timeLabel = formatNowHHMM();
-      // Default all new records to 全部文件 ('folder-all') without forcing a specific folder
-      const resolvedFolderId = 'folder-all';
+      // Default to 全部文件 ('folder-all') when no specific folder is requested
+      const resolvedFolderId = opts?.folderId && opts.folderId !== 'folder-all' ? opts.folderId : 'folder-all';
       const prefs = loadSavedLanguagePrefs();
       const resolvedTranslationMode = opts?.enableLiveTranslation ? 'fixed' : 'transcribe-only';
       const newNote: MeetingNoteRecord = {
@@ -2587,10 +2590,11 @@ function VamxAppContent() {
   }, []);
 
   const handleStartAiRecordingInFolder = useCallback(
-    (_folderId?: string) => {
+    (folderId?: string) => {
       handleCreateNewMeetingNote({
         pureText: false,
         autoFocusStart: false,
+        folderId,
       });
     },
     [handleCreateNewMeetingNote]
@@ -2610,20 +2614,37 @@ function VamxAppContent() {
   }, []);
 
   if (isJoinLinkRoute) {
+    const handleExitStandaloneJoin = () => {
+      if (typeof window !== 'undefined') {
+        const cleanUrl = window.location.pathname || '/';
+        window.history.replaceState({}, '', cleanUrl);
+      }
+      setIsJoinLinkRoute(false);
+      setActiveJoinCode(null);
+      setJoinLookupState('idle');
+      setActiveActorContext('org-a-host');
+      setActiveSection('workbench');
+      setWorkbenchTab('live');
+    };
+
     if (joinLookupState === 'loading') {
       return (
-        <div className="min-h-screen bg-[#F6F8FC] text-[#0F172A] flex items-center justify-center px-4">
-          <div className="bg-white rounded-xl border border-slate-200/90 p-8 max-w-sm w-full text-center space-y-3">
-            <div className="w-8 h-8 rounded-full border-2 border-[#2563EB] border-t-transparent animate-spin mx-auto" />
-            <div className="text-sm font-semibold text-slate-900">正在连接会议房间...</div>
-            <p className="text-xs text-slate-500 font-mono">Code: {activeJoinCode || initialJoin.joinCode}</p>
+        <StandaloneGuestShell>
+          <div className="w-full max-w-[440px] mx-auto bg-white rounded-2xl border border-slate-200/80 shadow-[0_12px_40px_-16px_rgba(15,23,42,0.08)] p-9 text-center space-y-4">
+            <div className="w-9 h-9 rounded-full border-2 border-[#2563EB] border-t-transparent animate-spin mx-auto" />
+            <div className="space-y-1">
+              <div className="text-base font-semibold text-slate-900">正在连接会议房间...</div>
+              <p className="text-xs text-slate-500 font-mono tabular-nums tracking-[0.2em]">
+                {activeJoinCode || initialJoin.joinCode}
+              </p>
+            </div>
           </div>
-        </div>
+        </StandaloneGuestShell>
       );
     }
 
     return (
-      <div className="min-h-screen bg-[#F6F8FC] text-[#0F172A]">
+      <StandaloneGuestShell>
         <AudienceExperienceView
           rooms={rooms}
           selectedRoomId={selectedRoomId}
@@ -2636,8 +2657,9 @@ function VamxAppContent() {
           requestedSpeakerName={initialJoin.speakerParam}
           joinNotFoundCode={joinLookupState === 'not_found' ? activeJoinCode || initialJoin.joinCode : null}
           onRetryJoinLookup={(code) => lookupJoinRoomByCode(code, initialJoin.roomParam)}
+          onReturnHome={handleExitStandaloneJoin}
         />
-      </div>
+      </StandaloneGuestShell>
     );
   }
 

@@ -26,21 +26,15 @@ import {
   Link2,
   List,
   ListOrdered,
-  Maximize2,
   MessageSquare,
   Mic,
-  Minimize2,
   MoreHorizontal,
-  Pause,
-  Play,
   Redo2,
   RefreshCw,
-  RotateCcw,
   RotateCw,
   Search,
   Send,
   Sparkles,
-  Square,
   Strikethrough,
   Trash2,
   Undo2,
@@ -204,6 +198,105 @@ function formatListTimestamp(raw?: string): string {
   return trimmed;
 }
 
+type SmartLinkPlatform = 'youtube' | 'bilibili' | 'douyin' | 'facebook' | 'twitter' | 'generic';
+
+interface SmartLinkInfo {
+  isValid: boolean;
+  normalizedUrl: string;
+  platform: SmartLinkPlatform;
+  platformLabel: string;
+  videoId?: string;
+  suggestedFileName: string;
+  suggestedTitle: string;
+}
+
+function extractSmartLinkInfo(rawUrl: string): SmartLinkInfo {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return {
+      isValid: false,
+      normalizedUrl: '',
+      platform: 'generic',
+      platformLabel: '',
+      suggestedFileName: '',
+      suggestedTitle: '',
+    };
+  }
+
+  let candidate = trimmed;
+  if (!/^https?:\/\//i.test(candidate) && /^[a-z0-9-]+(\.[a-z0-9-]+)+/i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+
+  try {
+    const u = new URL(candidate);
+    if (!u.hostname.includes('.')) {
+      throw new Error('invalid hostname');
+    }
+    const platform = detectMediaPlatform({ sourceUrl: candidate, fileName: '', title: '' });
+    const host = u.hostname.replace(/^www\./i, '').toLowerCase();
+    let videoId: string | undefined;
+    let platformLabel = host;
+    let suggestedTitle = '';
+    let suggestedFileName = '';
+
+    if (platform === 'youtube') {
+      platformLabel = 'YouTube';
+      if (host.includes('youtu.be')) {
+        videoId = u.pathname.replace(/^\/+/, '').split('/')[0] || undefined;
+      } else if (/^\/(shorts|live|embed)\//i.test(u.pathname)) {
+        videoId = u.pathname.split('/')[2] || undefined;
+      } else {
+        videoId = u.searchParams.get('v') || undefined;
+      }
+      suggestedTitle = videoId ? `YouTube 视频 ${videoId}` : 'YouTube 视频导入';
+      suggestedFileName = videoId ? `YouTube_${videoId}.mp4` : 'YouTube音视频导入.mp4';
+    } else if (platform === 'bilibili') {
+      platformLabel = 'B站';
+      const bvMatch = u.pathname.match(/\/(BV[a-zA-Z0-9]+)/);
+      videoId = bvMatch?.[1];
+      suggestedTitle = videoId ? `B站视频 ${videoId}` : 'B站视频导入';
+      suggestedFileName = videoId ? `B站_${videoId}.mp4` : 'B站视频导入.mp4';
+    } else if (platform === 'douyin') {
+      platformLabel = host.includes('tiktok') ? 'TikTok' : '抖音';
+      suggestedTitle = `${platformLabel}视频导入`;
+      suggestedFileName = `${platformLabel}_导入.mp4`;
+    } else if (platform === 'twitter') {
+      platformLabel = 'X (Twitter)';
+      const statusMatch = u.pathname.match(/\/status\/(\d+)/);
+      videoId = statusMatch?.[1];
+      suggestedTitle = videoId ? `X 帖子 ${videoId}` : 'X 音视频导入';
+      suggestedFileName = videoId ? `X_${videoId}.mp4` : 'X音视频导入.mp4';
+    } else if (platform === 'facebook') {
+      platformLabel = 'Facebook';
+      suggestedTitle = 'Facebook 视频导入';
+      suggestedFileName = 'Facebook_导入.mp4';
+    } else {
+      suggestedTitle = `${host} 音视频`;
+      suggestedFileName = `${host.replace(/[^a-z0-9.-]/gi, '_')}.mp4`;
+    }
+
+    return {
+      isValid: true,
+      normalizedUrl: candidate,
+      platform,
+      platformLabel,
+      videoId,
+      suggestedFileName,
+      suggestedTitle,
+    };
+  } catch {
+    return {
+      isValid: false,
+      normalizedUrl: trimmed,
+      platform: 'generic',
+      platformLabel: '',
+      suggestedFileName: '',
+      suggestedTitle: '',
+    };
+  }
+}
+
 function getMediaSourceCategory(
   item: MediaTranscriptItem,
   isLinked: boolean
@@ -351,7 +444,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renamingValue, setRenamingValue] = useState('');
 
-  const [importModalType, setImportModalType] = useState<'local' | 'link' | 'comment' | 'recording' | null>(null);
+  const [importModalType, setImportModalType] = useState<'local' | 'link' | 'comment' | null>(null);
   const [importFileName, setImportFileName] = useState('跨国项目周例会录音.mp3');
   const [importUrl, setImportUrl] = useState('');
   const [importDurationSec, setImportDurationSec] = useState<number>(325);
@@ -361,13 +454,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const [importDownloadComments, setImportDownloadComments] = useState<boolean>(false);
   const [importDownloadAudio, setImportDownloadAudio] = useState<boolean>(true);
   const [importError, setImportError] = useState<string | null>(null);
-  const [recState, setRecState] = useState<'idle' | 'recording' | 'paused' | 'stopped'>('idle');
-  const [recElapsedSec, setRecElapsedSec] = useState(0);
-  const [recAudioUrl, setRecAudioUrl] = useState<string | null>(null);
-  const [recError, setRecError] = useState<string | null>(null);
-  const [recBars, setRecBars] = useState<number[]>(() => Array(14).fill(18));
-  const [recMinimized, setRecMinimized] = useState(false);
-  const [showImportMenu, setShowImportMenu] = useState(false);
+  const [quickLinkUrl, setQuickLinkUrl] = useState('');
+  const [quickLinkError, setQuickLinkError] = useState<string | null>(null);
+  const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [batchFolderTarget, setBatchFolderTarget] = useState<string>('');
   const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
@@ -380,25 +469,13 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     openUp: boolean;
   } | null>(null);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
-  const importMenuRef = useRef<HTMLDivElement | null>(null);
   const folderAskPopoverRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
-  const recStreamRef = useRef<MediaStream | null>(null);
-  const recRecorderRef = useRef<MediaRecorder | null>(null);
-  const recChunksRef = useRef<Blob[]>([]);
-  const recAudioCtxRef = useRef<AudioContext | null>(null);
-  const recAnalyserRef = useRef<AnalyserNode | null>(null);
-  const recRafRef = useRef<number | null>(null);
-  const recTimerRef = useRef<number | null>(null);
-  const recElapsedRef = useRef<number>(0);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (importMenuRef.current && !importMenuRef.current.contains(target)) {
-        setShowImportMenu(false);
-      }
       if (folderAskPopoverRef.current && !folderAskPopoverRef.current.contains(target)) {
         setShowFolderAskPopover(false);
       }
@@ -803,204 +880,16 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const billedMinutesPreview = Math.max(1, Math.ceil(Math.max(1, importDurationSec) / 60));
   const isInsufficient = billedMinutesPreview > availableMinutes;
 
-  const cleanupRecorderResources = () => {
-    if (recTimerRef.current) {
-      window.clearInterval(recTimerRef.current);
-      recTimerRef.current = null;
-    }
-    if (recRafRef.current) {
-      cancelAnimationFrame(recRafRef.current);
-      recRafRef.current = null;
-    }
-    if (recStreamRef.current) {
-      recStreamRef.current.getTracks().forEach((tr) => tr.stop());
-      recStreamRef.current = null;
-    }
-    if (recAudioCtxRef.current) {
-      recAudioCtxRef.current.close().catch(() => {});
-      recAudioCtxRef.current = null;
-    }
-    recAnalyserRef.current = null;
-  };
-
-  const resetModalRecording = () => {
-    if (recRecorderRef.current && recRecorderRef.current.state !== 'inactive') {
-      recRecorderRef.current.onstop = null;
-      recRecorderRef.current.stop();
-    }
-    recRecorderRef.current = null;
-    cleanupRecorderResources();
-    if (recAudioUrl) {
-      URL.revokeObjectURL(recAudioUrl);
-      setRecAudioUrl(null);
-    }
-    recChunksRef.current = [];
-    recElapsedRef.current = 0;
-    setRecElapsedSec(0);
-    setRecState('idle');
-    setRecError(null);
-    setRecBars(Array(14).fill(18));
-  };
-
-  useEffect(() => {
-    return () => {
-      if (recRecorderRef.current && recRecorderRef.current.state !== 'inactive') {
-        recRecorderRef.current.onstop = null;
-        recRecorderRef.current.stop();
-      }
-      cleanupRecorderResources();
-    };
-  }, []);
-
   const handleCloseImportModal = () => {
-    resetModalRecording();
-    setRecMinimized(false);
     setImportModalType(null);
   };
 
-  const startRecLevelLoop = () => {
-    const tick = () => {
-      if (!recAnalyserRef.current) return;
-      const buf = new Uint8Array(recAnalyserRef.current.frequencyBinCount);
-      recAnalyserRef.current.getByteFrequencyData(buf);
-      const step = Math.max(1, Math.floor(buf.length / 14));
-      const next = Array.from({ length: 14 }, (_, i) => {
-        const val = buf[Math.min(buf.length - 1, i * step)] || 0;
-        return Math.max(16, Math.min(100, Math.round((val / 255) * 100)));
-      });
-      setRecBars(next);
-      recRafRef.current = requestAnimationFrame(tick);
-    };
-    recRafRef.current = requestAnimationFrame(tick);
-  };
-
-  const handleStartModalRecording = async () => {
-    setRecError(null);
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setRecError('当前浏览器环境不支持麦克风录音，请使用 Chrome/Edge/Safari 或手动填写文件时长。');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-      recStreamRef.current = stream;
-      recChunksRef.current = [];
-      if (recAudioUrl) {
-        URL.revokeObjectURL(recAudioUrl);
-        setRecAudioUrl(null);
-      }
-
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      recAudioCtxRef.current = ctx;
-      if (ctx.state === 'suspended') {
-        await ctx.resume().catch(() => {});
-      }
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.72;
-      recAnalyserRef.current = analyser;
-      ctx.createMediaStreamSource(stream).connect(analyser);
-
-      const mimeType =
-        typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : '';
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-      recRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recChunksRef.current.push(ev.data);
-        }
-      };
-      recorder.onstop = () => {
-        const blobType = recorder.mimeType || 'audio/webm';
-        const ext = blobType.includes('mp4') ? 'm4a' : blobType.includes('ogg') ? 'ogg' : 'webm';
-        if (recChunksRef.current.length > 0) {
-          const blob = new Blob(recChunksRef.current, { type: blobType });
-          const url = URL.createObjectURL(blob);
-          setRecAudioUrl(url);
-        }
-        const finalSec = Math.max(1, recElapsedRef.current);
-        setImportDurationSec(finalSec);
-        const now = new Date();
-        const pad = (n: number) => String(n).padStart(2, '0');
-        setImportFileName(
-          `网页录音_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
-            now.getHours()
-          )}${pad(now.getMinutes())}.${ext}`
-        );
-        cleanupRecorderResources();
-        setRecState('stopped');
-        setRecBars(Array(14).fill(18));
-      };
-
-      recorder.start(500);
-      recElapsedRef.current = 0;
-      setRecElapsedSec(0);
-      setRecState('recording');
-      startRecLevelLoop();
-      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
-      recTimerRef.current = window.setInterval(() => {
-        if (recRecorderRef.current?.state !== 'recording') return;
-        recElapsedRef.current += 1;
-        setRecElapsedSec(recElapsedRef.current);
-      }, 1000);
-    } catch (err) {
-      cleanupRecorderResources();
-      const isDenied =
-        err instanceof DOMException &&
-        (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
-      setRecError(
-        isDenied
-          ? '麦克风权限被拒绝。请在浏览器地址栏允许访问麦克风后重试，或点击下方「前往 AI 会议记录」。'
-          : '未检测到可用麦克风设备，请检查设备连接后重试。'
-      );
-    }
-  };
-
-  const handleTogglePauseModalRecording = () => {
-    const rec = recRecorderRef.current;
-    if (!rec) return;
-    if (rec.state === 'recording') {
-      rec.pause();
-      setRecState('paused');
-      setRecBars(Array(14).fill(16));
-      if (recRafRef.current) {
-        cancelAnimationFrame(recRafRef.current);
-        recRafRef.current = null;
-      }
-    } else if (rec.state === 'paused') {
-      rec.resume();
-      setRecState('recording');
-      startRecLevelLoop();
-    }
-  };
-
-  const handleStopModalRecording = () => {
-    const rec = recRecorderRef.current;
-    if (rec && rec.state !== 'inactive') {
-      rec.stop();
-    } else {
-      cleanupRecorderResources();
-      setRecState('idle');
-    }
-  };
-
-  const handleOpenImport = (type: 'local' | 'link' | 'comment' | 'recording') => {
-    resetModalRecording();
-    setRecMinimized(false);
+  const handleOpenImport = (
+    type: 'local' | 'link' | 'comment',
+    prefillUrl?: string
+  ) => {
     setImportError(null);
+    setClipboardFeedback(null);
     setImportModalType(type);
     setImportFolderId(selectedFolderId || 'folder-all');
     if (type === 'local') {
@@ -1010,31 +899,58 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       setImportLinkLang('auto');
       setImportDurationSec(325);
     } else if (type === 'link') {
+      const nextUrl = prefillUrl?.trim() || '';
       setImportFileName('');
-      setImportUrl('');
-      setImportDiarize(false);
+      setImportUrl(nextUrl);
+      setImportDiarize(true);
       setImportDownloadComments(false);
       setImportDownloadAudio(true);
       setImportLinkLang('auto');
       setImportDurationSec(600);
-    } else if (type === 'comment') {
+    } else {
       setImportFileName('');
-      setImportUrl('');
+      setImportUrl(prefillUrl?.trim() || '');
       setImportDiarize(false);
       setImportDownloadComments(true);
       setImportDownloadAudio(false);
       setImportLinkLang('auto');
       setImportDurationSec(600);
-    } else {
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, '0');
-      setImportFileName(
-        `网页录音_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(
-          now.getHours()
-        )}${pad(now.getMinutes())}.webm`
-      );
-      setImportDurationSec(60);
     }
+  };
+
+  const quickLinkInfo = useMemo(() => extractSmartLinkInfo(quickLinkUrl), [quickLinkUrl]);
+  const modalLinkInfo = useMemo(() => extractSmartLinkInfo(importUrl), [importUrl]);
+
+  const handleQuickLinkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = quickLinkUrl.trim();
+    if (!trimmed) {
+      setQuickLinkError(null);
+      handleOpenImport('link');
+      return;
+    }
+    const info = extractSmartLinkInfo(trimmed);
+    if (!info.isValid) {
+      setQuickLinkError('请输入有效的公开链接地址（如 https://www.youtube.com/watch?v=...）');
+      return;
+    }
+    setQuickLinkError(null);
+    handleOpenImport('link', info.normalizedUrl);
+    setQuickLinkUrl('');
+  };
+
+  const handlePasteToTarget = (setter: (val: string) => void, onSuccess?: () => void) => {
+    if (!navigator.clipboard?.readText) return;
+    navigator.clipboard
+      .readText()
+      .then((txt) => {
+        const clean = txt.trim();
+        if (clean) {
+          setter(clean);
+          onSuccess?.();
+        }
+      })
+      .catch(() => {});
   };
 
   const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1058,47 +974,57 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     e.preventDefault();
     setImportError(null);
     const cleanUrl = importUrl.trim();
-    if ((importModalType === 'link' || importModalType === 'comment') && !cleanUrl) {
-      setImportError(
-        importModalType === 'comment'
-          ? '请输入 YouTube 平台音视频链接地址'
-          : '请输入音视频链接地址'
-      );
-      return;
-    }
-    const deriveUrlTitle = (urlStr: string) => {
-      try {
-        const u = new URL(urlStr);
-        if (/(?:youtube\.com|youtu\.be)/i.test(u.hostname)) {
-          const vid = u.searchParams.get('v') || u.pathname.replace('/', '');
-          return vid ? `YouTube_${vid}.mp4` : 'YouTube音视频导入.mp4';
-        }
-        return `${u.hostname.replace(/^www\./, '')}_${Date.now().toString().slice(-4)}.mp4`;
-      } catch {
-        return importModalType === 'comment' ? 'YouTube音视频导入.mp4' : '在线音视频链接.mp4';
+    const isLinkFlow = importModalType === 'link' || importModalType === 'comment';
+    if (isLinkFlow) {
+      if (!cleanUrl) {
+        setImportError(
+          importModalType === 'comment'
+            ? '请输入 YouTube 平台音视频链接地址'
+            : '请输入音视频链接地址'
+        );
+        return;
       }
-    };
-    const finalName =
-      importModalType === 'link' || importModalType === 'comment'
-        ? importFileName.trim() || deriveUrlTitle(cleanUrl)
-        : importFileName.trim() || '新导入音频.mp3';
+      const parsed = extractSmartLinkInfo(cleanUrl);
+      if (!parsed.isValid) {
+        setImportError('链接格式不正确，请粘贴完整的 http(s):// 公开页面地址');
+        return;
+      }
+      if (importModalType === 'comment' && parsed.platform !== 'youtube') {
+        setImportError('评论分析目前仅支持 YouTube 公开视频链接，请切换到「视频/音频转写」或输入 YouTube 链接');
+        return;
+      }
+    }
+
+    const parsedLink = isLinkFlow ? extractSmartLinkInfo(cleanUrl) : null;
+    const rawCustomTitle = importFileName.trim();
+    const finalName = isLinkFlow
+      ? rawCustomTitle
+        ? /\.[a-z0-9]{2,5}$/i.test(rawCustomTitle)
+          ? rawCustomTitle
+          : `${rawCustomTitle}.${importModalType === 'comment' ? 'json' : 'mp4'}`
+        : parsedLink?.suggestedFileName ||
+          (importModalType === 'comment' ? 'YouTube音视频导入.json' : '在线音视频链接.mp4')
+      : rawCustomTitle || '新导入音频.mp3';
 
     const res = onTranscribeImport({
       folderId: importFolderId,
       fileName: finalName,
       durationSec: Math.max(1, importDurationSec),
       sourceType: importModalType || 'local',
-      sourceUrl:
-        importModalType === 'link' || importModalType === 'comment' ? cleanUrl : undefined,
-      linkOptions:
-        importModalType === 'link' || importModalType === 'comment'
-          ? {
-              targetLang: importLinkLang,
-              diarize: importDiarize,
-              downloadComments: importModalType === 'comment' ? importDownloadComments : false,
-              downloadAudio: importDownloadAudio,
-            }
-          : undefined,
+      sourceUrl: isLinkFlow ? parsedLink?.normalizedUrl || cleanUrl : undefined,
+      linkOptions: isLinkFlow
+        ? {
+            targetLang: importLinkLang,
+            diarize: importDiarize,
+            downloadComments:
+              importModalType === 'comment'
+                ? importDownloadComments
+                : parsedLink?.platform === 'youtube'
+                ? importDownloadComments
+                : false,
+            downloadAudio: importDownloadAudio,
+          }
+        : undefined,
     });
 
     if (!res.ok) {
@@ -1364,94 +1290,120 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <div className="relative" ref={importMenuRef}>
-                <div className="h-9 inline-flex items-center rounded-lg bg-white border border-slate-200 overflow-hidden shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowImportMenu(false);
-                      handleOpenImport('local');
-                    }}
-                    title="上传音视频文件，自动转写总结"
-                    className="h-full pl-3.5 pr-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#2563EB] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#2563EB]" />
-                    <span>导入文件</span>
-                  </button>
-                  <span className="h-4 w-px bg-slate-200/90 shrink-0" />
-                  <button
-                    type="button"
-                    onClick={() => setShowImportMenu((v) => !v)}
-                    aria-label="展开更多导入方式"
-                    aria-expanded={showImportMenu}
-                    title="更多导入方式"
-                    className={`h-full w-8 inline-flex items-center justify-center transition-colors ${
-                      showImportMenu
-                        ? 'bg-slate-100 text-slate-700'
-                        : 'text-slate-400 hover:bg-slate-50 hover:text-slate-700'
-                    }`}
-                  >
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                        showImportMenu ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-                </div>
-                {showImportMenu && (
-                  <div className="absolute right-0 top-11 w-[264px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_14px_40px_-12px_rgba(15,23,42,0.18)] p-1.5 z-30">
-                    {[
-                      {
-                        type: 'link' as const,
-                        title: '链接导入',
-                        desc: '抖音、B站、YouTube、X 等公开链接',
-                        icon: <Link2 className="w-4 h-4 text-emerald-600" />,
-                        bg: 'bg-emerald-50',
-                      },
-                      {
-                        type: 'comment' as const,
-                        title: '下载评论',
-                        desc: '提取 YouTube 公开视频评论并分析',
-                        icon: <MessageSquare className="w-4 h-4 text-rose-500" />,
-                        bg: 'bg-rose-50',
-                      },
-                      {
-                        type: 'recording' as const,
-                        title: t.platform.recordImport,
-                        desc: '实时录制麦克风音频并保存转写',
-                        icon: <Mic className="w-4 h-4 text-violet-600" />,
-                        bg: 'bg-violet-50',
-                      },
-                    ].map((opt) => (
-                      <button
-                        key={opt.type}
-                        type="button"
-                        onClick={() => {
-                          setShowImportMenu(false);
-                          handleOpenImport(opt.type);
-                        }}
-                        className="w-full px-2.5 py-2.5 rounded-xl text-left hover:bg-slate-50 flex items-start gap-3 transition-colors group"
-                      >
-                        <span className={`w-8 h-8 rounded-lg ${opt.bg} flex items-center justify-center shrink-0 mt-0.5`}>
-                          {opt.icon}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[13px] font-medium text-slate-900 group-hover:text-[#2563EB] leading-tight transition-colors">
-                            {opt.title}
-                          </span>
-                          <span className="block text-[11px] text-slate-400 mt-0.5 leading-snug truncate">
-                            {opt.desc}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => handleOpenImport('link')}
+                title="导入 YouTube / B站 / 抖音 / X 公开链接"
+                className="h-9 px-3.5 rounded-lg bg-[#EEF4FF] hover:bg-blue-100/90 border border-blue-200/80 text-xs font-semibold text-[#2563EB] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-2xs"
+              >
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                <span>链接导入</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleOpenImport('local')}
+                title="上传音视频文件，自动转写总结"
+                className="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 hover:text-[#2563EB] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-2xs"
+              >
+                <Upload className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>导入文件</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 flex flex-col gap-4 w-full px-6 pt-3 pb-5">
+          <div className="flex-1 min-h-0 flex flex-col gap-3 w-full px-6 pt-3 pb-5">
+
+          {/* Quick Paste Link Bar for YouTube / B站 / 抖音 / X */}
+          {selectedKeys.length === 0 && (
+            <div className="space-y-1 shrink-0">
+              <form
+                onSubmit={handleQuickLinkSubmit}
+                className={`h-10 px-2.5 rounded-xl bg-white border flex items-center gap-2 transition-all shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${
+                  quickLinkError
+                    ? 'border-rose-300 ring-2 ring-rose-500/10'
+                    : 'border-slate-200/90 focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/10'
+                }`}
+              >
+                <span className="shrink-0 flex items-center justify-center w-6 h-6">
+                  {quickLinkUrl.trim() && quickLinkInfo.isValid && quickLinkInfo.platform !== 'generic' ? (
+                    <PlatformGlyph platform={quickLinkInfo.platform} />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
+                  )}
+                </span>
+                <input
+                  type="text"
+                  value={quickLinkUrl}
+                  onChange={(e) => {
+                    setQuickLinkUrl(e.target.value);
+                    if (quickLinkError) setQuickLinkError(null);
+                  }}
+                  placeholder="粘贴 YouTube、B站、抖音、X 或播客链接，回车一键导入转写与摘要..."
+                  aria-label="快速粘贴音视频链接"
+                  className="flex-1 min-w-0 h-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                />
+                {quickLinkUrl.trim() ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {quickLinkInfo.isValid && (
+                      <span className="hidden sm:inline text-[11px] font-medium text-emerald-700 whitespace-nowrap">
+                        已识别 {quickLinkInfo.platformLabel}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickLinkUrl('');
+                        setQuickLinkError(null);
+                      }}
+                      aria-label="清空链接"
+                      className="w-6 h-6 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                    {quickLinkInfo.platform === 'youtube' && quickLinkInfo.isValid && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleOpenImport('comment', quickLinkInfo.normalizedUrl);
+                          setQuickLinkUrl('');
+                        }}
+                        className="hidden md:inline-flex h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-medium items-center gap-1 whitespace-nowrap transition-colors"
+                      >
+                        <MessageSquare className="w-3 h-3" />
+                        <span>提取评论</span>
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold whitespace-nowrap transition-colors"
+                    >
+                      解析导入
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="hidden md:inline-flex items-center gap-1 pr-1 opacity-75">
+                      <PlatformGlyph platform="youtube" />
+                      <PlatformGlyph platform="bilibili" />
+                      <PlatformGlyph platform="douyin" />
+                      <PlatformGlyph platform="twitter" />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handlePasteToTarget(setQuickLinkUrl)}
+                      className="h-7 px-2.5 rounded-lg bg-slate-50 hover:bg-[#EEF4FF] text-slate-600 hover:text-[#2563EB] text-[11px] font-medium whitespace-nowrap transition-colors"
+                    >
+                      粘贴链接
+                    </button>
+                  </div>
+                )}
+              </form>
+              {quickLinkError && (
+                <p className="text-[11px] text-rose-600 pl-2">{quickLinkError}</p>
+              )}
+            </div>
+          )}
 
           {/* Search/Filter Toolbar — swaps in-place with Batch Action Bar when items are selected so the table never shifts */}
           {(unifiedEntries.length > 0 || searchQuery.trim().length > 0 || sourceFilter !== 'all' || statusFilter !== 'all' || selectedFolder?.id === 'folder-all') && (
@@ -1796,11 +1748,19 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         导入音视频、新建会议记录，或从其他记录的「···」移动到这里后即可直接整理与提问。
                       </div>
                     </div>
-                    <div className="pt-1.5 flex items-center justify-center gap-2">
+                    <div className="pt-1.5 flex items-center justify-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenImport('link')}
+                        className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        链接导入
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleOpenImport('local')}
-                        className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+                        className="h-8 px-4 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         导入文件
@@ -2719,18 +2679,12 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       )}
 
       {/* Import & Transcribe Modal (Deducts Exact Minutes) */}
-      {importModalType && !(importModalType === 'recording' && recMinimized) && (
+      {importModalType && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
-          onClick={() => {
-            if (importModalType === 'recording' && (recState === 'recording' || recState === 'paused')) {
-              setRecMinimized(true);
-            } else {
-              handleCloseImportModal();
-            }
-          }}
+          onClick={handleCloseImportModal}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -2741,18 +2695,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
               <div className="flex items-start gap-3 min-w-0">
                 <div
                   className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    importModalType === 'recording'
-                      ? 'bg-violet-50 text-violet-600'
-                      : importModalType === 'comment'
+                    importModalType === 'comment'
                       ? 'bg-rose-50 text-rose-500'
                       : importModalType === 'link'
                       ? 'bg-emerald-50 text-emerald-600'
                       : 'bg-[#EEF4FF] text-[#2563EB]'
                   }`}
                 >
-                  {importModalType === 'recording' ? (
-                    <Mic className="w-4 h-4" />
-                  ) : importModalType === 'comment' ? (
+                  {importModalType === 'comment' ? (
                     <MessageSquare className="w-4 h-4" />
                   ) : importModalType === 'link' ? (
                     <Link2 className="w-4 h-4" />
@@ -2762,18 +2712,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h2 className="text-[15px] font-semibold text-slate-900 leading-tight">
-                    {importModalType === 'recording'
-                      ? '录音导入'
-                      : importModalType === 'comment'
+                    {importModalType === 'comment'
                       ? '下载评论'
                       : importModalType === 'link'
                       ? '链接导入'
                       : '本地导入'}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5 leading-snug">
-                    {importModalType === 'recording'
-                      ? '实时录制麦克风音频，停止后可直接试听并转写'
-                      : importModalType === 'comment'
+                    {importModalType === 'comment'
                       ? '抓取公开访问的 YouTube 视频评论并汇总观点'
                       : importModalType === 'link'
                       ? '粘贴公开音视频链接，自动提取文本与重点内容'
@@ -2782,17 +2728,6 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                {importModalType === 'recording' && (
-                  <button
-                    type="button"
-                    onClick={() => setRecMinimized(true)}
-                    aria-label="缩小到右下角"
-                    title="缩小到右下角"
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-                  >
-                    <Minimize2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={handleCloseImportModal}
@@ -2901,210 +2836,160 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 </div>
               )}
 
-              {importModalType === 'recording' && (
-                <div className="space-y-3.5">
-                  {/* Clean Modern Voice Recorder Panel */}
-                  <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 px-6 py-7 flex flex-col items-center gap-5">
-                    {/* Status Line */}
-                    <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-                      <span
-                        className={`w-2 h-2 rounded-full transition-colors ${
-                          recState === 'recording'
-                            ? 'bg-rose-500 animate-pulse'
-                            : recState === 'paused'
-                            ? 'bg-amber-400'
-                            : recState === 'stopped'
-                            ? 'bg-emerald-500'
-                            : 'bg-slate-300'
-                        }`}
-                      />
-                      <span>
-                        {recState === 'recording'
-                          ? '正在录音'
-                          : recState === 'paused'
-                          ? '录音已暂停'
-                          : recState === 'stopped'
-                          ? '录音已完成'
-                          : '准备就绪'}
-                      </span>
-                      <span className="text-slate-300">·</span>
-                      <span className="text-[11px] text-slate-400 font-mono">44.1kHz</span>
-                    </div>
 
-                    {/* Hero Tabular Timer */}
-                    <div className="text-[42px] leading-none font-semibold tracking-tight font-mono tabular-nums text-slate-900 select-none">
-                      {formatClockTime(recElapsedSec).slice(3)}
-                    </div>
-
-                    {/* Symmetrical Live Audio Waveform */}
-                    <div
-                      className="w-full max-w-[360px] h-14 flex items-center justify-center gap-[4px]"
-                      aria-hidden="true"
+              {(importModalType === 'link' || importModalType === 'comment') && (
+                <div className="space-y-4">
+                  {/* Unified Mode Switcher: Video/Audio Transcribe vs YouTube Comments */}
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportModalType('link');
+                        setImportError(null);
+                      }}
+                      className={`h-8 px-3 text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                        importModalType === 'link'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
-                      {Array.from({ length: 28 }).map((_, idx) => {
-                        const distFromCenter = Math.abs(idx - 13.5) / 13.5;
-                        const envelope = 1 - distFromCenter * 0.52;
-                        const barIdx = Math.min(recBars.length - 1, Math.floor(Math.abs(idx - 13.5)));
-                        const rawLevel = recBars[barIdx] || 18;
-                        const heightPct =
-                          recState === 'recording'
-                            ? Math.max(14, Math.min(100, Math.round(rawLevel * envelope)))
-                            : recState === 'paused'
-                            ? Math.max(14, Math.round(28 * envelope))
-                            : recState === 'stopped'
-                            ? Math.max(16, Math.round((24 + ((idx * 17) % 44)) * envelope))
-                            : Math.max(12, Math.round((16 + ((idx * 13) % 18)) * envelope));
-                        return (
-                          <span
-                            key={idx}
-                            className={`w-[3px] rounded-full transition-all duration-100 ${
-                              recState === 'recording'
-                                ? 'bg-[#2563EB]'
-                                : recState === 'paused'
-                                ? 'bg-amber-400/80'
-                                : recState === 'stopped'
-                                ? 'bg-slate-400/75'
-                                : 'bg-slate-300/80'
-                            }`}
-                            style={{ height: `${heightPct}%` }}
-                          />
-                        );
-                      })}
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>视频 / 音频转写</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportModalType('comment');
+                        setImportDownloadComments(true);
+                        setImportError(null);
+                      }}
+                      className={`h-8 px-3 text-xs font-medium rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                        importModalType === 'comment'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>YouTube 评论分析</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-slate-800">
+                        {importModalType === 'comment' ? 'YouTube 视频链接' : '音视频链接地址'}
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        {clipboardFeedback && (
+                          <span className="text-[11px] text-emerald-700 font-medium">{clipboardFeedback}</span>
+                        )}
+                        {importUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setImportUrl('');
+                              setImportError(null);
+                            }}
+                            className="h-6 px-2 rounded-md text-[11px] font-medium text-slate-500 hover:bg-slate-100 transition-colors"
+                          >
+                            清空
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handlePasteToTarget(
+                              (val) => {
+                                setImportUrl(val);
+                                setImportError(null);
+                              },
+                              () => {
+                                setClipboardFeedback('已粘贴');
+                                setTimeout(() => setClipboardFeedback(null), 1500);
+                              }
+                            )
+                          }
+                          className="h-6 px-2 rounded-md text-[11px] font-medium text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
+                        >
+                          粘贴剪贴板
+                        </button>
+                      </div>
                     </div>
-
-                    {/* Integrated Primary Controls */}
-                    <div className="flex items-center justify-center gap-2.5 pt-1">
-                      {recState === 'idle' && (
-                        <button
-                          type="button"
-                          onClick={() => void handleStartModalRecording()}
-                          className="h-10 px-6 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors shadow-sm"
-                        >
-                          <Mic className="w-3.5 h-3.5" />
-                          <span>开始录音</span>
-                        </button>
-                      )}
-
-                      {(recState === 'recording' || recState === 'paused') && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={handleTogglePauseModalRecording}
-                            aria-label={recState === 'recording' ? '暂停录音' : '继续录音'}
-                            title={recState === 'recording' ? '暂停录音' : '继续录音'}
-                            className="h-10 px-4 rounded-full bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
-                          >
-                            {recState === 'recording' ? (
-                              <>
-                                <Pause className="w-3.5 h-3.5" />
-                                <span>暂停</span>
-                              </>
-                            ) : (
-                              <>
-                                <Play className="w-3.5 h-3.5 fill-current" />
-                                <span>继续</span>
-                              </>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleStopModalRecording}
-                            aria-label="停止录音"
-                            title="完成录音"
-                            className="h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shadow-sm"
-                          >
-                            <Square className="w-3 h-3 fill-current" />
-                            <span>完成录音</span>
-                          </button>
-                        </>
-                      )}
-
-                      {recState === 'stopped' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            resetModalRecording();
-                            void handleStartModalRecording();
-                          }}
-                          title="重新录音"
-                          className="h-9 px-4 rounded-full bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors shadow-2xs"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>重新录制</span>
-                        </button>
+                    <textarea
+                      rows={2}
+                      value={importUrl}
+                      onChange={(e) => {
+                        setImportUrl(e.target.value);
+                        if (importError) setImportError(null);
+                      }}
+                      placeholder={
+                        importModalType === 'comment'
+                          ? 'https://www.youtube.com/watch?v=... 或 youtu.be/...'
+                          : 'https://www.youtube.com/watch?v=... 或 B站 / 抖音 / X / 播客链接'
+                      }
+                      className="w-full p-3 text-xs leading-relaxed bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/10 resize-none transition-all placeholder:text-slate-400"
+                    />
+                    <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] flex-wrap">
+                      {importUrl.trim() && modalLinkInfo.isValid ? (
+                        <div className="inline-flex items-center gap-1.5 text-emerald-700 font-medium">
+                          {modalLinkInfo.platform !== 'generic' && (
+                            <PlatformGlyph platform={modalLinkInfo.platform} />
+                          )}
+                          <span>
+                            已识别：{modalLinkInfo.platformLabel}
+                            {modalLinkInfo.videoId ? ` · ${modalLinkInfo.videoId}` : ''}
+                            {importModalType === 'comment' && modalLinkInfo.platform !== 'youtube'
+                              ? '（评论提取仅支持 YouTube）'
+                              : ''}
+                          </span>
+                        </div>
+                      ) : importModalType === 'comment' ? (
+                        <div className="inline-flex items-center gap-1.5 text-slate-400">
+                          <PlatformGlyph platform="youtube" />
+                          <span>支持 watch、youtu.be、shorts 等公开 YouTube 视频链接</span>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 text-slate-400">
+                          <PlatformGlyph platform="youtube" />
+                          <PlatformGlyph platform="bilibili" />
+                          <PlatformGlyph platform="douyin" />
+                          <PlatformGlyph platform="facebook" />
+                          <PlatformGlyph platform="twitter" />
+                          <span>支持公开访问的视频与音频页面链接</span>
+                        </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Audio Preview After Recording Stops */}
-                  {recState === 'stopped' && recAudioUrl && (
-                    <div className="rounded-xl bg-slate-50/80 border border-slate-200/80 p-2.5">
-                      <audio controls src={recAudioUrl} className="w-full h-9" />
-                    </div>
-                  )}
-
-                  {recError && (
-                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed flex items-start gap-2">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{recError}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {(importModalType === 'link' || importModalType === 'comment') && (
-                <div className="space-y-4">
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-medium text-slate-800">
-                        {importModalType === 'comment' ? 'YouTube 视频链接' : '音视频链接地址'}
+                  {/* Custom Title & Target Folder */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600">
+                        自定义标题（选填）
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (navigator.clipboard?.readText) {
-                            navigator.clipboard
-                              .readText()
-                              .then((txt) => {
-                                if (txt.trim()) setImportUrl(txt.trim());
-                              })
-                              .catch(() => {});
-                          }
-                        }}
-                        className="h-6 px-2 rounded-md text-[11px] font-medium text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
-                      >
-                        粘贴剪贴板
-                      </button>
+                      <input
+                        type="text"
+                        value={importFileName}
+                        onChange={(e) => setImportFileName(e.target.value)}
+                        placeholder={modalLinkInfo.suggestedTitle || '默认自动根据链接生成'}
+                        className="w-full h-8 px-3 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#2563EB] placeholder:text-slate-400"
+                      />
                     </div>
-                    <textarea
-                      rows={3}
-                      value={importUrl}
-                      onChange={(e) => setImportUrl(e.target.value)}
-                      placeholder={
-                        importModalType === 'comment'
-                          ? 'https://www.youtube.com/watch?v=...'
-                          : 'https://www.bilibili.com/video/... 或 YouTube / 抖音 / X 链接'
-                      }
-                      className="w-full p-3 text-xs leading-relaxed bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/10 resize-none transition-all placeholder:text-slate-400"
-                    />
-                    <div className="flex items-center gap-2 pt-0.5 text-[11px] text-slate-400 flex-wrap">
-                      {importModalType === 'comment' ? (
-                        <>
-                          <PlatformGlyph platform="youtube" />
-                          <span>仅支持公开可访问的 YouTube 视频链接</span>
-                        </>
-                      ) : (
-                        <>
-                          <div className="inline-flex items-center gap-1.5">
-                            <PlatformGlyph platform="douyin" />
-                            <PlatformGlyph platform="bilibili" />
-                            <PlatformGlyph platform="youtube" />
-                            <PlatformGlyph platform="facebook" />
-                            <PlatformGlyph platform="twitter" />
-                          </div>
-                          <span>支持公开访问的视频与音频页面链接</span>
-                        </>
-                      )}
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600">
+                        保存到文件夹
+                      </label>
+                      <select
+                        value={importFolderId}
+                        onChange={(e) => setImportFolderId(e.target.value)}
+                        className="w-full h-8 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-[#2563EB]"
+                      >
+                        {folders.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
 
@@ -3143,11 +3028,12 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       <span className="min-w-0">
                         <span className="block text-xs font-medium text-slate-800">发言人区分与总结</span>
                         <span className="block text-[11px] text-slate-400 mt-0.5">
-                          适用于多人对话、播客与会议分析
+                          适用于多人对话、播客与访谈分析
                         </span>
                       </span>
                     </label>
-                    {importModalType === 'comment' && (
+                    {(importModalType === 'comment' ||
+                      (importModalType === 'link' && modalLinkInfo.platform === 'youtube')) && (
                       <label className="px-3.5 py-2.5 flex items-start gap-2.5 cursor-pointer hover:bg-slate-50 transition-colors">
                         <input
                           type="checkbox"
@@ -3156,7 +3042,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 accent-[#2563EB] shrink-0"
                         />
                         <span className="min-w-0">
-                          <span className="block text-xs font-medium text-slate-800">提取公开评论列表</span>
+                          <span className="block text-xs font-medium text-slate-800">
+                            {importModalType === 'link' ? '同时提取 YouTube 公开评论' : '提取公开评论列表'}
+                          </span>
                           <span className="block text-[11px] text-slate-400 mt-0.5">
                             自动归类高频问题、赞同点与改进建议
                           </span>
@@ -3170,7 +3058,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         onChange={(e) => setImportDownloadAudio(e.target.checked)}
                         className="w-3.5 h-3.5 rounded border-slate-300 accent-[#2563EB] shrink-0"
                       />
-                      <span className="text-xs font-medium text-slate-800">同时下载音频文件</span>
+                      <span className="text-xs font-medium text-slate-800">同时保存音频文件</span>
                     </label>
                   </div>
                 </div>
@@ -3206,158 +3094,27 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 </div>
               )}
 
-              {(importModalType !== 'recording' || recState === 'stopped') && (
-                <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={handleCloseImportModal}
-                    className="h-9 px-4 text-xs font-medium text-slate-600 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isInsufficient}
-                    className="h-9 px-5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-300 rounded-lg transition-colors shadow-2xs"
-                  >
-                    {importModalType === 'recording'
-                      ? '保存并转写'
-                      : importModalType === 'comment'
-                      ? '开始提取'
-                      : importModalType === 'link'
-                      ? '开始解析'
-                      : '开始导入'}
-                  </button>
-                </div>
-              )}
+              <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleCloseImportModal}
+                  className="h-9 px-4 text-xs font-medium text-slate-600 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={isInsufficient}
+                  className="h-9 px-5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-300 rounded-lg transition-colors shadow-2xs"
+                >
+                  {importModalType === 'comment'
+                    ? '开始提取'
+                    : importModalType === 'link'
+                    ? '开始解析'
+                    : '开始导入'}
+                </button>
+              </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Minimized Recording Import Floating Widget (Bottom-Right) */}
-      {importModalType === 'recording' && recMinimized && (
-        <div
-          role="region"
-          aria-label="录音导入悬浮窗"
-          className="fixed bottom-5 right-5 z-50 w-[312px] max-w-[calc(100vw-2rem)] rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-[0_18px_48px_-12px_rgba(15,23,42,0.22)] px-3.5 py-3 flex items-center justify-between gap-2.5"
-        >
-          <button
-            type="button"
-            onClick={() => setRecMinimized(false)}
-            title="点击展开录音导入"
-            className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
-          >
-            <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                recState === 'recording'
-                  ? 'bg-emerald-50 text-emerald-600'
-                  : recState === 'paused'
-                  ? 'bg-amber-50 text-amber-600'
-                  : 'bg-violet-50 text-violet-600'
-              }`}
-            >
-              <Mic className={`w-4 h-4 ${recState === 'recording' ? 'animate-pulse' : ''}`} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-slate-900 truncate group-hover:text-[#2563EB] transition-colors">
-                  {recState === 'recording'
-                    ? '正在录音'
-                    : recState === 'paused'
-                    ? '录音已暂停'
-                    : recState === 'stopped'
-                    ? '录音已完成'
-                    : '录音导入'}
-                </span>
-                {recState === 'recording' && (
-                  <span className="flex items-center gap-[2px] h-3 shrink-0">
-                    {recBars.slice(0, 5).map((h, i) => (
-                      <span
-                        key={i}
-                        className="w-[2px] rounded-full bg-emerald-500 transition-all duration-100"
-                        style={{ height: `${Math.max(25, Math.min(100, h))}%` }}
-                      />
-                    ))}
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
-                {recState === 'idle'
-                  ? '点击展开或直接开始'
-                  : formatClockTime(recElapsedSec).slice(3)}
-              </div>
-            </div>
-          </button>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {recState === 'idle' && (
-              <button
-                type="button"
-                onClick={() => void handleStartModalRecording()}
-                title="开始录音"
-                className="h-7 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
-              >
-                <Play className="w-2.5 h-2.5 fill-current" />
-                <span>开始</span>
-              </button>
-            )}
-
-            {(recState === 'recording' || recState === 'paused') && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleTogglePauseModalRecording}
-                  aria-label={recState === 'recording' ? '暂停录音' : '继续录音'}
-                  title={recState === 'recording' ? '暂停录音' : '继续录音'}
-                  className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors"
-                >
-                  {recState === 'recording' ? (
-                    <Pause className="w-3 h-3" />
-                  ) : (
-                    <Play className="w-3 h-3 ml-0.5 fill-current" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleStopModalRecording}
-                  aria-label="完成录音"
-                  title="完成录音"
-                  className="w-7 h-7 rounded-full bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center transition-colors"
-                >
-                  <Square className="w-2.5 h-2.5 fill-current" />
-                </button>
-              </>
-            )}
-
-            {recState === 'stopped' && (
-              <button
-                type="button"
-                onClick={() => setRecMinimized(false)}
-                className="h-7 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium transition-colors whitespace-nowrap"
-              >
-                去保存
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setRecMinimized(false)}
-              aria-label="展开弹窗"
-              title="展开录音导入弹窗"
-              className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition-colors"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleCloseImportModal}
-              aria-label="关闭录音导入"
-              title="关闭"
-              className="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
           </div>
         </div>
       )}

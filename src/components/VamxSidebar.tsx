@@ -417,9 +417,9 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 else goSection('media-assistant');
                 if (isMobileDrawer) setMobileOpen(false);
               }}
-              title="链接导入"
-              aria-label="链接导入"
-              className="w-full h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
+              title="YouTube / 链接导入"
+              aria-label="YouTube / 链接导入"
+              className="w-full h-8 rounded-lg flex items-center justify-center text-slate-600 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
             >
               <Link2 className="w-3.5 h-3.5 shrink-0" />
             </button>
@@ -468,10 +468,11 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 else goSection('media-assistant');
                 if (isMobileDrawer) setMobileOpen(false);
               }}
-              title="链接导入：导入在线音视频链接并自动整理"
-              className="h-8 text-slate-600 hover:bg-[#EEF4FF]/65 hover:text-[#2563EB] transition-colors flex items-center justify-center gap-1 text-[11.5px] font-medium"
+              title="YouTube / 在线链接导入：支持 YouTube、B站、抖音、X 等公开链接转写与评论分析"
+              aria-label="YouTube / 在线链接导入"
+              className="h-8 text-slate-700 hover:bg-[#EEF4FF] hover:text-[#2563EB] transition-colors flex items-center justify-center gap-1 text-[11.5px] font-medium"
             >
-              <Link2 className="w-3 h-3 shrink-0 opacity-75" />
+              <Link2 className="w-3 h-3 shrink-0 text-[#2563EB]/85" />
               <span>链接</span>
             </button>
 

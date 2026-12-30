@@ -57,6 +57,23 @@ export class MeetingAudioCaptureEngine {
   private callbacks: AudioCaptureCallbacks | null = null;
   private lowSignalFrames = 0;
 
+  hasReusableSystemAudio(): boolean {
+    return Boolean(this.sysStream?.getAudioTracks().some((t) => t.readyState === 'live'));
+  }
+
+  releaseSystemAudio() {
+    if (this.sysStream) {
+      this.sysStream.getTracks().forEach((t) => t.stop());
+      this.sysStream = null;
+    }
+    this.callbacks?.onStatusChange({
+      micPermission: this.micStream ? 'granted' : 'unknown',
+      systemAudioActive: false,
+      deviceLabel: this.micStream?.getAudioTracks()[0]?.label || '默认麦克风',
+      warning: undefined,
+    });
+  }
+
   async start(
     mode: AudioSourceMode,
     callbacks: AudioCaptureCallbacks,
@@ -68,7 +85,8 @@ export class MeetingAudioCaptureEngine {
     warning?: string;
     error?: string;
   }> {
-    this.stop();
+    const wantSystemPrecheck = mode === 'system' || mode === 'mic+system' || mode === 'auto';
+    this.stop({ keepSystemStream: wantSystemPrecheck });
     this.callbacks = callbacks;
     this.paused = false;
     this.chunks = [];
@@ -142,12 +160,18 @@ export class MeetingAudioCaptureEngine {
         }
       }
 
-      if (wantSystem && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
+      if (wantSystem && this.hasReusableSystemAudio()) {
+        systemAudioActive = true;
+      } else if (wantSystem && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
         try {
-          const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          const displayOptions = {
             video: true,
             audio: true,
-          });
+            systemAudio: 'include',
+            selfBrowserSurface: 'exclude',
+            surfaceSwitching: 'include',
+          } as DisplayMediaStreamOptions;
+          const displayStream = await navigator.mediaDevices.getDisplayMedia(displayOptions);
           // Never retain screen video when only recording audio: stop and detach all video tracks immediately
           displayStream.getVideoTracks().forEach((vt) => {
             vt.stop();
@@ -162,6 +186,7 @@ export class MeetingAudioCaptureEngine {
             this.sysStream = new MediaStream(sysAudioTracks);
             systemAudioActive = true;
             sysAudioTracks[0].addEventListener('ended', () => {
+              this.sysStream = null;
               this.callbacks?.onStatusChange({
                 micPermission: this.micStream ? 'granted' : 'unknown',
                 systemAudioActive: false,
@@ -172,7 +197,7 @@ export class MeetingAudioCaptureEngine {
           } else {
             warning = isDesktop
               ? '未检测到系统音频输入，请检查桌面端系统音频授权（仅采集声音，不录制屏幕画面）。'
-              : '所选标签页/窗口未包含音频轨，请在浏览器弹窗中勾选「共享音频」（仅采集声音，不录制画面）。';
+              : '所选标签页/窗口未包含音频轨，请在浏览器弹窗中勾选「同时分享系统音频」（仅采集声音，不录制画面）。';
           }
         } catch {
           if (!this.micStream) {
@@ -374,7 +399,7 @@ export class MeetingAudioCaptureEngine {
     });
   }
 
-  stop(): string | null {
+  stop(options?: { keepSystemStream?: boolean }): string | null {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -445,9 +470,11 @@ export class MeetingAudioCaptureEngine {
     this.dualTrackEnabled = false;
 
     this.micStream?.getTracks().forEach((t) => t.stop());
-    this.sysStream?.getTracks().forEach((t) => t.stop());
     this.micStream = null;
-    this.sysStream = null;
+    if (!options?.keepSystemStream) {
+      this.sysStream?.getTracks().forEach((t) => t.stop());
+      this.sysStream = null;
+    }
 
     if (this.ctx) {
       this.ctx.close().catch(() => {});

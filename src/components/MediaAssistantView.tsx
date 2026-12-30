@@ -34,11 +34,14 @@ import {
   RotateCw,
   Search,
   Send,
+  Share2,
   Sparkles,
+  Star,
   Strikethrough,
   Trash2,
   Undo2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
@@ -148,7 +151,16 @@ function formatDisplayTitle(item: MediaTranscriptItem): { title: string; rawFile
   return { title: name };
 }
 
-type SourceFilterKey = 'all' | 'meeting' | 'text-note' | 'local' | 'link' | 'comment';
+type SourceFilterKey =
+  | 'all'
+  | 'meeting'
+  | 'text-note'
+  | 'local'
+  | 'link'
+  | 'comment'
+  | 'shared-with-me'
+  | 'starred'
+  | 'shared-by-me';
 type StatusFilterKey =
   | 'all'
   | 'recording'
@@ -159,7 +171,19 @@ type StatusFilterKey =
   | 'saved'
   | 'pending';
 
-const SOURCE_FILTER_KEYS: SourceFilterKey[] = ['all', 'meeting', 'text-note', 'local', 'link', 'comment'];
+const PRIMARY_SOURCE_FILTER_KEYS: SourceFilterKey[] = [
+  'all',
+  'meeting',
+  'text-note',
+  'local',
+  'link',
+  'comment',
+];
+const RELATION_SOURCE_FILTER_KEYS: SourceFilterKey[] = [
+  'shared-with-me',
+  'starred',
+  'shared-by-me',
+];
 const SOURCE_FILTER_LABELS: Record<SourceFilterKey, string> = {
   all: '全部来源',
   meeting: '会议记录',
@@ -167,7 +191,33 @@ const SOURCE_FILTER_LABELS: Record<SourceFilterKey, string> = {
   local: '本地导入',
   link: '链接导入',
   comment: '下载评论',
+  'shared-with-me': '他人授权',
+  starred: '我的收藏',
+  'shared-by-me': '我分享的',
 };
+
+function renderSourceFilterIcon(key: SourceFilterKey) {
+  switch (key) {
+    case 'meeting':
+      return <Mic className="w-3.5 h-3.5" />;
+    case 'text-note':
+      return <FileText className="w-3.5 h-3.5" />;
+    case 'local':
+      return <Upload className="w-3.5 h-3.5" />;
+    case 'link':
+      return <Link2 className="w-3.5 h-3.5" />;
+    case 'comment':
+      return <MessageSquare className="w-3.5 h-3.5" />;
+    case 'shared-with-me':
+      return <Users className="w-3.5 h-3.5" />;
+    case 'starred':
+      return <Star className="w-3.5 h-3.5" />;
+    case 'shared-by-me':
+      return <Share2 className="w-3.5 h-3.5" />;
+    default:
+      return <LayoutGrid className="w-3.5 h-3.5" />;
+  }
+}
 
 const STATUS_FILTER_KEYS: StatusFilterKey[] = [
   'all',
@@ -188,6 +238,17 @@ const STATUS_FILTER_LABELS: Record<StatusFilterKey, string> = {
   'minutes-ready': '已生成纪要',
   saved: '已保存',
   pending: '待转写',
+};
+
+const STATUS_FILTER_DOTS: Record<StatusFilterKey, string> = {
+  all: 'bg-slate-300',
+  recording: 'bg-emerald-500',
+  paused: 'bg-amber-400',
+  transcribing: 'bg-[#2563EB]',
+  transcribed: 'bg-emerald-500',
+  'minutes-ready': 'bg-violet-500',
+  saved: 'bg-slate-400',
+  pending: 'bg-slate-300',
 };
 
 function formatListTimestamp(raw?: string): string {
@@ -462,6 +523,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
   const [showMoveSubmenu, setShowMoveSubmenu] = useState(false);
   const [showFolderAskPopover, setShowFolderAskPopover] = useState(false);
+  const [openFilterMenu, setOpenFilterMenu] = useState<'source' | 'status' | null>(null);
   const [rowMenuAnchor, setRowMenuAnchor] = useState<{
     top: number;
     bottom: number;
@@ -470,6 +532,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   } | null>(null);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
   const folderAskPopoverRef = useRef<HTMLDivElement | null>(null);
+  const filterBarRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
 
@@ -479,14 +542,24 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       if (folderAskPopoverRef.current && !folderAskPopoverRef.current.contains(target)) {
         setShowFolderAskPopover(false);
       }
+      if (filterBarRef.current && !filterBarRef.current.contains(target)) {
+        setOpenFilterMenu(null);
+      }
       if (!target.closest('[data-row-menu]')) {
         setOpenRowMenuKey(null);
         setShowMoveSubmenu(false);
         setRowMenuAnchor(null);
       }
     };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenFilterMenu(null);
+    };
     document.addEventListener('mousedown', onOutside);
-    return () => document.removeEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onEsc);
+    };
   }, []);
 
   useEffect(() => {
@@ -680,6 +753,41 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
     });
   }, [unifiedMeetingOnlyNotes, selectedFolderId, searchQuery]);
 
+  const noteById = useMemo(() => {
+    const map = new Map<string, MeetingNoteRecord>();
+    meetingNotes.forEach((n) => map.set(n.id, n));
+    return map;
+  }, [meetingNotes]);
+
+  const matchesNoteSource = (n: MeetingNoteRecord, key: SourceFilterKey): boolean => {
+    if (key === 'all') return true;
+    if (key === 'shared-with-me') return Boolean(n.sharedWithMe);
+    if (key === 'starred') return Boolean(n.starred);
+    if (key === 'shared-by-me') {
+      return Boolean(n.sharedMembers.length > 0 || (n.shareUrl && !n.shareRevoked));
+    }
+    return getNoteSourceCategory(n) === key;
+  };
+
+  const matchesMediaSource = (
+    it: MediaTranscriptItem,
+    key: SourceFilterKey
+  ): boolean => {
+    if (key === 'all') return true;
+    const linkedId = linkedNoteIds?.[it.id] || it.linkedNoteId;
+    const linkedNote = linkedId ? noteById.get(linkedId) : undefined;
+    if (key === 'shared-with-me') return Boolean(linkedNote?.sharedWithMe);
+    if (key === 'starred') return Boolean(linkedNote?.starred);
+    if (key === 'shared-by-me') {
+      return Boolean(
+        linkedNote &&
+          (linkedNote.sharedMembers.length > 0 ||
+            (linkedNote.shareUrl && !linkedNote.shareRevoked))
+      );
+    }
+    return getMediaSourceCategory(it, Boolean(linkedId)) === key;
+  };
+
   const sourceCounts = useMemo(() => {
     const counts: Record<SourceFilterKey, number> = {
       all: 0,
@@ -688,22 +796,28 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       local: 0,
       link: 0,
       comment: 0,
+      'shared-with-me': 0,
+      starred: 0,
+      'shared-by-me': 0,
     };
+    const allKeys: SourceFilterKey[] = [
+      ...PRIMARY_SOURCE_FILTER_KEYS,
+      ...RELATION_SOURCE_FILTER_KEYS,
+    ];
     folderAndSearchItems.forEach((it) => {
       if (statusFilter !== 'all' && getMediaAiStatus(it).key !== statusFilter) return;
-      const isLinked = Boolean(linkedNoteIds?.[it.id] || it.linkedNoteId);
-      const cat = getMediaSourceCategory(it, isLinked);
-      counts[cat] += 1;
-      counts.all += 1;
+      allKeys.forEach((key) => {
+        if (matchesMediaSource(it, key)) counts[key] += 1;
+      });
     });
     folderAndSearchNotes.forEach((n) => {
       if (statusFilter !== 'all' && getNoteAiStatus(n).key !== statusFilter) return;
-      const cat = getNoteSourceCategory(n);
-      counts[cat] += 1;
-      counts.all += 1;
+      allKeys.forEach((key) => {
+        if (matchesNoteSource(n, key)) counts[key] += 1;
+      });
     });
     return counts;
-  }, [folderAndSearchItems, folderAndSearchNotes, linkedNoteIds, statusFilter]);
+  }, [folderAndSearchItems, folderAndSearchNotes, linkedNoteIds, noteById, statusFilter]);
 
   const statusCounts = useMemo(() => {
     const counts: Record<StatusFilterKey, number> = {
@@ -717,37 +831,33 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
       pending: 0,
     };
     folderAndSearchItems.forEach((it) => {
-      const isLinked = Boolean(linkedNoteIds?.[it.id] || it.linkedNoteId);
-      if (sourceFilter !== 'all' && getMediaSourceCategory(it, isLinked) !== sourceFilter) return;
+      if (!matchesMediaSource(it, sourceFilter)) return;
       const st = getMediaAiStatus(it).key;
       counts[st] += 1;
       counts.all += 1;
     });
     folderAndSearchNotes.forEach((n) => {
-      if (sourceFilter !== 'all' && getNoteSourceCategory(n) !== sourceFilter) return;
+      if (!matchesNoteSource(n, sourceFilter)) return;
       const st = getNoteAiStatus(n).key;
       counts[st] += 1;
       counts.all += 1;
     });
     return counts;
-  }, [folderAndSearchItems, folderAndSearchNotes, linkedNoteIds, sourceFilter]);
+  }, [folderAndSearchItems, folderAndSearchNotes, linkedNoteIds, noteById, sourceFilter]);
 
   const filteredItems = useMemo(() => {
     return folderAndSearchItems.filter((it) => {
-      const isLinked = Boolean(linkedNoteIds?.[it.id] || it.linkedNoteId);
-      if (sourceFilter !== 'all' && getMediaSourceCategory(it, isLinked) !== sourceFilter) {
-        return false;
-      }
+      if (!matchesMediaSource(it, sourceFilter)) return false;
       if (statusFilter !== 'all' && getMediaAiStatus(it).key !== statusFilter) {
         return false;
       }
       return true;
     });
-  }, [folderAndSearchItems, linkedNoteIds, sourceFilter, statusFilter]);
+  }, [folderAndSearchItems, linkedNoteIds, noteById, sourceFilter, statusFilter]);
 
   const filteredMeetingOnlyNotes = useMemo(() => {
     return folderAndSearchNotes.filter((n) => {
-      if (sourceFilter !== 'all' && getNoteSourceCategory(n) !== sourceFilter) return false;
+      if (!matchesNoteSource(n, sourceFilter)) return false;
       if (statusFilter !== 'all' && getNoteAiStatus(n).key !== statusFilter) return false;
       return true;
     });
@@ -1497,51 +1607,279 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="relative shrink-0">
-                  <select
-                    value={sourceFilter}
-                    onChange={(e) => setSourceFilter(e.target.value as SourceFilterKey)}
-                    aria-label="筛选来源"
-                    className="appearance-none h-9 pl-3 pr-8 text-xs font-medium bg-white border border-slate-200/90 rounded-lg text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
-                  >
-                    {SOURCE_FILTER_KEYS.map((key) => (
-                      <option key={key} value={key}>
-                        {key === 'all'
-                          ? `${SOURCE_FILTER_LABELS[key]} (${sourceCounts.all})`
-                          : `${SOURCE_FILTER_LABELS[key]} (${sourceCounts[key]})`}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <div ref={filterBarRef} className="flex items-center gap-2 shrink-0">
+                  {/* Custom Source Filter Dropdown */}
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenFilterMenu((prev) => (prev === 'source' ? null : 'source'))
+                      }
+                      aria-label="筛选来源"
+                      aria-haspopup="listbox"
+                      aria-expanded={openFilterMenu === 'source'}
+                      className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap border transition-all ${
+                        openFilterMenu === 'source'
+                          ? 'bg-white border-[#2563EB] text-slate-900 ring-2 ring-[#2563EB]/12'
+                          : sourceFilter !== 'all'
+                          ? 'bg-[#EEF4FF] border-blue-200/90 text-[#1D4ED8] hover:bg-blue-100/70'
+                          : 'bg-white border-slate-200/90 text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <span
+                        className={`shrink-0 ${
+                          sourceFilter === 'starred'
+                            ? 'text-amber-500'
+                            : sourceFilter !== 'all'
+                            ? 'text-[#2563EB]'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {renderSourceFilterIcon(sourceFilter)}
+                      </span>
+                      <span>{SOURCE_FILTER_LABELS[sourceFilter]}</span>
+                      <span
+                        className={`text-[11px] font-mono tabular-nums ${
+                          sourceFilter !== 'all' ? 'text-[#2563EB]/75' : 'text-slate-400'
+                        }`}
+                      >
+                        {sourceCounts[sourceFilter]}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 ml-0.5 transition-transform duration-150 ${
+                          openFilterMenu === 'source' ? 'rotate-180 text-[#2563EB]' : 'text-slate-400'
+                        }`}
+                      />
+                    </button>
+
+                    {openFilterMenu === 'source' && (
+                      <div
+                        role="listbox"
+                        aria-label="按来源筛选"
+                        className="absolute left-0 top-10.5 min-w-[208px] rounded-xl bg-white border border-slate-200/90 shadow-[0_14px_38px_-10px_rgba(15,23,42,0.16),0_2px_8px_rgba(15,23,42,0.05)] p-1.5 z-40"
+                      >
+                        <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-slate-400">
+                          按来源筛选
+                        </div>
+                        {PRIMARY_SOURCE_FILTER_KEYS.map((key) => {
+                          const count = sourceCounts[key];
+                          const isSelected = sourceFilter === key;
+                          const isMuted = key !== 'all' && count === 0 && !isSelected;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => {
+                                setSourceFilter(key);
+                                setOpenFilterMenu(null);
+                              }}
+                              className={`w-full px-2.5 py-2 rounded-lg text-left text-[12.5px] flex items-center justify-between gap-3 transition-colors ${
+                                isSelected
+                                  ? 'bg-[#EEF4FF] text-[#1D4ED8] font-medium'
+                                  : isMuted
+                                  ? 'text-slate-400 hover:bg-slate-50 hover:text-slate-600'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span className={isSelected ? 'text-[#2563EB]' : 'text-slate-400'}>
+                                  {renderSourceFilterIcon(key)}
+                                </span>
+                                <span className="truncate">{SOURCE_FILTER_LABELS[key]}</span>
+                              </span>
+                              <span className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`text-[11px] font-mono tabular-nums ${
+                                    isSelected ? 'text-[#2563EB]/80' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {count}
+                                </span>
+                                <Check
+                                  className={`w-3.5 h-3.5 text-[#2563EB] ${
+                                    isSelected ? 'opacity-100' : 'opacity-0'
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                        <div className="my-1.5 border-t border-slate-100" />
+
+                        <div className="px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-slate-400">
+                          权限与收藏
+                        </div>
+                        {RELATION_SOURCE_FILTER_KEYS.map((key) => {
+                          const count = sourceCounts[key];
+                          const isSelected = sourceFilter === key;
+                          const isMuted = count === 0 && !isSelected;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => {
+                                setSourceFilter(key);
+                                setOpenFilterMenu(null);
+                              }}
+                              className={`w-full px-2.5 py-2 rounded-lg text-left text-[12.5px] flex items-center justify-between gap-3 transition-colors ${
+                                isSelected
+                                  ? 'bg-[#EEF4FF] text-[#1D4ED8] font-medium'
+                                  : isMuted
+                                  ? 'text-slate-400 hover:bg-slate-50 hover:text-slate-600'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={
+                                    key === 'starred' && !isMuted
+                                      ? 'text-amber-500'
+                                      : isSelected
+                                      ? 'text-[#2563EB]'
+                                      : 'text-slate-400'
+                                  }
+                                >
+                                  {renderSourceFilterIcon(key)}
+                                </span>
+                                <span className="truncate">{SOURCE_FILTER_LABELS[key]}</span>
+                              </span>
+                              <span className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`text-[11px] font-mono tabular-nums ${
+                                    isSelected ? 'text-[#2563EB]/80' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {count}
+                                </span>
+                                <Check
+                                  className={`w-3.5 h-3.5 text-[#2563EB] ${
+                                    isSelected ? 'opacity-100' : 'opacity-0'
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Custom Status Filter Dropdown */}
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenFilterMenu((prev) => (prev === 'status' ? null : 'status'))
+                      }
+                      aria-label="筛选状态"
+                      aria-haspopup="listbox"
+                      aria-expanded={openFilterMenu === 'status'}
+                      className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap border transition-all ${
+                        openFilterMenu === 'status'
+                          ? 'bg-white border-[#2563EB] text-slate-900 ring-2 ring-[#2563EB]/12'
+                          : statusFilter !== 'all'
+                          ? 'bg-[#EEF4FF] border-blue-200/90 text-[#1D4ED8] hover:bg-blue-100/70'
+                          : 'bg-white border-slate-200/90 text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_FILTER_DOTS[statusFilter]}`}
+                      />
+                      <span>{STATUS_FILTER_LABELS[statusFilter]}</span>
+                      <span
+                        className={`text-[11px] font-mono tabular-nums ${
+                          statusFilter !== 'all' ? 'text-[#2563EB]/75' : 'text-slate-400'
+                        }`}
+                      >
+                        {statusCounts[statusFilter]}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 ml-0.5 transition-transform duration-150 ${
+                          openFilterMenu === 'status' ? 'rotate-180 text-[#2563EB]' : 'text-slate-400'
+                        }`}
+                      />
+                    </button>
+
+                    {openFilterMenu === 'status' && (
+                      <div
+                        role="listbox"
+                        aria-label="按状态筛选"
+                        className="absolute left-0 top-10.5 min-w-[196px] rounded-xl bg-white border border-slate-200/90 shadow-[0_14px_38px_-10px_rgba(15,23,42,0.16),0_2px_8px_rgba(15,23,42,0.05)] p-1.5 z-40"
+                      >
+                        <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-slate-400">
+                          按状态筛选
+                        </div>
+                        {STATUS_FILTER_KEYS.map((key) => {
+                          const count = statusCounts[key];
+                          const isSelected = statusFilter === key;
+                          const isMuted = key !== 'all' && count === 0 && !isSelected;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={() => {
+                                setStatusFilter(key);
+                                setOpenFilterMenu(null);
+                              }}
+                              className={`w-full px-2.5 py-2 rounded-lg text-left text-[12.5px] flex items-center justify-between gap-3 transition-colors ${
+                                isSelected
+                                  ? 'bg-[#EEF4FF] text-[#1D4ED8] font-medium'
+                                  : isMuted
+                                  ? 'text-slate-400 hover:bg-slate-50 hover:text-slate-600'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    isMuted ? 'bg-slate-200' : STATUS_FILTER_DOTS[key]
+                                  }`}
+                                />
+                                <span className="truncate">{STATUS_FILTER_LABELS[key]}</span>
+                              </span>
+                              <span className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`text-[11px] font-mono tabular-nums ${
+                                    isSelected ? 'text-[#2563EB]/80' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {count}
+                                </span>
+                                <Check
+                                  className={`w-3.5 h-3.5 text-[#2563EB] ${
+                                    isSelected ? 'opacity-100' : 'opacity-0'
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {(searchQuery.trim() || sourceFilter !== 'all' || statusFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSourceFilter('all');
+                        setStatusFilter('all');
+                        setOpenFilterMenu(null);
+                      }}
+                      className="h-9 px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF]/70 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      重置
+                    </button>
+                  )}
                 </div>
-                <div className="relative shrink-0">
-                  <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as StatusFilterKey)}
-                    aria-label="筛选状态"
-                    className="appearance-none h-9 pl-3 pr-8 text-xs font-medium bg-white border border-slate-200/90 rounded-lg text-slate-700 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
-                  >
-                    {STATUS_FILTER_KEYS.map((key) => (
-                      <option key={key} value={key}>
-                        {`${STATUS_FILTER_LABELS[key]} (${statusCounts[key]})`}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-                {(searchQuery.trim() || sourceFilter !== 'all' || statusFilter !== 'all') && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setSourceFilter('all');
-                      setStatusFilter('all');
-                    }}
-                    className="h-9 px-2.5 rounded-lg text-xs text-slate-500 hover:text-[#2563EB] hover:bg-blue-50/60 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    重置
-                  </button>
-                )}
               </div>
 
               <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">

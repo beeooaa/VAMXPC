@@ -148,6 +148,44 @@ export const GlobalSelectEnhancer: React.FC = () => {
 
   // Capture pointer & keyboard interactions on every native <select> across the app
   useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (menuRef.current && menuRef.current.contains(target)) {
+        return;
+      }
+      const select = target.closest('select') as HTMLSelectElement | null;
+      if (
+        select &&
+        !select.disabled &&
+        !select.multiple &&
+        select.size <= 1 &&
+        !select.hasAttribute('data-native-select')
+      ) {
+        e.preventDefault();
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (menuRef.current && menuRef.current.contains(target)) {
+        return;
+      }
+      const select = target.closest('select') as HTMLSelectElement | null;
+      if (
+        select &&
+        !select.disabled &&
+        !select.multiple &&
+        select.size <= 1 &&
+        !select.hasAttribute('data-native-select')
+      ) {
+        e.preventDefault();
+        openForSelect(select);
+      }
+    };
+
     const onMouseDown = (e: MouseEvent) => {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement | null;
@@ -253,13 +291,17 @@ export const GlobalSelectEnhancer: React.FC = () => {
       closeMenu(false);
     };
 
+    document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('mousedown', onMouseDown, true);
+    document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', onScrollOrResize, true);
     window.addEventListener('scroll', onScrollOrResize, true);
 
     return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('mousedown', onMouseDown, true);
+      document.removeEventListener('click', onClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('resize', onScrollOrResize, true);
       window.removeEventListener('scroll', onScrollOrResize, true);
@@ -321,7 +363,7 @@ export const GlobalSelectEnhancer: React.FC = () => {
       role="listbox"
       data-vamx-select-menu
       style={menuStyle}
-      className="projection-scroll overflow-y-auto rounded-xl bg-white/98 backdrop-blur-md border border-slate-200/90 shadow-[0_12px_36px_rgba(15,23,42,0.12),0_2px_8px_rgba(15,23,42,0.05)] p-1.5 select-none"
+      className="projection-scroll overflow-y-auto rounded-xl bg-white border border-slate-200/90 shadow-[0_14px_38px_-10px_rgba(15,23,42,0.16),0_2px_8px_rgba(15,23,42,0.05)] p-1.5 select-none"
     >
       {openState.entries.map((entry, idx) => {
         if (entry.kind === 'group') {

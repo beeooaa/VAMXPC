@@ -1878,9 +1878,9 @@ function VamxAppContent() {
     speechRecRef.current = null;
     lastSpeechLangRef.current = null;
     setInterimText('');
-    const blobUrl = meetingAudioCapture.stop();
+    const blobUrl = meetingAudioCapture.stop({ keepSystemStream: true });
     setAudioWarning(undefined);
-    setSystemAudioActive(false);
+    setSystemAudioActive(meetingAudioCapture.hasReusableSystemAudio());
 
     if (rid) {
       const target = meetingNotesRef.current.find((n) => n.id === rid);

@@ -73,9 +73,11 @@ import {
 } from '../../types/meetingNotes';
 import { InterpretationRoom, MediaFolder } from '../../types/vamx';
 import {
+  detectDesktopRuntime,
   formatClockMMSS,
   formatNowFull,
   formatNowHHMM,
+  meetingAudioCapture,
 } from '../../utils/meetingAudioCapture';
 import {
   approveSpeakerRequestInRoom,
@@ -346,6 +348,30 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         Boolean(note.localAudioUrl || note.originalAudioUrl || note.interpretedAudioUrl || note.durationSec > 0)
     );
   }, [note.id, isPureTextNote]);
+
+  // Pre-share guide modal for web system audio capture (Tencent Meeting / Zoom / Feishu)
+  const [showSysAudioGuide, setShowSysAudioGuide] = useState(false);
+  const [pendingStartMode, setPendingStartMode] = useState<typeof note.audioSourceMode | null>(null);
+  const [skipSysAudioGuide, setSkipSysAudioGuide] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('vamx_skip_sys_audio_guide') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleRequestStartRecording = (targetMode: typeof note.audioSourceMode) => {
+    const needsSystem =
+      targetMode === 'mic+system' || targetMode === 'system' || targetMode === 'auto';
+    const isWeb = detectDesktopRuntime() === 'web';
+    const alreadyAuthorized = meetingAudioCapture.hasReusableSystemAudio();
+    if (needsSystem && isWeb && !alreadyAuthorized && !skipSysAudioGuide) {
+      setPendingStartMode(targetMode);
+      setShowSysAudioGuide(true);
+      return;
+    }
+    void onStartRecording(note.id, targetMode);
+  };
 
   // Collapsible inline audio player with timestamp seeking
   const [showAudioPlayer, setShowAudioPlayer] = useState(
@@ -3419,7 +3445,7 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
               {!isRecording && !isPaused ? (
                 <button
                   type="button"
-                  onClick={() => void onStartRecording(note.id, note.audioSourceMode)}
+                  onClick={() => handleRequestStartRecording(note.audioSourceMode)}
                   className={`h-6 px-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium inline-flex items-center gap-1 transition-all ${hl === 'start' ? 'ring-2 ring-[#2563EB] ring-offset-2 shadow-[0_0_0_6px_rgba(37,99,235,0.14)] animate-pulse' : ''}`}
                 >
                   <Mic className="w-3 h-3 text-emerald-300" />
@@ -3612,12 +3638,44 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         </div>
 
         {/* Status / Warning Banners (only shown when active; hidden in pure text mode) */}
-        {!isPureTextNote && (audioWarning || uploadStatus || showTroubleshoot || systemAudioActive) && (
+        {!isPureTextNote && (
+          audioWarning ||
+          uploadStatus ||
+          showTroubleshoot ||
+          systemAudioActive ||
+          (isRecording && note.audioSourceMode === 'mic' && !systemAudioActive)
+        ) && (
           <div className="space-y-2 text-xs">
             {systemAudioActive && !audioWarning && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF4FF] text-[#2563EB] text-[11px]">
-                <Monitor className="w-3 h-3" />
-                正在同步采集系统共享音频
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EEF4FF] text-[#2563EB] text-[11px]">
+                <Monitor className="w-3 h-3 shrink-0" />
+                <span>
+                  {isRecording || isPaused
+                    ? '正在同步采集系统共享音频'
+                    : '已保留系统音频共享，下次开会点「开始」免弹窗直接复用'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => meetingAudioCapture.releaseSystemAudio()}
+                  className="text-[11px] font-medium text-[#1D4ED8]/80 hover:text-[#1D4ED8] underline underline-offset-2 ml-0.5"
+                >
+                  停止共享
+                </button>
+              </div>
+            )}
+            {isRecording && note.audioSourceMode === 'mic' && !systemAudioActive && !audioWarning && (
+              <div className="px-3.5 py-2 rounded-xl bg-amber-50/90 border border-amber-200/80 text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>当前仅录麦克风。如正在使用腾讯会议、Zoom 或飞书会议，请开启系统音频以录制对方声音。</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleRequestStartRecording('mic+system')}
+                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-amber-100/70 border border-amber-300/90 text-[11px] font-semibold text-amber-900 whitespace-nowrap transition-colors"
+                >
+                  开启系统音频
+                </button>
               </div>
             )}
             {audioWarning && (
@@ -5980,6 +6038,121 @@ export const MeetingDetailView: React.FC<MeetingDetailViewProps> = ({
         onChangeMode={(m) => setSubtitleOverlayMode(m)}
         onClose={() => setSubtitleOverlayMode(null)}
       />
+      )}
+      {/* Pre-share guide modal for web system audio capture */}
+      {showSysAudioGuide && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowSysAudioGuide(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[440px] bg-white rounded-2xl border border-slate-200/90 shadow-[0_24px_64px_-16px_rgba(15,23,42,0.28)] overflow-hidden"
+          >
+            <div className="px-6 pt-5 pb-4 border-b border-slate-100 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#EEF4FF] text-[#2563EB] flex items-center justify-center shrink-0">
+                  <Monitor className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-[15px] font-semibold text-slate-900 leading-tight">
+                    开启系统音频以录制线上会议
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                    腾讯会议 / Zoom / 飞书会议等需采集系统声音，否则只能录到自己的声音。
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSysAudioGuide(false)}
+                aria-label="关闭提示"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-6 py-4 space-y-3 text-xs text-slate-600 leading-relaxed">
+              <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3.5 space-y-2">
+                <div className="flex items-start gap-2">
+                  <span className="w-4 h-4 rounded-full bg-[#2563EB] text-white text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                    1
+                  </span>
+                  <span>
+                    在接下来的浏览器弹窗中，选择 <strong className="text-slate-900">「整个屏幕」</strong>（推荐用于腾讯会议桌面端）或 <strong className="text-slate-900">「会议标签页」</strong>。
+                  </span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <span className="w-4 h-4 rounded-full bg-[#2563EB] text-white text-[10px] font-semibold flex items-center justify-center shrink-0 mt-0.5">
+                    2
+                  </span>
+                  <span>
+                    确保打开 <strong className="text-slate-900">「同时分享系统音频」</strong> 开关，然后点击「分享」。
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[11.5px] text-slate-500">
+                仅采集声音，不会录制屏幕画面。授权一次后，本标签页内连续开会可自动复用，无需每次重复弹窗。
+              </p>
+
+              <label className="inline-flex items-center gap-2 text-[11.5px] text-slate-500 cursor-pointer select-none pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={skipSysAudioGuide}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setSkipSysAudioGuide(checked);
+                    try {
+                      if (checked) {
+                        window.localStorage.setItem('vamx_skip_sys_audio_guide', '1');
+                      } else {
+                        window.localStorage.removeItem('vamx_skip_sys_audio_guide');
+                      }
+                    } catch {
+                      // ignore storage error
+                    }
+                  }}
+                  className="rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <span>下次不再提示</span>
+              </label>
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-slate-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSysAudioGuide(false);
+                  if (isRecording && note.audioSourceMode === 'mic') return;
+                  onUpdateNote(note.id, (prev) => ({
+                    ...prev,
+                    audioSourceMode: 'mic',
+                    updatedAt: Date.now(),
+                  }));
+                  void onStartRecording(note.id, 'mic');
+                }}
+                className="h-9 px-3.5 text-xs font-medium text-slate-600 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+              >
+                仅录麦克风
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const modeToStart = pendingStartMode || note.audioSourceMode;
+                  setShowSysAudioGuide(false);
+                  void onStartRecording(note.id, modeToStart);
+                }}
+                className="h-9 px-4 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors shadow-2xs whitespace-nowrap"
+              >
+                继续并开启系统音频
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

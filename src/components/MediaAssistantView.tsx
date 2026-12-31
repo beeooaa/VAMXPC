@@ -45,6 +45,7 @@ import {
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { UiLocale } from '../i18n/translations';
 import { INITIAL_MEETING_TEMPLATES } from '../data/meetingNotesSpec';
 import { MeetingNoteRecord, MeetingTemplateItem } from '../types/meetingNotes';
 import { MediaFolder, MediaTranscriptItem } from '../types/vamx';
@@ -184,16 +185,40 @@ const RELATION_SOURCE_FILTER_KEYS: SourceFilterKey[] = [
   'starred',
   'shared-by-me',
 ];
-const SOURCE_FILTER_LABELS: Record<SourceFilterKey, string> = {
-  all: '全部来源',
-  meeting: '会议记录',
-  'text-note': '文字笔记',
-  local: '本地导入',
-  link: '链接导入',
-  comment: '下载评论',
-  'shared-with-me': '他人授权',
-  starred: '我的收藏',
-  'shared-by-me': '我分享的',
+const SOURCE_FILTER_LABELS_BY_LOCALE: Record<UiLocale, Record<SourceFilterKey, string>> = {
+  zh: {
+    all: '全部来源',
+    meeting: '会议记录',
+    'text-note': '文字笔记',
+    local: '本地导入',
+    link: '链接导入',
+    comment: '下载评论',
+    'shared-with-me': '他人授权',
+    starred: '我的收藏',
+    'shared-by-me': '我分享的',
+  },
+  en: {
+    all: 'All Sources',
+    meeting: 'Meetings',
+    'text-note': 'Text Notes',
+    local: 'Local Import',
+    link: 'Link Import',
+    comment: 'Comments',
+    'shared-with-me': 'Shared with me',
+    starred: 'Starred',
+    'shared-by-me': 'Shared by me',
+  },
+  vi: {
+    all: 'Tất cả nguồn',
+    meeting: 'Cuộc họp',
+    'text-note': 'Ghi chú văn bản',
+    local: 'Tải lên cục bộ',
+    link: 'Nhập liên kết',
+    comment: 'Bình luận',
+    'shared-with-me': 'Được chia sẻ',
+    starred: 'Đã gắn sao',
+    'shared-by-me': 'Tôi đã chia sẻ',
+  },
 };
 
 function renderSourceFilterIcon(key: SourceFilterKey) {
@@ -229,15 +254,398 @@ const STATUS_FILTER_KEYS: StatusFilterKey[] = [
   'saved',
   'pending',
 ];
-const STATUS_FILTER_LABELS: Record<StatusFilterKey, string> = {
-  all: '全部状态',
-  recording: '录音中',
-  paused: '已暂停',
-  transcribing: '转写中',
-  transcribed: '已转写',
-  'minutes-ready': '已生成纪要',
-  saved: '已保存',
-  pending: '待转写',
+const STATUS_FILTER_LABELS_BY_LOCALE: Record<UiLocale, Record<StatusFilterKey, string>> = {
+  zh: {
+    all: '全部状态',
+    recording: '录音中',
+    paused: '已暂停',
+    transcribing: '转写中',
+    transcribed: '已转写',
+    'minutes-ready': '已生成纪要',
+    saved: '已保存',
+    pending: '待转写',
+  },
+  en: {
+    all: 'All Statuses',
+    recording: 'Recording',
+    paused: 'Paused',
+    transcribing: 'Transcribing',
+    transcribed: 'Transcribed',
+    'minutes-ready': 'Minutes Ready',
+    saved: 'Saved',
+    pending: 'Pending',
+  },
+  vi: {
+    all: 'Tất cả trạng thái',
+    recording: 'Đang ghi âm',
+    paused: 'Đã tạm dừng',
+    transcribing: 'Đang chép lời',
+    transcribed: 'Đã chép lời',
+    'minutes-ready': 'Đã tạo biên bản',
+    saved: 'Đã lưu',
+    pending: 'Chờ chép lời',
+  },
+};
+
+const LIST_I18N: Record<
+  UiLocale,
+  {
+    allFiles: string;
+    backToAllFiles: string;
+    recordsUnit: string;
+    totalPrefix: string;
+    addDesc: string;
+    editDescTitle: string;
+    addDescTitle: string;
+    folderDescPlaceholder: string;
+    save: string;
+    cancel: string;
+    importLink: string;
+    importLinkTitle: string;
+    importFile: string;
+    importFileTitle: string;
+    quickLinkPlaceholder: string;
+    quickLinkAria: string;
+    detectedPlatform: (p: string) => string;
+    clearLink: string;
+    extractComments: string;
+    parseImport: string;
+    pasteLink: string;
+    selectedPrefix: string;
+    selectedSuffix: string;
+    selectAllPage: (n: number) => string;
+    moveToFolder: string;
+    moveToTrash: string;
+    deleteLabel: string;
+    searchPlaceholder: string;
+    clearSearch: string;
+    filterSourceAria: string;
+    filterBySource: string;
+    permissionsAndStarred: string;
+    filterStatusAria: string;
+    filterByStatus: string;
+    reset: string;
+    summarizeFollowUps: string;
+    summarizeFollowUpsPrompt: string;
+    askFolder: string;
+    askFolderPlaceholder: (name: string) => string;
+    sendQuestionAria: string;
+    quickPrompts: string;
+    promptSummarizeLabel: string;
+    promptSummarizeBody: (name: string) => string;
+    promptFollowUpsLabel: string;
+    promptFollowUpsBody: (name: string) => string;
+    promptDecisionsLabel: string;
+    promptDecisionsBody: (name: string) => string;
+    refreshList: string;
+    noMatchesTitle: string;
+    noMatchesInFilterAndQuery: (cond: string, q: string) => string;
+    noMatchesQuery: (q: string) => string;
+    noMatchesFilter: (cond: string) => string;
+    otherRecordsInFolder: (n: number) => string;
+    resetFilters: string;
+    viewInAllFiles: string;
+    emptyFolderTitle: string;
+    emptyFolderDesc: string;
+    browseAllFiles: string;
+    openDetail: string;
+    askInVamx: string;
+    rename: string;
+    uncategorized: string;
+    selectItemAria: (title: string) => string;
+    selectAllPageAria: string;
+    clickToViewDetail: string;
+    abnormalDurationTitle: string;
+    commentCountLabel: (n: number) => string;
+    commentSample: string;
+    colName: string;
+    colSource: string;
+    colStatus: string;
+    colCreatedAt: string;
+    colActions: string;
+    paginationSummary: (total: number, start: number, end: number) => string;
+    perPageAria: string;
+    perPageOption: (n: number) => string;
+    prevPage: string;
+    nextPage: string;
+    srcComment: string;
+    srcLink: string;
+    srcPc: string;
+    srcAudioImport: string;
+    srcLocal: string;
+    srcApp: string;
+    srcHardware: string;
+    srcArchive: string;
+    srcTextNote: string;
+  }
+> = {
+  zh: {
+    allFiles: '全部文件',
+    backToAllFiles: '返回全部文件',
+    recordsUnit: '条记录',
+    totalPrefix: '共',
+    addDesc: '添加描述',
+    editDescTitle: '点击编辑描述',
+    addDescTitle: '点击添加文件夹描述',
+    folderDescPlaceholder: '一句话说明文件夹用途...',
+    save: '保存',
+    cancel: '取消',
+    importLink: '链接导入',
+    importLinkTitle: '导入 YouTube / B站 / 抖音 / X 公开链接',
+    importFile: '导入文件',
+    importFileTitle: '上传音视频文件，自动转写总结',
+    quickLinkPlaceholder: '粘贴 YouTube、B站、抖音、X 或播客链接，回车一键导入转写与摘要...',
+    quickLinkAria: '快速粘贴音视频链接',
+    detectedPlatform: (p) => `已识别 ${p}`,
+    clearLink: '清空链接',
+    extractComments: '提取评论',
+    parseImport: '解析导入',
+    pasteLink: '粘贴链接',
+    selectedPrefix: '已选择',
+    selectedSuffix: '项记录',
+    selectAllPage: (n) => `全选本页 (${n})`,
+    moveToFolder: '移动到文件夹',
+    moveToTrash: '移入回收站',
+    deleteLabel: '删除',
+    searchPlaceholder: '搜索文件名称、转写内容、会议纪要...',
+    clearSearch: '清空搜索',
+    filterSourceAria: '筛选来源',
+    filterBySource: '按来源筛选',
+    permissionsAndStarred: '权限与收藏',
+    filterStatusAria: '筛选状态',
+    filterByStatus: '按状态筛选',
+    reset: '重置',
+    summarizeFollowUps: '汇总待跟进事项',
+    summarizeFollowUpsPrompt: '请跨全部文件汇总近期会议中所有未完成的待跟进事项、负责人和截止时间。',
+    askFolder: '提问该文件夹',
+    askFolderPlaceholder: (name) => `向「${name}」提问...`,
+    sendQuestionAria: '发送提问',
+    quickPrompts: '快捷提问',
+    promptSummarizeLabel: '总结该文件夹',
+    promptSummarizeBody: (name) => `请总结文件夹「${name}」中所有记录的核心内容、关键结论与进展变化。`,
+    promptFollowUpsLabel: '列出待跟进事项',
+    promptFollowUpsBody: (name) => `请汇总文件夹「${name}」中所有未完成的待跟进事项，并注明来源与负责人。`,
+    promptDecisionsLabel: '提炼关键结论',
+    promptDecisionsBody: (name) => `请按时间顺序提炼文件夹「${name}」中的重要决策与最新确认结论。`,
+    refreshList: '刷新列表',
+    noMatchesTitle: '未找到匹配的记录',
+    noMatchesInFilterAndQuery: (cond, q) => `在「${cond}」下没有符合「${q}」的记录`,
+    noMatchesQuery: (q) => `没有符合「${q}」的记录`,
+    noMatchesFilter: (cond) => `当前「${cond}」筛选下暂无记录`,
+    otherRecordsInFolder: (n) => `（该文件夹内共有 ${n} 条其他记录）`,
+    resetFilters: '重置筛选条件',
+    viewInAllFiles: '在全部文件中查看',
+    emptyFolderTitle: '当前文件夹暂无记录',
+    emptyFolderDesc: '导入音视频、新建会议记录，或从其他记录的「···」移动到这里后即可直接整理与提问。',
+    browseAllFiles: '浏览全部文件',
+    openDetail: '打开详情',
+    askInVamx: '在 Ask VAMX 提问',
+    rename: '重命名',
+    uncategorized: '未归类',
+    selectItemAria: (title) => `选择 ${title}`,
+    selectAllPageAria: '全选当前页',
+    clickToViewDetail: '点击查看记录详情与 AI 处理结果。',
+    abnormalDurationTitle: '时长可能异常，请确认原音频',
+    commentCountLabel: (n) => `${n} 条精选评论`,
+    commentSample: '评论样本',
+    colName: '名称',
+    colSource: '来源',
+    colStatus: '状态',
+    colCreatedAt: '创建时间',
+    colActions: '操作',
+    paginationSummary: (total, start, end) => `共 ${total} 条，当前第 ${start}–${end} 条`,
+    perPageAria: '每页显示条数',
+    perPageOption: (n) => `${n} 条/页`,
+    prevPage: '上一页',
+    nextPage: '下一页',
+    srcComment: '下载评论',
+    srcLink: '链接导入',
+    srcPc: 'PC记录',
+    srcAudioImport: '录音导入',
+    srcLocal: '本地导入',
+    srcApp: 'APP录音',
+    srcHardware: '硬件录音',
+    srcArchive: '同传归档',
+    srcTextNote: '文字笔记',
+  },
+  en: {
+    allFiles: 'All Files',
+    backToAllFiles: 'Back to All Files',
+    recordsUnit: 'records',
+    totalPrefix: 'Total',
+    addDesc: 'Add description',
+    editDescTitle: 'Click to edit description',
+    addDescTitle: 'Click to add folder description',
+    folderDescPlaceholder: 'Brief note on what belongs in this folder...',
+    save: 'Save',
+    cancel: 'Cancel',
+    importLink: 'Import Link',
+    importLinkTitle: 'Import public YouTube / Bilibili / Douyin / X links',
+    importFile: 'Import File',
+    importFileTitle: 'Upload audio or video for transcription & summary',
+    quickLinkPlaceholder: 'Paste a YouTube, Bilibili, Douyin, X, or podcast link and press Enter...',
+    quickLinkAria: 'Quick paste media link',
+    detectedPlatform: (p) => `Detected ${p}`,
+    clearLink: 'Clear link',
+    extractComments: 'Extract Comments',
+    parseImport: 'Import',
+    pasteLink: 'Paste Link',
+    selectedPrefix: 'Selected',
+    selectedSuffix: 'items',
+    selectAllPage: (n) => `Select page (${n})`,
+    moveToFolder: 'Move to folder',
+    moveToTrash: 'Move to Trash',
+    deleteLabel: 'Delete',
+    searchPlaceholder: 'Search titles, transcripts, meeting minutes...',
+    clearSearch: 'Clear search',
+    filterSourceAria: 'Filter by source',
+    filterBySource: 'Filter by source',
+    permissionsAndStarred: 'Access & Starred',
+    filterStatusAria: 'Filter by status',
+    filterByStatus: 'Filter by status',
+    reset: 'Reset',
+    summarizeFollowUps: 'Summarize Follow-ups',
+    summarizeFollowUpsPrompt: 'Across all files, summarize all open follow-ups, owners, and due dates from recent meetings.',
+    askFolder: 'Ask Folder',
+    askFolderPlaceholder: (name) => `Ask "${name}"...`,
+    sendQuestionAria: 'Send question',
+    quickPrompts: 'Quick prompts',
+    promptSummarizeLabel: 'Summarize folder',
+    promptSummarizeBody: (name) => `Summarize core topics, key decisions, and updates across all records in "${name}".`,
+    promptFollowUpsLabel: 'List action items',
+    promptFollowUpsBody: (name) => `List all open action items in "${name}" with their source and owner.`,
+    promptDecisionsLabel: 'Extract key decisions',
+    promptDecisionsBody: (name) => `Extract the major decisions and confirmed conclusions in "${name}" chronologically.`,
+    refreshList: 'Refresh list',
+    noMatchesTitle: 'No matching records found',
+    noMatchesInFilterAndQuery: (cond, q) => `No records match "${q}" under "${cond}"`,
+    noMatchesQuery: (q) => `No records match "${q}"`,
+    noMatchesFilter: (cond) => `No records match filter "${cond}"`,
+    otherRecordsInFolder: (n) => ` (${n} other records in this folder)`,
+    resetFilters: 'Reset filters',
+    viewInAllFiles: 'View in All Files',
+    emptyFolderTitle: 'No records in this folder yet',
+    emptyFolderDesc: 'Import media, start a new recording, or move records here via the "···" menu.',
+    browseAllFiles: 'Browse All Files',
+    openDetail: 'Open Details',
+    askInVamx: 'Ask in VAMX',
+    rename: 'Rename',
+    uncategorized: 'Uncategorized',
+    selectItemAria: (title) => `Select ${title}`,
+    selectAllPageAria: 'Select all on this page',
+    clickToViewDetail: 'Click to view details and AI processing results.',
+    abnormalDurationTitle: 'Duration may be abnormal, please check the source audio',
+    commentCountLabel: (n) => `${n} comments`,
+    commentSample: 'Comment sample',
+    colName: 'Name',
+    colSource: 'Source',
+    colStatus: 'Status',
+    colCreatedAt: 'Created',
+    colActions: 'Actions',
+    paginationSummary: (total, start, end) => `${start}–${end} of ${total}`,
+    perPageAria: 'Items per page',
+    perPageOption: (n) => `${n} / page`,
+    prevPage: 'Prev',
+    nextPage: 'Next',
+    srcComment: 'Comments',
+    srcLink: 'Link Import',
+    srcPc: 'PC Record',
+    srcAudioImport: 'Audio Import',
+    srcLocal: 'Local Import',
+    srcApp: 'App Recording',
+    srcHardware: 'Hardware',
+    srcArchive: 'Archive',
+    srcTextNote: 'Text Note',
+  },
+  vi: {
+    allFiles: 'Tất cả tệp',
+    backToAllFiles: 'Quay lại tất cả tệp',
+    recordsUnit: 'bản ghi',
+    totalPrefix: 'Tổng',
+    addDesc: 'Thêm mô tả',
+    editDescTitle: 'Nhấn để sửa mô tả',
+    addDescTitle: 'Nhấn để thêm mô tả thư mục',
+    folderDescPlaceholder: 'Mô tả ngắn về thư mục này...',
+    save: 'Lưu',
+    cancel: 'Hủy',
+    importLink: 'Nhập liên kết',
+    importLinkTitle: 'Nhập liên kết công khai YouTube / Bilibili / Douyin / X',
+    importFile: 'Nhập tệp',
+    importFileTitle: 'Tải lên âm thanh/video để tự động chép lời và tóm tắt',
+    quickLinkPlaceholder: 'Dán liên kết YouTube, Bilibili, Douyin, X hoặc podcast rồi nhấn Enter...',
+    quickLinkAria: 'Dán nhanh liên kết media',
+    detectedPlatform: (p) => `Đã nhận diện ${p}`,
+    clearLink: 'Xóa liên kết',
+    extractComments: 'Trích bình luận',
+    parseImport: 'Nhập',
+    pasteLink: 'Dán liên kết',
+    selectedPrefix: 'Đã chọn',
+    selectedSuffix: 'mục',
+    selectAllPage: (n) => `Chọn cả trang (${n})`,
+    moveToFolder: 'Di chuyển đến thư mục',
+    moveToTrash: 'Chuyển vào thùng rác',
+    deleteLabel: 'Xóa',
+    searchPlaceholder: 'Tìm tên tệp, nội dung chép lời, biên bản...',
+    clearSearch: 'Xóa tìm kiếm',
+    filterSourceAria: 'Lọc theo nguồn',
+    filterBySource: 'Lọc theo nguồn',
+    permissionsAndStarred: 'Quyền & Đã gắn sao',
+    filterStatusAria: 'Lọc theo trạng thái',
+    filterByStatus: 'Lọc theo trạng thái',
+    reset: 'Đặt lại',
+    summarizeFollowUps: 'Tổng hợp việc cần làm',
+    summarizeFollowUpsPrompt: 'Tổng hợp tất cả các đầu việc chưa hoàn thành, người phụ trách và hạn chót trên mọi tệp.',
+    askFolder: 'Hỏi thư mục này',
+    askFolderPlaceholder: (name) => `Hỏi "${name}"...`,
+    sendQuestionAria: 'Gửi câu hỏi',
+    quickPrompts: 'Gợi ý nhanh',
+    promptSummarizeLabel: 'Tóm tắt thư mục',
+    promptSummarizeBody: (name) => `Tóm tắt nội dung cốt lõi, kết luận chính và tiến độ trong thư mục "${name}".`,
+    promptFollowUpsLabel: 'Liệt kê việc cần theo dõi',
+    promptFollowUpsBody: (name) => `Tổng hợp các việc cần làm chưa hoàn thành trong "${name}" kèm nguồn và người phụ trách.`,
+    promptDecisionsLabel: 'Trích xuất kết luận chính',
+    promptDecisionsBody: (name) => `Trích xuất các quyết định quan trọng trong "${name}" theo trình tự thời gian.`,
+    refreshList: 'Làm mới danh sách',
+    noMatchesTitle: 'Không tìm thấy bản ghi phù hợp',
+    noMatchesInFilterAndQuery: (cond, q) => `Không có bản ghi khớp "${q}" trong bộ lọc "${cond}"`,
+    noMatchesQuery: (q) => `Không có bản ghi khớp "${q}"`,
+    noMatchesFilter: (cond) => `Không có bản ghi trong bộ lọc "${cond}"`,
+    otherRecordsInFolder: (n) => ` (${n} bản ghi khác trong thư mục này)`,
+    resetFilters: 'Đặt lại bộ lọc',
+    viewInAllFiles: 'Xem trong Tất cả tệp',
+    emptyFolderTitle: 'Thư mục này chưa có bản ghi',
+    emptyFolderDesc: 'Nhập tệp media, tạo bản ghi mới hoặc di chuyển từ menu "···" của bản ghi khác.',
+    browseAllFiles: 'Duyệt tất cả tệp',
+    openDetail: 'Mở chi tiết',
+    askInVamx: 'Hỏi trong Ask VAMX',
+    rename: 'Đổi tên',
+    uncategorized: 'Chưa phân loại',
+    selectItemAria: (title) => `Chọn ${title}`,
+    selectAllPageAria: 'Chọn tất cả trên trang',
+    clickToViewDetail: 'Nhấn để xem chi tiết và kết quả AI.',
+    abnormalDurationTitle: 'Thời lượng có thể bất thường, vui lòng kiểm tra lại tệp gốc',
+    commentCountLabel: (n) => `${n} bình luận nổi bật`,
+    commentSample: 'Mẫu bình luận',
+    colName: 'Tên',
+    colSource: 'Nguồn',
+    colStatus: 'Trạng thái',
+    colCreatedAt: 'Thời gian tạo',
+    colActions: 'Thao tác',
+    paginationSummary: (total, start, end) => `Tổng ${total}, đang hiện ${start}–${end}`,
+    perPageAria: 'Số mục mỗi trang',
+    perPageOption: (n) => `${n} mục/trang`,
+    prevPage: 'Trước',
+    nextPage: 'Sau',
+    srcComment: 'Bình luận',
+    srcLink: 'Nhập liên kết',
+    srcPc: 'Ghi từ PC',
+    srcAudioImport: 'Nhập âm thanh',
+    srcLocal: 'Tải lên cục bộ',
+    srcApp: 'Ghi từ APP',
+    srcHardware: 'Phần cứng',
+    srcArchive: 'Lưu trữ',
+    srcTextNote: 'Ghi chú văn bản',
+  },
 };
 
 const STATUS_FILTER_DOTS: Record<StatusFilterKey, string> = {
@@ -374,72 +782,80 @@ function getNoteSourceCategory(note: MeetingNoteRecord): Exclude<SourceFilterKey
   return 'meeting';
 }
 
-function getMediaSourceLabel(item: MediaTranscriptItem, isLinked: boolean): string {
-  if (item.sourceType === 'comment') return '下载评论';
-  if (item.sourceType === 'link') return '链接导入';
-  if (item.sourceType === 'recording') return isLinked ? 'PC记录' : '录音导入';
-  return '本地导入';
+function getMediaSourceLabel(
+  item: MediaTranscriptItem,
+  isLinked: boolean,
+  locale: UiLocale = 'zh'
+): string {
+  const c = LIST_I18N[locale] || LIST_I18N.zh;
+  if (item.sourceType === 'comment') return c.srcComment;
+  if (item.sourceType === 'link') return c.srcLink;
+  if (item.sourceType === 'recording') return isLinked ? c.srcPc : c.srcAudioImport;
+  return c.srcLocal;
 }
 
-function getMediaAiStatus(item: MediaTranscriptItem): {
+function getMediaAiStatus(item: MediaTranscriptItem, locale: UiLocale = 'zh'): {
   key: Exclude<StatusFilterKey, 'all'>;
   label: string;
   colorClass: string;
   dotClass: string;
 } {
+  const st = STATUS_FILTER_LABELS_BY_LOCALE[locale] || STATUS_FILTER_LABELS_BY_LOCALE.zh;
   if (item.status === '转录中') {
-    return { key: 'transcribing', label: '转写中', colorClass: 'text-amber-600', dotClass: 'bg-amber-500 animate-pulse' };
+    return { key: 'transcribing', label: st.transcribing, colorClass: 'text-amber-600', dotClass: 'bg-amber-500 animate-pulse' };
   }
   if (item.enhancedMarkdown || item.polishedArticle) {
-    return { key: 'minutes-ready', label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
+    return { key: 'minutes-ready', label: st['minutes-ready'], colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
   }
   if (item.fullTranscript && item.fullTranscript.trim().length > 0) {
-    return { key: 'transcribed', label: '已转写', colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
+    return { key: 'transcribed', label: st.transcribed, colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
   }
-  return { key: 'pending', label: '待转写', colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
+  return { key: 'pending', label: st.pending, colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
 }
 
-function getNoteSourceLabel(note: MeetingNoteRecord): string {
+function getNoteSourceLabel(note: MeetingNoteRecord, locale: UiLocale = 'zh'): string {
+  const c = LIST_I18N[locale] || LIST_I18N.zh;
   switch (note.source) {
     case 'pc-meeting':
-      return 'PC记录';
+      return c.srcPc;
     case 'app-recording':
-      return 'APP录音';
+      return c.srcApp;
     case 'hardware-card':
-      return '硬件录音';
+      return c.srcHardware;
     case 'interpretation-archive':
-      return '同传归档';
+      return c.srcArchive;
     case 'media-import':
-      return '本地导入';
+      return c.srcLocal;
     case 'text-note':
-      return '文字笔记';
+      return c.srcTextNote;
     default:
-      return 'PC记录';
+      return c.srcPc;
   }
 }
 
-function getNoteAiStatus(note: MeetingNoteRecord): {
+function getNoteAiStatus(note: MeetingNoteRecord, locale: UiLocale = 'zh'): {
   key: Exclude<StatusFilterKey, 'all'>;
   label: string;
   colorClass: string;
   dotClass: string;
 } {
+  const st = STATUS_FILTER_LABELS_BY_LOCALE[locale] || STATUS_FILTER_LABELS_BY_LOCALE.zh;
   if (note.recordingState === 'recording') {
-    return { key: 'recording', label: '录音中', colorClass: 'text-emerald-700 font-medium', dotClass: 'bg-emerald-500 animate-pulse' };
+    return { key: 'recording', label: st.recording, colorClass: 'text-emerald-700 font-medium', dotClass: 'bg-emerald-500 animate-pulse' };
   }
   if (note.recordingState === 'paused') {
-    return { key: 'paused', label: '已暂停', colorClass: 'text-amber-700 font-medium', dotClass: 'bg-amber-500' };
+    return { key: 'paused', label: st.paused, colorClass: 'text-amber-700 font-medium', dotClass: 'bg-amber-500' };
   }
   if (note.isPureTextNote || note.source === 'text-note') {
-    return { key: 'saved', label: '已保存', colorClass: 'text-slate-500', dotClass: 'bg-slate-400' };
+    return { key: 'saved', label: st.saved, colorClass: 'text-slate-500', dotClass: 'bg-slate-400' };
   }
   if (note.generatedVersions.length > 0) {
-    return { key: 'minutes-ready', label: '已生成纪要', colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
+    return { key: 'minutes-ready', label: st['minutes-ready'], colorClass: 'text-[#2563EB] font-medium', dotClass: 'bg-[#2563EB]' };
   }
   if (note.rawTranscript.length > 0) {
-    return { key: 'transcribed', label: '已转写', colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
+    return { key: 'transcribed', label: st.transcribed, colorClass: 'text-emerald-700', dotClass: 'bg-emerald-500' };
   }
-  return { key: 'pending', label: '待转写', colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
+  return { key: 'pending', label: st.pending, colorClass: 'text-slate-400', dotClass: 'bg-slate-300' };
 }
 
 const DETAIL_TABS: Array<{ key: DetailSectionKey; label: string }> = [
@@ -482,7 +898,10 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
   onGoToPricing,
   embedded = false,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const listCopy = LIST_I18N[locale] || LIST_I18N.zh;
+  const sourceFilterLabels = SOURCE_FILTER_LABELS_BY_LOCALE[locale] || SOURCE_FILTER_LABELS_BY_LOCALE.zh;
+  const statusFilterLabels = STATUS_FILTER_LABELS_BY_LOCALE[locale] || STATUS_FILTER_LABELS_BY_LOCALE.zh;
   const [internalFolderId, setInternalFolderId] = useState<string>('folder-all');
   const selectedFolderId = controlledFolderId ?? internalFolderId;
   const setSelectedFolderId = (fid: string) => {
@@ -1312,8 +1731,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedFolderId('folder-all')}
-                    title="返回全部文件"
-                    aria-label="返回全部文件"
+                    title={listCopy.backToAllFiles}
+                    aria-label={listCopy.backToAllFiles}
                     className="w-7 h-7 -ml-1 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-[#2563EB] hover:bg-slate-100 transition-colors shrink-0"
                   >
                     <ChevronLeft className="w-4 h-4" />
@@ -1329,8 +1748,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         searchQuery.trim() || sourceFilter !== 'all' || statusFilter !== 'all'
                       );
                       return isFilteredNow && total !== shown
-                        ? `${shown} / ${total} 条记录`
-                        : `${shown} 条记录`;
+                        ? `${shown} / ${total} ${listCopy.recordsUnit}`
+                        : `${shown} ${listCopy.recordsUnit}`;
                     })()}
                   </span>
                   {editingFolderDesc ? (
@@ -1348,7 +1767,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         type="text"
                         value={folderDescDraft}
                         onChange={(e) => setFolderDescDraft(e.target.value)}
-                        placeholder="一句话说明文件夹用途..."
+                        placeholder={listCopy.folderDescPlaceholder}
                         autoFocus
                         onKeyDown={(e) => {
                           if (e.key === 'Escape') setEditingFolderDesc(false);
@@ -1359,14 +1778,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         type="submit"
                         className="h-7 px-2.5 rounded-md bg-[#2563EB] text-white text-xs font-medium shrink-0"
                       >
-                        保存
+                        {listCopy.save}
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingFolderDesc(false)}
                         className="h-7 px-2 rounded-md border border-slate-200 bg-white text-xs text-slate-600 shrink-0"
                       >
-                        取消
+                        {listCopy.cancel}
                       </button>
                     </form>
                   ) : (
@@ -1376,24 +1795,24 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         setFolderDescDraft(selectedFolder.description || '');
                         setEditingFolderDesc(true);
                       }}
-                      title={selectedFolder.description ? `${selectedFolder.description}（点击编辑描述）` : '点击添加文件夹描述'}
+                      title={selectedFolder.description ? `${selectedFolder.description} (${listCopy.editDescTitle})` : listCopy.addDescTitle}
                       className={`hidden lg:inline text-xs truncate max-w-[300px] transition-colors ${
                         selectedFolder.description
                           ? 'text-slate-400 hover:text-slate-600'
                           : 'text-slate-300 hover:text-[#2563EB]'
                       }`}
                     >
-                      · {selectedFolder.description || '添加描述'}
+                      · {selectedFolder.description || listCopy.addDesc}
                     </button>
                   )}
                 </div>
               ) : (
                 <div className="flex items-center gap-2.5 min-w-0">
                   <h1 className="text-[22px] font-bold text-slate-900 tracking-tight truncate">
-                    全部文件
+                    {listCopy.allFiles}
                   </h1>
                   <span className="text-xs text-slate-400 tabular-nums shrink-0">
-                    · {t.platform.totalFilesPrefix} {filteredItems.length + filteredMeetingOnlyNotes.length} 条记录
+                    · {listCopy.totalPrefix} {filteredItems.length + filteredMeetingOnlyNotes.length} {listCopy.recordsUnit}
                   </span>
                 </div>
               )}
@@ -1403,21 +1822,21 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleOpenImport('link')}
-                title="导入 YouTube / B站 / 抖音 / X 公开链接"
+                title={listCopy.importLinkTitle}
                 className="h-9 px-3.5 rounded-lg bg-[#EEF4FF] hover:bg-blue-100/90 border border-blue-200/80 text-xs font-semibold text-[#2563EB] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-2xs"
               >
                 <Link2 className="w-3.5 h-3.5 shrink-0" />
-                <span>链接导入</span>
+                <span>{listCopy.importLink}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleOpenImport('local')}
-                title="上传音视频文件，自动转写总结"
+                title={listCopy.importFileTitle}
                 className="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 hover:text-[#2563EB] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shadow-2xs"
               >
                 <Upload className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span>导入文件</span>
+                <span>{listCopy.importFile}</span>
               </button>
             </div>
           </div>
@@ -1449,15 +1868,15 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     setQuickLinkUrl(e.target.value);
                     if (quickLinkError) setQuickLinkError(null);
                   }}
-                  placeholder="粘贴 YouTube、B站、抖音、X 或播客链接，回车一键导入转写与摘要..."
-                  aria-label="快速粘贴音视频链接"
+                  placeholder={listCopy.quickLinkPlaceholder}
+                  aria-label={listCopy.quickLinkAria}
                   className="flex-1 min-w-0 h-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
                 />
                 {quickLinkUrl.trim() ? (
                   <div className="flex items-center gap-1.5 shrink-0">
                     {quickLinkInfo.isValid && (
                       <span className="hidden sm:inline text-[11px] font-medium text-emerald-700 whitespace-nowrap">
-                        已识别 {quickLinkInfo.platformLabel}
+                        {listCopy.detectedPlatform(quickLinkInfo.platformLabel)}
                       </span>
                     )}
                     <button
@@ -1466,7 +1885,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         setQuickLinkUrl('');
                         setQuickLinkError(null);
                       }}
-                      aria-label="清空链接"
+                      aria-label={listCopy.clearLink}
                       className="w-6 h-6 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -1481,14 +1900,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         className="hidden md:inline-flex h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-medium items-center gap-1 whitespace-nowrap transition-colors"
                       >
                         <MessageSquare className="w-3 h-3" />
-                        <span>提取评论</span>
+                        <span>{listCopy.extractComments}</span>
                       </button>
                     )}
                     <button
                       type="submit"
                       className="h-7 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold whitespace-nowrap transition-colors"
                     >
-                      解析导入
+                      {listCopy.parseImport}
                     </button>
                   </div>
                 ) : (
@@ -1504,7 +1923,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       onClick={() => handlePasteToTarget(setQuickLinkUrl)}
                       className="h-7 px-2.5 rounded-lg bg-slate-50 hover:bg-[#EEF4FF] text-slate-600 hover:text-[#2563EB] text-[11px] font-medium whitespace-nowrap transition-colors"
                     >
-                      粘贴链接
+                      {listCopy.pasteLink}
                     </button>
                   </div>
                 )}
@@ -1521,11 +1940,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
               <div className="min-h-9 sm:h-9 px-3 py-1.5 sm:py-0 rounded-lg bg-[#F0F5FF] border border-blue-200/80 shadow-[0_1px_2px_rgba(37,99,235,0.06)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="inline-flex items-center gap-1.5 font-medium text-slate-700 whitespace-nowrap">
-                    <span>已选择</span>
+                    <span>{listCopy.selectedPrefix}</span>
                     <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md bg-[#2563EB] text-white text-[11px] font-semibold tabular-nums leading-none">
                       {selectedKeys.length}
                     </span>
-                    <span>项记录</span>
+                    <span>{listCopy.selectedSuffix}</span>
                   </div>
                   {!allPageSelected && paginatedEntries.length > 0 && (
                     <>
@@ -1535,7 +1954,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         onClick={handleToggleSelectAllPage}
                         className="text-[#2563EB] hover:text-[#1D4ED8] font-medium whitespace-nowrap transition-colors"
                       >
-                        全选本页 ({paginatedEntries.length})
+                        {listCopy.selectAllPage(paginatedEntries.length)}
                       </button>
                     </>
                   )}
@@ -1551,10 +1970,10 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         setBatchFolderTarget(val);
                         if (val) handleBatchMove(val);
                       }}
-                      aria-label="移动到文件夹"
+                      aria-label={listCopy.moveToFolder}
                       className="appearance-none h-7 pl-8 pr-7 rounded-md bg-white border border-slate-200/90 hover:border-blue-300 text-xs font-medium text-slate-700 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
                     >
-                      <option value="">移动到文件夹</option>
+                      <option value="">{listCopy.moveToFolder}</option>
                       {folders
                         .filter((f) => f.id !== 'folder-all')
                         .map((f) => (
@@ -1571,7 +1990,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     className="h-7 px-2.5 rounded-md bg-white border border-slate-200/90 hover:border-rose-200 hover:bg-rose-50 text-rose-600 font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>移入回收站</span>
+                    <span>{listCopy.moveToTrash}</span>
                   </button>
                   <span className="h-3.5 w-px bg-blue-200/90 shrink-0" />
                   <button
@@ -1580,7 +1999,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     className="h-7 px-2 rounded-md text-slate-500 hover:text-slate-900 hover:bg-white/80 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
-                    <span>取消</span>
+                    <span>{listCopy.cancel}</span>
                   </button>
                 </div>
               </div>
@@ -1593,14 +2012,14 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜索文件名称、转写内容、会议纪要..."
+                    placeholder={listCopy.searchPlaceholder}
                     className="w-full h-9 pl-8 pr-8 text-xs bg-white border border-slate-200/90 rounded-lg focus:outline-none focus:border-[#2563EB] transition-colors"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
-                      aria-label="清空搜索"
+                      aria-label={listCopy.clearSearch}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -1615,7 +2034,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       onClick={() =>
                         setOpenFilterMenu((prev) => (prev === 'source' ? null : 'source'))
                       }
-                      aria-label="筛选来源"
+                      aria-label={listCopy.filterSourceAria}
                       aria-haspopup="listbox"
                       aria-expanded={openFilterMenu === 'source'}
                       className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap border transition-all ${
@@ -1637,7 +2056,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       >
                         {renderSourceFilterIcon(sourceFilter)}
                       </span>
-                      <span>{SOURCE_FILTER_LABELS[sourceFilter]}</span>
+                      <span>{sourceFilterLabels[sourceFilter]}</span>
                       <span
                         className={`text-[11px] font-mono tabular-nums ${
                           sourceFilter !== 'all' ? 'text-[#2563EB]/75' : 'text-slate-400'
@@ -1655,11 +2074,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     {openFilterMenu === 'source' && (
                       <div
                         role="listbox"
-                        aria-label="按来源筛选"
+                        aria-label={listCopy.filterBySource}
                         className="absolute left-0 top-10.5 min-w-[208px] rounded-xl bg-white border border-slate-200/90 shadow-[0_14px_38px_-10px_rgba(15,23,42,0.16),0_2px_8px_rgba(15,23,42,0.05)] p-1.5 z-40"
                       >
                         <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-slate-400">
-                          按来源筛选
+                          {listCopy.filterBySource}
                         </div>
                         {PRIMARY_SOURCE_FILTER_KEYS.map((key) => {
                           const count = sourceCounts[key];
@@ -1687,7 +2106,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 <span className={isSelected ? 'text-[#2563EB]' : 'text-slate-400'}>
                                   {renderSourceFilterIcon(key)}
                                 </span>
-                                <span className="truncate">{SOURCE_FILTER_LABELS[key]}</span>
+                                <span className="truncate">{sourceFilterLabels[key]}</span>
                               </span>
                               <span className="flex items-center gap-1.5 shrink-0">
                                 <span
@@ -1710,7 +2129,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         <div className="my-1.5 border-t border-slate-100" />
 
                         <div className="px-2.5 pt-0.5 pb-1.5 text-[11px] font-medium text-slate-400">
-                          权限与收藏
+                          {listCopy.permissionsAndStarred}
                         </div>
                         {RELATION_SOURCE_FILTER_KEYS.map((key) => {
                           const count = sourceCounts[key];
@@ -1746,7 +2165,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 >
                                   {renderSourceFilterIcon(key)}
                                 </span>
-                                <span className="truncate">{SOURCE_FILTER_LABELS[key]}</span>
+                                <span className="truncate">{sourceFilterLabels[key]}</span>
                               </span>
                               <span className="flex items-center gap-1.5 shrink-0">
                                 <span
@@ -1776,7 +2195,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       onClick={() =>
                         setOpenFilterMenu((prev) => (prev === 'status' ? null : 'status'))
                       }
-                      aria-label="筛选状态"
+                      aria-label={listCopy.filterStatusAria}
                       aria-haspopup="listbox"
                       aria-expanded={openFilterMenu === 'status'}
                       className={`h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap border transition-all ${
@@ -1790,7 +2209,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       <span
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${STATUS_FILTER_DOTS[statusFilter]}`}
                       />
-                      <span>{STATUS_FILTER_LABELS[statusFilter]}</span>
+                      <span>{statusFilterLabels[statusFilter]}</span>
                       <span
                         className={`text-[11px] font-mono tabular-nums ${
                           statusFilter !== 'all' ? 'text-[#2563EB]/75' : 'text-slate-400'
@@ -1808,11 +2227,11 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     {openFilterMenu === 'status' && (
                       <div
                         role="listbox"
-                        aria-label="按状态筛选"
+                        aria-label={listCopy.filterByStatus}
                         className="absolute left-0 top-10.5 min-w-[196px] rounded-xl bg-white border border-slate-200/90 shadow-[0_14px_38px_-10px_rgba(15,23,42,0.16),0_2px_8px_rgba(15,23,42,0.05)] p-1.5 z-40"
                       >
                         <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-slate-400">
-                          按状态筛选
+                          {listCopy.filterByStatus}
                         </div>
                         {STATUS_FILTER_KEYS.map((key) => {
                           const count = statusCounts[key];
@@ -1842,7 +2261,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                     isMuted ? 'bg-slate-200' : STATUS_FILTER_DOTS[key]
                                   }`}
                                 />
-                                <span className="truncate">{STATUS_FILTER_LABELS[key]}</span>
+                                <span className="truncate">{statusFilterLabels[key]}</span>
                               </span>
                               <span className="flex items-center gap-1.5 shrink-0">
                                 <span
@@ -1876,7 +2295,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       }}
                       className="h-9 px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF]/70 transition-colors whitespace-nowrap shrink-0"
                     >
-                      重置
+                      {listCopy.reset}
                     </button>
                   )}
                 </div>
@@ -1890,13 +2309,13 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       onClick={() =>
                         onAskFolderInVamx(
                           selectedFolder,
-                          '请跨全部文件汇总近期会议中所有未完成的待跟进事项、负责人和截止时间。'
+                          listCopy.summarizeFollowUpsPrompt
                         )
                       }
                       className="h-9 px-3 rounded-lg bg-white hover:bg-[#EEF4FF] border border-slate-200/90 hover:border-blue-200 text-xs font-medium text-slate-600 hover:text-[#2563EB] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                     >
                       <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                      <span className="hidden md:inline">汇总待跟进事项</span>
+                      <span className="hidden md:inline">{listCopy.summarizeFollowUps}</span>
                     </button>
                   ) : (
                     <div className="relative" ref={folderAskPopoverRef}>
@@ -1910,7 +2329,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         }`}
                       >
                         <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                        <span className="hidden md:inline">提问该文件夹</span>
+                        <span className="hidden md:inline">{listCopy.askFolder}</span>
                       </button>
                       {showFolderAskPopover && (
                         <div className="absolute right-0 top-11 w-[360px] max-w-[calc(100vw-2rem)] rounded-2xl bg-white border border-slate-200/90 shadow-[0_16px_44px_-12px_rgba(15,23,42,0.2)] p-3 z-40 space-y-2.5">
@@ -1930,33 +2349,33 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               type="text"
                               value={folderAskInput}
                               onChange={(e) => setFolderAskInput(e.target.value)}
-                              placeholder={`向「${selectedFolder.name}」提问...`}
+                              placeholder={listCopy.askFolderPlaceholder(selectedFolder.name)}
                               autoFocus
                               className="flex-1 min-w-0 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none"
                             />
                             <button
                               type="submit"
                               disabled={!folderAskInput.trim()}
-                              aria-label="发送提问"
+                              aria-label={listCopy.sendQuestionAria}
                               className="h-7 w-7 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400 text-white flex items-center justify-center shrink-0 transition-colors"
                             >
                               <Send className="w-3 h-3" />
                             </button>
                           </form>
                           <div className="flex flex-col gap-1">
-                            <span className="px-2 text-[10.5px] font-medium text-slate-400">快捷提问</span>
+                            <span className="px-2 text-[10.5px] font-medium text-slate-400">{listCopy.quickPrompts}</span>
                             {[
                               {
-                                label: '总结该文件夹',
-                                prompt: `请总结文件夹「${selectedFolder.name}」中所有记录的核心内容、关键结论与进展变化。`,
+                                label: listCopy.promptSummarizeLabel,
+                                prompt: listCopy.promptSummarizeBody(selectedFolder.name),
                               },
                               {
-                                label: '列出待跟进事项',
-                                prompt: `请汇总文件夹「${selectedFolder.name}」中所有未完成的待跟进事项，并注明来源与负责人。`,
+                                label: listCopy.promptFollowUpsLabel,
+                                prompt: listCopy.promptFollowUpsBody(selectedFolder.name),
                               },
                               {
-                                label: '提炼关键结论',
-                                prompt: `请按时间顺序提炼文件夹「${selectedFolder.name}」中的重要决策与最新确认结论。`,
+                                label: listCopy.promptDecisionsLabel,
+                                prompt: listCopy.promptDecisionsBody(selectedFolder.name),
                               },
                             ].map((item) => (
                               <button
@@ -1984,8 +2403,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     setIsRefreshing(true);
                     window.setTimeout(() => setIsRefreshing(false), 550);
                   }}
-                  title="刷新列表"
-                  aria-label="刷新列表"
+                  title={listCopy.refreshList}
+                  aria-label={listCopy.refreshList}
                   className="w-9 h-9 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/90 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#2563EB]' : ''}`} />
@@ -2021,8 +2440,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
           {unifiedEntries.length === 0 ? (() => {
             const isFiltered = Boolean(searchQuery.trim() || sourceFilter !== 'all' || statusFilter !== 'all');
             const activeConditions = [
-              sourceFilter !== 'all' ? SOURCE_FILTER_LABELS[sourceFilter] : null,
-              statusFilter !== 'all' ? STATUS_FILTER_LABELS[statusFilter] : null,
+              sourceFilter !== 'all' ? sourceFilterLabels[sourceFilter] : null,
+              statusFilter !== 'all' ? statusFilterLabels[statusFilter] : null,
             ].filter(Boolean) as string[];
             const activeFolderTotal =
               selectedFolder?.id === 'folder-all'
@@ -2042,15 +2461,15 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   <>
                     <div className="space-y-1">
                       <div className="text-sm font-semibold text-slate-800">
-                        未找到匹配的记录
+                        {listCopy.noMatchesTitle}
                       </div>
                       <div className="text-xs text-slate-500">
                         {searchQuery.trim() && activeConditions.length > 0
-                          ? `在「${activeConditions.join(' · ')}」下没有符合「${searchQuery.trim()}」的记录`
+                          ? listCopy.noMatchesInFilterAndQuery(activeConditions.join(' · '), searchQuery.trim())
                           : searchQuery.trim()
-                          ? `没有符合「${searchQuery.trim()}」的记录`
-                          : `当前「${activeConditions.join(' · ')}」筛选下暂无记录`}
-                        {activeFolderTotal > 0 ? `（该文件夹内共有 ${activeFolderTotal} 条其他记录）` : ''}
+                          ? listCopy.noMatchesQuery(searchQuery.trim())
+                          : listCopy.noMatchesFilter(activeConditions.join(' · '))}
+                        {activeFolderTotal > 0 ? listCopy.otherRecordsInFolder(activeFolderTotal) : ''}
                       </div>
                     </div>
                     <div className="pt-1.5 flex items-center justify-center gap-2">
@@ -2063,7 +2482,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         }}
                         className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                       >
-                        重置筛选条件
+                        {listCopy.resetFilters}
                       </button>
                       {selectedFolder?.id !== 'folder-all' && (
                         <button
@@ -2073,7 +2492,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           }}
                           className="h-8 px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium transition-colors"
                         >
-                          在全部文件中查看
+                          {listCopy.viewInAllFiles}
                         </button>
                       )}
                     </div>
@@ -2081,9 +2500,9 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 ) : (
                   <>
                     <div className="space-y-1">
-                      <div className="text-sm font-semibold text-slate-800">当前文件夹暂无记录</div>
+                      <div className="text-sm font-semibold text-slate-800">{listCopy.emptyFolderTitle}</div>
                       <div className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-                        导入音视频、新建会议记录，或从其他记录的「···」移动到这里后即可直接整理与提问。
+                        {listCopy.emptyFolderDesc}
                       </div>
                     </div>
                     <div className="pt-1.5 flex items-center justify-center gap-2 flex-wrap">
@@ -2093,7 +2512,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         className="h-8 px-4 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                       >
                         <Link2 className="w-3.5 h-3.5" />
-                        链接导入
+                        {listCopy.importLink}
                       </button>
                       <button
                         type="button"
@@ -2101,7 +2520,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         className="h-8 px-4 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
                       >
                         <Upload className="w-3.5 h-3.5" />
-                        导入文件
+                        {listCopy.importFile}
                       </button>
                       {selectedFolder?.id !== 'folder-all' && (
                         <button
@@ -2109,7 +2528,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           onClick={() => setSelectedFolderId('folder-all')}
                           className="h-8 px-3.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-medium transition-colors"
                         >
-                          浏览全部文件
+                          {listCopy.browseAllFiles}
                         </button>
                       )}
                     </div>
@@ -2178,7 +2597,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           className="w-48 rounded-xl bg-white border border-slate-200/90 shadow-[0_12px_36px_rgba(15,23,42,0.12)] p-1.5 z-50 text-[12.5px]"
                         >
                           <div className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-medium text-slate-400">
-                            移动到文件夹
+                            {listCopy.moveToFolder}
                           </div>
                           <div className="max-h-44 overflow-y-auto projection-scroll space-y-0.5">
                             {folders
@@ -2222,7 +2641,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                               >
                                 <FileText className="w-3.5 h-3.5 text-slate-400" />
-                                打开详情
+                                {listCopy.openDetail}
                               </button>
                             )}
                             {entry.kind === 'media' && (
@@ -2238,7 +2657,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 className="w-full px-2.5 py-1.5 rounded-lg text-left text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                               >
                                 <Edit3 className="w-3.5 h-3.5 text-slate-400" />
-                                重命名
+                                {listCopy.rename}
                               </button>
                             )}
                             <button
@@ -2255,7 +2674,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               className="w-full px-2.5 py-1.5 rounded-lg text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                              {entry.kind === 'meeting' ? '移入回收站' : '删除'}
+                              {entry.kind === 'meeting' ? listCopy.moveToTrash : listCopy.deleteLabel}
                             </button>
                           </div>
                         </div>,
@@ -2267,8 +2686,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                 if (entry.kind === 'meeting') {
                   const note = entry.note;
                   const isPureText = Boolean(note.isPureTextNote || note.source === 'text-note');
-                  const srcLabel = getNoteSourceLabel(note);
-                  const aiStatus = getNoteAiStatus(note);
+                  const srcLabel = getNoteSourceLabel(note, locale);
+                  const aiStatus = getNoteAiStatus(note, locale);
                   const activeVer =
                     note.generatedVersions.find((v) => v.id === note.activeVersionId) ||
                     note.generatedVersions[0];
@@ -2276,7 +2695,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     activeVer?.summary ||
                     note.manualNotes.replace(/^#+\s*/gm, '').replace(/^[-*]\s*/gm, '').trim() ||
                     note.rawTranscript.slice(0, 2).map((s) => s.sourceText).join(' ') ||
-                    '点击查看记录详情与 AI 处理结果。';
+                    listCopy.clickToViewDetail;
                   return (
                     <div
                       key={entryKey}
@@ -2302,8 +2721,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 <span className="text-slate-300 shrink-0">·</span>
                                 <span className="truncate min-w-0">
                                   {note.folderId === 'folder-all'
-                                    ? '未归类'
-                                    : folderNameMap[note.folderId] || '未归类'}
+                                    ? listCopy.uncategorized
+                                    : folderNameMap[note.folderId] || listCopy.uncategorized}
                                 </span>
                               </>
                             ) : (
@@ -2321,7 +2740,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               checked={isSelected}
                               onChange={() => toggleSelectKey(entryKey)}
                               onClick={(e) => e.stopPropagation()}
-                              aria-label={`选择 ${note.title}`}
+                              aria-label={listCopy.selectItemAria(note.title)}
                               className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
                                 isSelected || isMenuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                               }`}
@@ -2346,7 +2765,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                           }`}
                           title={
                             !isPureText && isAbnormalDuration(note.durationSec || 60)
-                              ? '时长可能异常，请确认原音频'
+                              ? listCopy.abnormalDurationTitle
                               : undefined
                           }
                         >
@@ -2366,8 +2785,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
                 const item = entry.item;
                 const isLinked = Boolean(linkedNoteIds?.[item.id] || item.linkedNoteId);
-                const srcLabel = getMediaSourceLabel(item, isLinked);
-                const aiStatus = getMediaAiStatus(item);
+                const srcLabel = getMediaSourceLabel(item, isLinked, locale);
+                const aiStatus = getMediaAiStatus(item, locale);
                 const platform = detectMediaPlatform(item);
                 const displayMeta = formatDisplayTitle(item);
                 const isCommentItem = item.sourceType === 'comment';
@@ -2412,8 +2831,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               <span className="text-slate-300 shrink-0">·</span>
                               <span className="truncate min-w-0">
                                 {item.folderId === 'folder-all'
-                                  ? '未归类'
-                                  : folderNameMap[item.folderId] || '未归类'}
+                                  ? listCopy.uncategorized
+                                  : folderNameMap[item.folderId] || listCopy.uncategorized}
                               </span>
                             </>
                           ) : (
@@ -2431,7 +2850,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             checked={isSelected}
                             onChange={() => toggleSelectKey(entryKey)}
                             onClick={(e) => e.stopPropagation()}
-                            aria-label={`选择 ${displayMeta.title}`}
+                            aria-label={listCopy.selectItemAria(displayMeta.title)}
                             className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
                               isSelected || isMenuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                             }`}
@@ -2453,12 +2872,12 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                       {isCommentItem ? (
                         <span className="inline-flex items-center gap-1 text-slate-500">
                           <MessageSquare className="w-3 h-3 text-slate-400 shrink-0" />
-                          {commentCount > 0 ? `${commentCount} 条精选评论` : '评论样本'}
+                          {commentCount > 0 ? listCopy.commentCountLabel(commentCount) : listCopy.commentSample}
                         </span>
                       ) : (
                         <span
                           className={`inline-flex items-center gap-1 ${abnormal ? 'text-amber-600' : ''}`}
-                          title={abnormal ? '时长可能异常，请确认原音频' : undefined}
+                          title={abnormal ? listCopy.abnormalDurationTitle : undefined}
                         >
                           {abnormal && <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />}
                           {formatDurationLabel(item.durationSec)}
@@ -2478,16 +2897,25 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
             <div className="flex-1 min-h-[260px] flex flex-col">
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.03)] max-h-full flex flex-col overflow-hidden">
                 <div ref={tableScrollRef} className="flex-1 min-h-0 overflow-auto projection-scroll">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="sticky top-0 z-10 bg-slate-50 group/thead">
-                  <tr className="text-slate-400 bg-slate-50 text-[11px]">
-                    <th className="py-3 pl-4 pr-2 w-9 bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">
+              <table className="w-full min-w-[860px] table-fixed text-left border-collapse text-[13px]">
+                <colgroup>
+                  <col className="w-11" />
+                  <col />
+                  <col className="w-[140px]" />
+                  <col className="w-[112px]" />
+                  <col className="w-[124px]" />
+                  <col className="w-[172px]" />
+                  <col className="w-[72px]" />
+                </colgroup>
+                <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs group/thead">
+                  <tr className="text-slate-500 bg-slate-50/95 text-[12px]">
+                    <th className="py-3 pl-4 pr-2 bg-slate-50/95 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">
                       <input
                         ref={selectAllCheckboxRef}
                         type="checkbox"
                         checked={allPageSelected}
                         onChange={handleToggleSelectAllPage}
-                        aria-label="全选当前页"
+                        aria-label={listCopy.selectAllPageAria}
                         className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer align-middle transition-opacity ${
                           selectedKeys.length > 0
                             ? 'opacity-100'
@@ -2495,53 +2923,53 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                         }`}
                       />
                     </th>
-                    <th className="py-3 px-3 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">名称</th>
-                    <th className="py-3 px-3 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">来源</th>
-                    <th className="py-3 px-3 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">
+                    <th className="py-3 px-3 font-medium bg-slate-50/95 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">{listCopy.colName}</th>
+                    <th className="py-3 px-3 font-medium bg-slate-50/95 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">{listCopy.colSource}</th>
+                    <th className="py-3 px-3 font-medium bg-slate-50/95 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">
                       <button
                         type="button"
                         onClick={() => handleToggleSort('duration')}
                         className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                          sortField === 'duration' ? 'text-[#2563EB] font-semibold' : 'hover:text-slate-600'
+                          sortField === 'duration' ? 'text-[#2563EB] font-semibold' : 'hover:text-slate-800'
                         }`}
                       >
                         <span>{t.platform.durationLabel}</span>
                         {sortField === 'duration' ? (
                           sortDir === 'asc' ? (
-                            <ArrowUp className="w-3 h-3" />
+                            <ArrowUp className="w-3.5 h-3.5" />
                           ) : (
-                            <ArrowDown className="w-3 h-3" />
+                            <ArrowDown className="w-3.5 h-3.5" />
                           )
                         ) : (
-                          <ArrowUpDown className="w-3 h-3 opacity-50" />
+                          <ArrowUpDown className="w-3.5 h-3.5 opacity-55" />
                         )}
                       </button>
                     </th>
-                    <th className="py-3 px-3 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">状态</th>
-                    <th className="py-3 px-3 font-medium bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">
+                    <th className="py-3 px-3 font-medium bg-slate-50/95 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">{listCopy.colStatus}</th>
+                    <th className="py-3 px-3 font-medium bg-slate-50/95 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">
                       <button
                         type="button"
                         onClick={() => handleToggleSort('time')}
                         className={`inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                          sortField === 'time' ? 'text-[#2563EB] font-semibold' : 'hover:text-slate-600'
+                          sortField === 'time' ? 'text-[#2563EB] font-semibold' : 'hover:text-slate-800'
                         }`}
                       >
-                        <span>创建时间</span>
+                        <span>{listCopy.colCreatedAt}</span>
                         {sortField === 'time' ? (
                           sortDir === 'asc' ? (
-                            <ArrowUp className="w-3 h-3" />
+                            <ArrowUp className="w-3.5 h-3.5" />
                           ) : (
-                            <ArrowDown className="w-3 h-3" />
+                            <ArrowDown className="w-3.5 h-3.5" />
                           )
                         ) : (
-                          <ArrowUpDown className="w-3 h-3 opacity-50" />
+                          <ArrowUpDown className="w-3.5 h-3.5 opacity-55" />
                         )}
                       </button>
                     </th>
-                    <th className="py-3 px-4 font-medium text-right w-16 bg-slate-50 shadow-[inset_0_-1px_0_0_rgb(241,245,249)]">操作</th>
+                    <th className="py-3 px-4 font-medium text-right bg-slate-50/95 shadow-[inset_0_-1px_0_0_rgb(226,232,240)]">{listCopy.colActions}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100/90">
                   {paginatedEntries.map((entry) => {
                     const entryKey = entry.kind === 'meeting' ? `note:${entry.note.id}` : `media:${entry.item.id}`;
                     const isSelected = selectedKeys.includes(entryKey);
@@ -2572,8 +3000,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             setShowMoveSubmenu(false);
                           }}
                           title="更多操作"
-                          className={`w-7 h-7 rounded-md inline-flex items-center justify-center text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors ${
-                            isMenuOpen ? 'bg-slate-100 text-slate-800' : ''
+                          className={`w-7 h-7 rounded-md inline-flex items-center justify-center text-slate-400 group-hover:text-slate-600 hover:!text-slate-900 hover:bg-slate-200/70 transition-all duration-150 cursor-pointer ${
+                            isMenuOpen ? 'bg-slate-200/80 text-slate-900' : ''
                           }`}
                         >
                           <MoreHorizontal className="w-4 h-4" />
@@ -2601,7 +3029,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               >
                                 <span className="inline-flex items-center gap-2">
                                   <Folder className="w-3.5 h-3.5 text-slate-400" />
-                                  移动到文件夹
+                                  {listCopy.moveToFolder}
                                 </span>
                                 <ChevronRight className={`w-3.5 h-3.5 text-slate-400 transition-transform ${showMoveSubmenu ? 'rotate-90' : ''}`} />
                               </button>
@@ -2646,7 +3074,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                   className="w-full px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                                 >
                                   <FileText className="w-3.5 h-3.5 text-slate-400" />
-                                  打开详情
+                                  {listCopy.openDetail}
                                 </button>
                               )}
                               {entry.kind === 'media' && onAskInVamx && (
@@ -2660,7 +3088,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                   className="w-full px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                                 >
                                   <Sparkles className="w-3.5 h-3.5 text-slate-400" />
-                                  在 Ask VAMX 提问
+                                  {listCopy.askInVamx}
                                 </button>
                               )}
                               {entry.kind === 'media' && (
@@ -2675,7 +3103,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                   className="w-full px-2.5 py-1.5 rounded-lg text-slate-700 hover:bg-slate-100/80 flex items-center gap-2 transition-colors"
                                 >
                                   <Edit3 className="w-3.5 h-3.5 text-slate-400" />
-                                  重命名
+                                  {listCopy.rename}
                                 </button>
                               )}
                               <div className="my-1.5 border-t border-slate-100" />
@@ -2693,7 +3121,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 className="w-full px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                                {entry.kind === 'meeting' ? '移入回收站' : '删除'}
+                                {entry.kind === 'meeting' ? listCopy.moveToTrash : listCopy.deleteLabel}
                               </button>
                             </div>,
                             document.body
@@ -2704,78 +3132,80 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                     if (entry.kind === 'meeting') {
                       const note = entry.note;
                       const isPureText = Boolean(note.isPureTextNote || note.source === 'text-note');
-                      const srcLabel = getNoteSourceLabel(note);
-                      const aiStatus = getNoteAiStatus(note);
+                      const srcLabel = getNoteSourceLabel(note, locale);
+                      const aiStatus = getNoteAiStatus(note, locale);
                       return (
                         <tr
                           key={entryKey}
                           onClick={() => onOpenMeetingNote?.(note.id)}
-                          className={`cursor-pointer group ${
-                            isSelected ? 'bg-[#EEF4FF]/50' : 'hover:bg-slate-50/80'
+                          className={`cursor-pointer group transition-colors duration-150 ${
+                            isSelected
+                              ? 'bg-[#EEF4FF]/70 hover:bg-[#E5EEFF]/80 shadow-[inset_2px_0_0_0_#2563EB]'
+                              : 'hover:bg-[#F4F7FC] hover:shadow-[inset_2px_0_0_0_#93C5FD]'
                           }`}
                         >
                           <td
-                            className="py-3 pl-4 pr-2"
+                            className="py-3.5 pl-4 pr-2"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <input
                               type="checkbox"
                               checked={isSelected}
                               onChange={() => toggleSelectKey(entryKey)}
-                              aria-label={`选择 ${note.title}`}
+                              aria-label={listCopy.selectItemAria(note.title)}
                               className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
-                                isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                                isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
                               }`}
                             />
                           </td>
-                          <td className="py-3.5 px-3 min-w-[220px]">
-                            <div className="space-y-0.5">
-                              <div className="text-[13px] font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[560px]">
+                          <td className="py-3.5 px-3 overflow-hidden">
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors duration-150 truncate leading-snug">
                                 {note.title}
                               </div>
                               {selectedFolder?.id === 'folder-all' && (
-                                <div className="text-[11px] text-slate-400">
+                                <div className="text-[12px] text-slate-500 truncate">
                                   {note.folderId === 'folder-all'
-                                    ? '未归类'
-                                    : folderNameMap[note.folderId] || '未归类'}
+                                    ? listCopy.uncategorized
+                                    : folderNameMap[note.folderId] || listCopy.uncategorized}
                                 </div>
                               )}
                             </div>
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap text-slate-600">
-                            <span className="inline-flex items-center gap-1.5">
-                              <Mic className="w-3.5 h-3.5 text-blue-500/80 shrink-0" />
-                              <span>{srcLabel}</span>
+                          <td className="py-3.5 px-3 whitespace-nowrap text-[13px] text-slate-700 overflow-hidden">
+                            <span className="inline-flex items-center gap-1.5 max-w-full">
+                              <Mic className="w-3.5 h-3.5 text-blue-500/85 shrink-0" />
+                              <span className="truncate">{srcLabel}</span>
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[11px]">
+                          <td className="py-3.5 px-3 text-slate-600 tabular-nums whitespace-nowrap font-mono text-[12.5px]">
                             <span
                               className={`inline-flex items-center gap-1 ${
-                                !isPureText && isAbnormalDuration(note.durationSec || 60) ? 'text-amber-600' : ''
+                                !isPureText && isAbnormalDuration(note.durationSec || 60) ? 'text-amber-600 font-medium' : ''
                               }`}
                               title={
                                 !isPureText && isAbnormalDuration(note.durationSec || 60)
-                                  ? '时长可能异常，请确认原音频'
+                                  ? listCopy.abnormalDurationTitle
                                   : undefined
                               }
                             >
                               {!isPureText && isAbnormalDuration(note.durationSec || 60) && (
-                                <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                               )}
                               {isPureText ? '—' : formatDurationLabel(note.durationSec || 60)}
                             </span>
                           </td>
-                          <td className={`py-3 px-3 whitespace-nowrap text-[11px] ${aiStatus.colorClass}`}>
+                          <td className={`py-3.5 px-3 whitespace-nowrap text-[12.5px] font-medium ${aiStatus.colorClass}`}>
                             <span className="inline-flex items-center gap-1.5">
                               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${aiStatus.dotClass}`} />
                               {aiStatus.label}
                             </span>
                           </td>
-                          <td className="py-3 px-3 text-slate-400 tabular-nums whitespace-nowrap font-mono text-[11px]">
+                          <td className="py-3.5 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[12.5px]">
                             {formatListTimestamp(note.createdAt)}
                           </td>
                           <td
-                            className="py-3 px-4 text-right whitespace-nowrap"
+                            className="py-3.5 px-4 text-right whitespace-nowrap"
                             onClick={(e) => e.stopPropagation()}
                           >
                             {renderRowMoreMenu}
@@ -2786,8 +3216,8 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
 
                     const item = entry.item;
                     const isLinked = Boolean(linkedNoteIds?.[item.id] || item.linkedNoteId);
-                    const sourceLabel = getMediaSourceLabel(item, isLinked);
-                    const aiStatus = getMediaAiStatus(item);
+                    const sourceLabel = getMediaSourceLabel(item, isLinked, locale);
+                    const aiStatus = getMediaAiStatus(item, locale);
                     const platform = detectMediaPlatform(item);
                     const displayMeta = formatDisplayTitle(item);
                     const isCommentItem = item.sourceType === 'comment';
@@ -2804,25 +3234,27 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                             setDetailTab('transcript');
                           }
                         }}
-                        className={`cursor-pointer group ${
-                          isSelected ? 'bg-[#EEF4FF]/50' : 'hover:bg-slate-50/80'
+                        className={`cursor-pointer group transition-colors duration-150 ${
+                          isSelected
+                            ? 'bg-[#EEF4FF]/70 hover:bg-[#E5EEFF]/80 shadow-[inset_2px_0_0_0_#2563EB]'
+                            : 'hover:bg-[#F4F7FC] hover:shadow-[inset_2px_0_0_0_#93C5FD]'
                         }`}
                       >
                         <td
-                          className="py-3 pl-4 pr-2"
+                          className="py-3.5 pl-4 pr-2"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <input
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleSelectKey(entryKey)}
-                            aria-label={`选择 ${displayMeta.title}`}
+                            aria-label={listCopy.selectItemAria(displayMeta.title)}
                             className={`w-3.5 h-3.5 rounded border-slate-300 text-[#2563EB] cursor-pointer transition-opacity ${
-                              isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                              isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
                             }`}
                           />
                         </td>
-                        <td className="py-3.5 px-3 min-w-[220px]">
+                        <td className="py-3.5 px-3 overflow-hidden">
                           {renamingId === item.id ? (
                             <form
                               onSubmit={(e) => {
@@ -2839,56 +3271,56 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 autoFocus
                                 value={renamingValue}
                                 onChange={(e) => setRenamingValue(e.target.value)}
-                                className="h-7 px-2 border border-blue-400 rounded text-xs flex-1 focus:outline-none"
+                                className="h-7 px-2 border border-blue-400 rounded text-[13px] flex-1 focus:outline-none"
                               />
-                              <button type="submit" className="h-7 px-2 rounded bg-[#2563EB] text-white text-[11px]">
-                                保存
+                              <button type="submit" className="h-7 px-2.5 rounded bg-[#2563EB] text-white text-[12px]">
+                                {listCopy.save}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setRenamingId(null)}
-                                className="h-7 px-2 rounded border border-slate-200 text-slate-600 text-[11px]"
+                                className="h-7 px-2.5 rounded border border-slate-200 text-slate-600 text-[12px]"
                               >
-                                取消
+                                {listCopy.cancel}
                               </button>
                             </form>
                           ) : (
-                            <div className="space-y-0.5">
-                              <div className="text-[13px] font-semibold text-slate-900 group-hover:text-[#2563EB] truncate max-w-[560px]">
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="text-[13.5px] font-semibold text-slate-900 group-hover:text-[#2563EB] transition-colors duration-150 truncate leading-snug">
                                 {displayMeta.title}
                               </div>
                               {(selectedFolder?.id === 'folder-all' || displayMeta.rawFileHint) && (
-                                <div className="text-[11px] text-slate-400 flex items-center gap-1.5 truncate max-w-[560px]">
+                                <div className="text-[12px] text-slate-500 flex items-center gap-1.5 truncate">
                                   {selectedFolder?.id === 'folder-all' && (
-                                    <span>
+                                    <span className="shrink-0">
                                       {item.folderId === 'folder-all'
-                                        ? '未归类'
-                                        : folderNameMap[item.folderId] || '未归类'}
+                                        ? listCopy.uncategorized
+                                        : folderNameMap[item.folderId] || listCopy.uncategorized}
                                     </span>
                                   )}
                                   {selectedFolder?.id === 'folder-all' && displayMeta.rawFileHint && (
-                                    <span className="text-slate-300">·</span>
+                                    <span className="text-slate-300 shrink-0">·</span>
                                   )}
                                   {displayMeta.rawFileHint && (
-                                    <span className="font-mono text-[10px] truncate">{displayMeta.rawFileHint}</span>
+                                    <span className="font-mono text-[11px] text-slate-400 truncate">{displayMeta.rawFileHint}</span>
                                   )}
                                 </div>
                               )}
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap text-slate-600">
-                          <span className="inline-flex items-center gap-1.5">
+                        <td className="py-3.5 px-3 whitespace-nowrap text-[13px] text-slate-700 overflow-hidden">
+                          <span className="inline-flex items-center gap-1.5 max-w-full">
                             {item.sourceType === 'link' || item.sourceType === 'comment' ? (
                               <PlatformGlyph platform={platform} />
                             ) : item.sourceType === 'recording' ? (
-                              <Mic className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <Mic className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                             ) : (
-                              <FileAudio className="w-3.5 h-3.5 text-amber-500/80 shrink-0" />
+                              <FileAudio className="w-3.5 h-3.5 text-amber-500/90 shrink-0" />
                             )}
-                            <span>{sourceLabel}</span>
+                            <span className="truncate">{sourceLabel}</span>
                             {item.sourceType === 'comment' && item.comments && item.comments.length > 0 && (
-                              <span className="text-[10px] text-slate-400 tabular-nums">
+                              <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
                                 ({item.comments.length})
                               </span>
                             )}
@@ -2899,16 +3331,16 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                                 rel="noreferrer"
                                 onClick={(e) => e.stopPropagation()}
                                 title="打开原始链接"
-                                className="text-slate-400 hover:text-[#2563EB] transition-colors"
+                                className="text-slate-400 hover:text-[#2563EB] transition-colors shrink-0"
                               >
-                                <ExternalLink className="w-3 h-3" />
+                                <ExternalLink className="w-3.5 h-3.5" />
                               </a>
                             )}
                           </span>
                         </td>
-                        <td className="py-3 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[11px]">
+                        <td className="py-3.5 px-3 text-slate-600 tabular-nums whitespace-nowrap font-mono text-[12.5px]">
                           {isCommentItem ? (
-                            <span className="font-sans text-slate-500">
+                            <span className="font-sans text-[12.5px] text-slate-600">
                               {item.comments?.length ? `${item.comments.length} 条评论` : '评论样本'}
                             </span>
                           ) : (
@@ -2916,22 +3348,22 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                               className={`inline-flex items-center gap-1 ${abnormal ? 'text-amber-600 font-medium' : ''}`}
                               title={abnormal ? '时长可能异常，请确认原音频' : undefined}
                             >
-                              {abnormal && <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />}
+                              {abnormal && <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
                               {formatDurationLabel(item.durationSec)}
                             </span>
                           )}
                         </td>
-                        <td className={`py-3 px-3 whitespace-nowrap text-[11px] ${aiStatus.colorClass}`}>
+                        <td className={`py-3.5 px-3 whitespace-nowrap text-[12.5px] font-medium ${aiStatus.colorClass}`}>
                           <span className="inline-flex items-center gap-1.5">
                             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${aiStatus.dotClass}`} />
                             {aiStatus.label}
                           </span>
                         </td>
-                        <td className="py-3 px-3 text-slate-400 tabular-nums whitespace-nowrap font-mono text-[11px]">
+                        <td className="py-3.5 px-3 text-slate-500 tabular-nums whitespace-nowrap font-mono text-[12.5px]">
                           {formatListTimestamp(item.createdAt)}
                         </td>
                         <td
-                          className="py-3 px-4 text-right whitespace-nowrap"
+                          className="py-3.5 px-4 text-right whitespace-nowrap"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {renderRowMoreMenu}
@@ -2950,19 +3382,22 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 text-xs text-slate-500 shrink-0">
               <div className="flex items-center gap-3 tabular-nums">
                 <span>
-                  共 {totalEntries} 条，当前第 {pageStartIndex + 1}–
-                  {Math.min(pageStartIndex + pageSize, totalEntries)} 条
+                  {listCopy.paginationSummary(
+                    totalEntries,
+                    pageStartIndex + 1,
+                    Math.min(pageStartIndex + pageSize, totalEntries)
+                  )}
                 </span>
                 <div className="relative">
                   <select
                     value={pageSize}
                     onChange={(e) => setPageSize(Number(e.target.value))}
-                    aria-label="每页显示条数"
+                    aria-label={listCopy.perPageAria}
                     className="appearance-none h-7 pl-2.5 pr-7 text-xs bg-white border border-slate-200 rounded-lg text-slate-600 hover:border-slate-300 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
                   >
-                    <option value={10}>10 条/页</option>
-                    <option value={20}>20 条/页</option>
-                    <option value={50}>50 条/页</option>
+                    <option value={10}>{listCopy.perPageOption(10)}</option>
+                    <option value={20}>{listCopy.perPageOption(20)}</option>
+                    <option value={50}>{listCopy.perPageOption(50)}</option>
                   </select>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
@@ -2976,7 +3411,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   className="h-7 px-2.5 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 transition-colors"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
-                  上一页
+                  {listCopy.prevPage}
                 </button>
 
                 {paginationItems.map((item, idx) =>
@@ -3006,7 +3441,7 @@ export const MediaAssistantView: React.FC<MediaAssistantViewProps> = ({
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                   className="h-7 px-2.5 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1 transition-colors"
                 >
-                  下一页
+                  {listCopy.nextPage}
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>

@@ -6,12 +6,13 @@ import {
   Clock,
   Crown,
   FileText,
+  Gem,
   Gift,
+  Globe,
   Home,
-  Keyboard,
   KeyRound,
   Link2,
-  LogIn,
+  LogOut,
   Menu,
   MessageSquare,
   Mic,
@@ -24,7 +25,6 @@ import {
   Plus,
   Radio,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   User,
@@ -41,6 +41,67 @@ import { BillingConfig, MediaFolder, OrgId, QuotaState, TopSection } from '../ty
 import { DEFAULT_BILLING_CONFIG, computeBucketSummary } from '../utils/billingEngine';
 import { AccountSubTab } from './AccountPlanView';
 import { FOLDER_ICON_OPTIONS, FolderIcon } from './FolderIcon';
+
+const SIDEBAR_I18N: Record<
+  UiLocale,
+  {
+    newRecord: string;
+    importShort: string;
+    linkShort: string;
+    noteShort: string;
+    allFiles: string;
+    sharedWithMe: string;
+    referral: string;
+    pricing: string;
+    tutorial: string;
+    signOut: string;
+    switchPerspective: string;
+    newFolder: string;
+  }
+> = {
+  zh: {
+    newRecord: '新建记录',
+    importShort: '导入',
+    linkShort: '链接',
+    noteShort: '笔记',
+    allFiles: '全部文件',
+    sharedWithMe: '与我共享',
+    referral: '邀请好友',
+    pricing: '定价',
+    tutorial: '两分钟互动教程',
+    signOut: '退出登录',
+    switchPerspective: '视角切换',
+    newFolder: '新建文件夹',
+  },
+  en: {
+    newRecord: 'New Recording',
+    importShort: 'Import',
+    linkShort: 'Link',
+    noteShort: 'Note',
+    allFiles: 'All Files',
+    sharedWithMe: 'Shared with me',
+    referral: 'Refer friends',
+    pricing: 'Pricing',
+    tutorial: '2-min tour',
+    signOut: 'Sign out',
+    switchPerspective: 'Switch view',
+    newFolder: 'New folder',
+  },
+  vi: {
+    newRecord: 'Ghi âm mới',
+    importShort: 'Nhập',
+    linkShort: 'Liên kết',
+    noteShort: 'Ghi chú',
+    allFiles: 'Tất cả tệp',
+    sharedWithMe: 'Được chia sẻ',
+    referral: 'Mời bạn bè',
+    pricing: 'Bảng giá',
+    tutorial: 'Hướng dẫn 2 phút',
+    signOut: 'Đăng xuất',
+    switchPerspective: 'Chuyển góc nhìn',
+    newFolder: 'Thư mục mới',
+  },
+};
 
 interface VamxSidebarProps {
   activeSection: TopSection;
@@ -136,8 +197,10 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
 }) => {
   const unreadSharedInviteCount = unreadSharedInvites.length;
   const { locale, setLocale, t } = useI18n();
+  const sCopy = SIDEBAR_I18N[locale] || SIDEBAR_I18N.zh;
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [showPerspectiveSub, setShowPerspectiveSub] = useState(false);
   const [showShortcutsPopover, setShowShortcutsPopover] = useState(false);
   const [showReminderPopover, setShowReminderPopover] = useState(false);
   const [foldersExpanded, setFoldersExpanded] = useState(false);
@@ -448,7 +511,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             onQuickNewRecording();
             if (isMobileDrawer) setMobileOpen(false);
           }}
-          title="新建记录"
+          title={sCopy.newRecord}
           className={`w-full h-9 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[13px] font-medium flex items-center justify-center gap-1.5 shadow-[0_1px_2px_rgba(37,99,235,0.24)] transition-all ${
             tutorialFocus === 'new-record'
               ? 'ring-2 ring-[#2563EB] ring-offset-2 ring-offset-[#F8FAFC] shadow-[0_0_0_5px_rgba(37,99,235,0.22),0_8px_20px_-4px_rgba(37,99,235,0.42)] opacity-100 relative z-20 scale-[1.01]'
@@ -458,7 +521,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           }`}
         >
           <Mic className={`w-3.5 h-3.5 shrink-0 ${hasActiveRecording ? 'animate-pulse' : ''}`} />
-          {!isCollapsed && <span className="truncate">新建记录</span>}
+          {!isCollapsed && <span className="truncate">{sCopy.newRecord}</span>}
         </button>
 
         {isCollapsed ? (
@@ -524,7 +587,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               className="h-8 text-slate-600 hover:bg-[#EEF4FF]/65 hover:text-[#2563EB] transition-colors flex items-center justify-center gap-1 text-[11.5px] font-medium"
             >
               <Upload className="w-3 h-3 shrink-0 opacity-75" />
-              <span>导入</span>
+              <span>{sCopy.importShort}</span>
             </button>
 
             <button
@@ -539,7 +602,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               className="h-8 text-slate-700 hover:bg-[#EEF4FF] hover:text-[#2563EB] transition-colors flex items-center justify-center gap-1 text-[11.5px] font-medium"
             >
               <Link2 className="w-3 h-3 shrink-0 text-[#2563EB]/85" />
-              <span>链接</span>
+              <span>{sCopy.linkShort}</span>
             </button>
 
             <button
@@ -553,7 +616,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               className="h-8 text-slate-600 hover:bg-[#EEF4FF]/65 hover:text-[#2563EB] transition-colors flex items-center justify-center gap-1 text-[11.5px] font-medium"
             >
               <FileText className="w-3 h-3 shrink-0 opacity-75" />
-              <span>笔记</span>
+              <span>{sCopy.noteShort}</span>
             </button>
           </div>
         )}
@@ -849,7 +912,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                       open={foldersExpanded}
                       className="w-4 h-4 shrink-0 opacity-85"
                     />
-                    <span className="flex-1 min-w-0 truncate">全部文件</span>
+                    <span className="flex-1 min-w-0 truncate">{sCopy.allFiles}</span>
                     <span
                       className={`text-[10px] font-mono tabular-nums shrink-0 ${
                         isAllFilesActive ? 'text-[#2563EB]/65' : 'text-slate-400'
@@ -866,8 +929,8 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                         setFoldersExpanded(true);
                         setCreatingFolder(true);
                       }}
-                      title="新建文件夹"
-                      aria-label="新建文件夹"
+                      title={sCopy.newFolder}
+                      aria-label={sCopy.newFolder}
                       className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
                         isAllFilesActive
                           ? 'text-[#2563EB]/70 hover:text-[#2563EB] hover:bg-blue-100/70'
@@ -953,7 +1016,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
           </span>
           {!isCollapsed && (
             <>
-              <span className="flex-1 min-w-0 truncate text-left">与我共享</span>
+              <span className="flex-1 min-w-0 truncate text-left">{sCopy.sharedWithMe}</span>
               {unreadSharedInviteCount > 0 && (
                 <span
                   aria-label={`${unreadSharedInviteCount} 条新共享邀请`}
@@ -981,7 +1044,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                 setShowShortcutsPopover(false);
                 goSection('referral');
               }}
-              aria-label="邀请好友"
+              aria-label={sCopy.referral}
               className={`group/tip relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
                 activeSection === 'referral'
                   ? 'bg-slate-200/75 text-slate-900'
@@ -990,27 +1053,28 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
             >
               <Gift className="w-4 h-4" />
               <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
-                邀请好友
+                {sCopy.referral}
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => {
-                setShowShortcutsPopover((v) => !v);
+                setShowShortcutsPopover(false);
                 setShowQuotaPopover(false);
                 setShowUserMenu(false);
+                goSection('pricing');
               }}
-              aria-label="快捷键说明"
+              aria-label={sCopy.pricing}
               className={`group/tip relative w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                showShortcutsPopover
+                activeSection === 'pricing'
                   ? 'bg-slate-200/75 text-slate-900'
                   : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
             >
-              <Keyboard className="w-4 h-4" />
+              <Gem className="w-4 h-4" />
               <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
-                快捷键
+                {sCopy.pricing}
               </span>
             </button>
 
@@ -1023,7 +1087,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                   onStartDemoTutorial();
                   if (isMobileDrawer) setMobileOpen(false);
                 }}
-                aria-label="两分钟互动教程"
+                aria-label={sCopy.tutorial}
                 className="group/tip relative w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-[#2563EB] hover:bg-[#EEF4FF] transition-colors"
               >
                 <PlayCircle className="w-4 h-4" />
@@ -1031,7 +1095,7 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
                   <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#2563EB] ring-2 ring-[#F8FAFC]" />
                 )}
                 <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium whitespace-nowrap shadow-lg z-50">
-                  两分钟互动教程
+                  {sCopy.tutorial}
                 </span>
               </button>
             )}
@@ -1467,127 +1531,137 @@ export const VamxSidebar: React.FC<VamxSidebarProps> = ({
               {showUserMenu && (
             <div
               data-user-menu
-              className="fixed md:absolute left-3 md:left-full bottom-14 md:bottom-0 md:ml-2 w-56 bg-white rounded-xl border border-slate-200 shadow-2xl py-1.5 z-50 text-xs"
+              className={`bg-white rounded-xl border border-slate-200/90 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.16),0_2px_8px_rgba(15,23,42,0.05)] py-1.5 z-50 text-xs ${
+                isCollapsed
+                  ? 'fixed md:absolute left-3 md:left-full bottom-14 md:bottom-0 md:ml-2 w-56'
+                  : 'absolute left-0 right-0 bottom-full mb-2 w-full'
+              }`}
             >
               <button
                 type="button"
                 onClick={() => handleOpenAccount('profile')}
-                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition-colors"
               >
-                <User className="w-3.5 h-3.5 text-slate-400" />
-                {t.header.profileMenu}
+                <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">{t.header.profileMenu}</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleOpenAccount('password')}
-                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition-colors"
               >
-                <KeyRound className="w-3.5 h-3.5 text-slate-400" />
-                {t.header.passwordMenu}
+                <KeyRound className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">{t.header.passwordMenu}</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleOpenAccount('plan')}
-                className="w-full px-3.5 py-2 text-left text-[#2563EB] font-medium hover:bg-[#EEF4FF]/60 flex items-center gap-2"
+                className="w-full px-3.5 py-2 text-left text-[#2563EB] font-medium hover:bg-[#EEF4FF]/60 flex items-center gap-2.5 transition-colors"
               >
-                <Crown className="w-3.5 h-3.5" />
-                {t.header.myPlanMenu}
+                <Crown className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{t.header.myPlanMenu}</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleOpenAccount('speechline')}
-                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition-colors"
               >
-                <Radio className="w-3.5 h-3.5 text-slate-400" />
-                {t.header.speechLineMenu}
+                <Radio className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">{t.header.speechLineMenu}</span>
               </button>
 
               <div className="my-1.5 border-t border-slate-100" />
+
+              <div className="w-full px-3.5 py-1.5 flex items-center justify-between gap-2 text-slate-700">
+                <span className="inline-flex items-center gap-2.5 shrink-0">
+                  <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate">{locale === 'en' ? 'Language' : locale === 'vi' ? 'Ngôn ngữ' : '语言'}</span>
+                </span>
+                <div className="relative shrink-0">
+                  <select
+                    aria-label={t.header.uiLangLabel}
+                    value={locale}
+                    onChange={(e) => setLocale(e.target.value as UiLocale)}
+                    className="appearance-none bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded-md h-6 pl-2 pr-5 text-[11px] font-medium text-slate-700 focus:outline-none focus:border-[#2563EB] cursor-pointer transition-colors"
+                  >
+                    {UI_LOCALE_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-slate-400 absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+
               <button
                 type="button"
-                onClick={() => {
-                  setShowUserMenu(false);
-                  goSection('pricing');
-                }}
-                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                onClick={() => setShowPerspectiveSub((v) => !v)}
+                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center justify-between gap-2 transition-colors"
+                aria-expanded={showPerspectiveSub}
               >
-                <Sparkles className="w-3.5 h-3.5 text-slate-400" />
-                {t.header.navPricing}
+                <span className="inline-flex items-center gap-2.5 min-w-0">
+                  <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate">{sCopy.switchPerspective}</span>
+                </span>
+                <ChevronRight
+                  className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                    showPerspectiveSub ? 'rotate-90' : ''
+                  }`}
+                />
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowUserMenu(false);
-                  goSection('referral');
-                }}
-                className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-              >
-                <Gift className="w-3.5 h-3.5 text-slate-400" />
-                {t.header.navReferral}
-              </button>
-              {onOpenAuthPreview && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowUserMenu(false);
-                    setMobileOpen(false);
-                    onOpenAuthPreview();
-                  }}
-                  className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2"
-                >
-                  <LogIn className="w-3.5 h-3.5 text-slate-400" />
-                  登录 / 注册页预览
-                </button>
+
+              {showPerspectiveSub && (
+                <div className="mx-2 mb-1 p-1 rounded-lg bg-slate-50 border border-slate-100 space-y-0.5">
+                  {(
+                    [
+                      { id: 'org-a-host', label: t.header.actorOrgA },
+                      { id: 'interpreter', label: t.header.actorInterpreter },
+                      { id: 'guest', label: t.header.actorGuest },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setShowPerspectiveSub(false);
+                        setShowUserMenu(false);
+                        setMobileOpen(false);
+                        onChangeActorContext(opt.id);
+                      }}
+                      className={`w-full px-2.5 py-1.5 rounded-md text-left flex items-center justify-between gap-2 hover:bg-white text-[11px] transition-colors ${
+                        activeActorContext === opt.id
+                          ? 'text-[#2563EB] font-semibold bg-white shadow-2xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      <span className="truncate">{opt.label}</span>
+                      {activeActorContext === opt.id && (
+                        <span className="text-[10px] shrink-0">•</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
               )}
 
-              <div className="my-1.5 border-t border-slate-100" />
-              <div className="px-3.5 py-1 text-[11px] font-medium text-slate-400">
-                {t.header.uiLangLabel}
-              </div>
-              <div className="px-3 pb-1">
-                <select
-                  aria-label={t.header.uiLangLabel}
-                  value={locale}
-                  onChange={(e) => setLocale(e.target.value as UiLocale)}
-                  className="w-full h-8 px-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#2563EB]"
-                >
-                  {UI_LOCALE_OPTIONS.map((opt) => (
-                    <option key={opt.code} value={opt.code}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="my-1.5 border-t border-slate-100" />
-              <div className="px-3.5 py-1 text-[10px] font-medium text-slate-400">
-                视角切换
-              </div>
-              {(
-                [
-                  { id: 'org-a-host', label: t.header.actorOrgA },
-                  { id: 'interpreter', label: t.header.actorInterpreter },
-                  { id: 'guest', label: t.header.actorGuest },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setShowUserMenu(false);
-                    setMobileOpen(false);
-                    onChangeActorContext(opt.id);
-                  }}
-                  className={`w-full px-3.5 py-1.5 text-left flex items-center justify-between hover:bg-slate-50 text-[11px] ${
-                    activeActorContext === opt.id
-                      ? 'text-[#2563EB] font-semibold'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  <span className="truncate">{opt.label}</span>
-                  {activeActorContext === opt.id && <span className="text-[10px]">当前</span>}
-                </button>
-              ))}
+              {onOpenAuthPreview && (
+                <>
+                  <div className="my-1.5 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPerspectiveSub(false);
+                      setShowUserMenu(false);
+                      setMobileOpen(false);
+                      onOpenAuthPreview();
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-slate-600 hover:text-rose-600 hover:bg-rose-50/70 flex items-center gap-2.5 transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{sCopy.signOut}</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
             </div>

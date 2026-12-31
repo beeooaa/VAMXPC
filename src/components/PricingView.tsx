@@ -34,7 +34,7 @@ interface PricingViewProps {
 const SilverDiamondEmblem: React.FC = () => (
   <svg
     viewBox="0 0 84 84"
-    className="w-[76px] h-[76px] shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
+    className="w-[96px] h-[96px] -my-2 -mr-1 shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
     aria-hidden="true"
   >
     <defs>
@@ -122,7 +122,7 @@ const SilverDiamondEmblem: React.FC = () => (
 const BlueDiamondEmblem: React.FC = () => (
   <svg
     viewBox="0 0 84 84"
-    className="w-[76px] h-[76px] shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
+    className="w-[96px] h-[96px] -my-2 -mr-1 shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
     aria-hidden="true"
   >
     <defs>
@@ -220,7 +220,7 @@ const BlueDiamondEmblem: React.FC = () => (
 const GoldHexEmblem: React.FC = () => (
   <svg
     viewBox="0 0 84 84"
-    className="w-[76px] h-[76px] shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
+    className="w-[96px] h-[96px] -my-2 -mr-1 shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5"
     aria-hidden="true"
   >
     <defs>
@@ -350,9 +350,18 @@ export const PricingView: React.FC<PricingViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F9FC] flex flex-col">
+    <div className="min-h-full bg-[#F7F9FC] flex flex-col">
+      {toastMsg && (
+        <div
+          role="status"
+          className="fixed top-5 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] px-4 py-2 rounded-full bg-white border border-emerald-200/90 text-emerald-700 text-xs font-medium shadow-[0_12px_32px_rgba(15,23,42,0.12)]"
+        >
+          {toastMsg}
+        </div>
+      )}
+
       {/* Atmospheric Frosted-Glass Hero Band */}
-      <div className="relative overflow-hidden pt-16 pb-40 px-6 bg-[linear-gradient(125deg,#F2F7FF_0%,#EEF4FF_42%,#F7F9FC_100%)]">
+      <div className="relative overflow-hidden shrink-0 pt-7 sm:pt-9 pb-24 sm:pb-28 px-6 bg-[linear-gradient(125deg,#F2F7FF_0%,#EEF4FF_42%,#F7F9FC_100%)]">
         {!heroImgFailed && (
           <img
             src={pricingHeroBg}
@@ -368,15 +377,15 @@ export const PricingView: React.FC<PricingViewProps> = ({
           className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/35 via-white/15 to-[#F7F9FC]"
         />
 
-        <div className="relative max-w-2xl mx-auto text-center space-y-4">
+        <div className="relative max-w-2xl mx-auto text-center space-y-2.5">
           <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#2563EB]">
-            <ShieldCheck className="w-4 h-4" />
+            <ShieldCheck className="w-3.5 h-3.5" />
             <span>全功能开放 · 仅按统一 AI 服务分钟与购买价格区分</span>
           </div>
-          <h1 className="text-[30px] sm:text-[36px] font-bold text-[#0F172A] tracking-tight leading-tight">
+          <h1 className="text-[26px] sm:text-[30px] font-bold text-[#0F172A] tracking-tight leading-tight">
             选择最合适的方案
           </h1>
-          <p className="text-sm sm:text-[15px] text-slate-600 max-w-xl mx-auto leading-relaxed">
+          <p className="text-[13px] sm:text-sm text-slate-600 max-w-xl mx-auto leading-snug">
             免费版与付费会员均享有全部已上线功能；需要更多服务分钟时按需充值或订阅
           </p>
           <div className="pt-1 flex justify-center">
@@ -384,7 +393,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenMyPlan}
-                className="h-9 px-4 rounded-xl bg-white/90 hover:bg-white border border-slate-200/90 shadow-xs text-xs font-medium text-slate-700 hover:text-[#2563EB] inline-flex items-center gap-2 transition-colors tabular-nums"
+                className="h-8 px-3.5 rounded-xl bg-white/90 hover:bg-white border border-slate-200/90 shadow-xs text-xs font-medium text-slate-700 hover:text-[#2563EB] inline-flex items-center gap-2 transition-colors tabular-nums"
               >
                 <Crown className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>当前套餐：{currentTierTitle}</span>
@@ -398,7 +407,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
                 </span>
               </button>
             ) : (
-              <div className="h-9 px-4 rounded-xl bg-white/90 border border-slate-200/90 shadow-xs text-xs font-medium text-slate-700 inline-flex items-center gap-2 tabular-nums">
+              <div className="h-8 px-3.5 rounded-xl bg-white/90 border border-slate-200/90 shadow-xs text-xs font-medium text-slate-700 inline-flex items-center gap-2 tabular-nums">
                 <Crown className="w-3.5 h-3.5 text-[#2563EB]" />
                 <span>当前套餐：{currentTierTitle}</span>
                 <span className="text-slate-300">·</span>
@@ -416,31 +425,25 @@ export const PricingView: React.FC<PricingViewProps> = ({
       </div>
 
       {/* Three Overlapping Pricing Cards */}
-      <div className="relative z-10 max-w-[1140px] w-full mx-auto px-6 -mt-28 pb-16 space-y-8">
-        {toastMsg && (
-          <div className="max-w-lg mx-auto px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium text-center shadow-xs">
-            {toastMsg}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+      <div className="relative z-10 flex-1 max-w-[1120px] w-full mx-auto px-6 -mt-20 pb-5 sm:pb-6 flex flex-col justify-between gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
           {/* Card 1: 免费版 */}
-          <section className="group bg-white rounded-2xl border border-slate-200/75 p-7 sm:p-8 flex flex-col justify-between shadow-[0_12px_40px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_48px_rgba(15,23,42,0.09)] transition-shadow">
-            <div className="space-y-6">
+          <section className="group bg-white rounded-2xl border border-slate-200/75 p-5 sm:p-6 flex flex-col justify-between shadow-[0_12px_36px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_44px_rgba(15,23,42,0.09)] transition-shadow">
+            <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-[20px] font-bold text-[#0F172A] tracking-tight">免费版</h2>
-                  <p className="text-xs text-slate-500 mt-1.5">基础使用免费 · 全功能开放</p>
+                  <h2 className="text-[18px] font-bold text-[#0F172A] tracking-tight">免费版</h2>
+                  <p className="text-xs text-slate-500 mt-1">基础使用免费 · 全功能开放</p>
                 </div>
                 <SilverDiamondEmblem />
               </div>
 
-              <div className="pt-8 space-y-2 min-h-[104px]">
+              <div className="pt-7 space-y-1.5 min-h-[88px]">
                 <div className="flex items-baseline gap-1">
-                  <span className="text-[36px] font-bold text-[#0F172A] tracking-tight tabular-nums leading-none">
+                  <span className="text-[32px] font-bold text-[#0F172A] tracking-tight tabular-nums leading-none">
                     ¥0
                   </span>
-                  <span className="text-sm text-slate-500">/月</span>
+                  <span className="text-xs text-slate-500">/月</span>
                 </div>
                 <div className="text-xs text-slate-400 tabular-nums">
                   自然月自动刷新 {billingConfig.freeMonthlyMin.toLocaleString()} 分钟
@@ -450,20 +453,20 @@ export const PricingView: React.FC<PricingViewProps> = ({
               <button
                 type="button"
                 onClick={onStartFree}
-                className="w-full h-11 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 transition-colors"
+                className="w-full h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[13.5px] font-medium text-slate-800 transition-colors"
               >
                 免费开始使用
               </button>
 
-              <ul className="space-y-3 text-[13px] text-slate-700 pt-1">
+              <ul className="space-y-2 text-[12.5px] text-slate-700 pt-0.5">
                 {[
                   `每月 ${billingConfig.freeMonthlyMin.toLocaleString()} AI 服务分钟（自然月刷新）`,
                   '开放转写、总结、导图、10,000+模板、Ask VAMX',
                   '开放实时文字/语音翻译与会议同声传译',
                   '未用月度额度不结转，可直接购买充值包',
                 ].map((feat) => (
-                  <li key={feat} className="flex items-start gap-2.5">
-                    <Check className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                  <li key={feat} className="flex items-start gap-2">
+                    <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" />
                     <span className="leading-snug">{feat}</span>
                   </li>
                 ))}
@@ -472,22 +475,22 @@ export const PricingView: React.FC<PricingViewProps> = ({
           </section>
 
           {/* Card 2: 专业版 */}
-          <section className="group bg-white rounded-2xl border border-blue-200/90 p-7 sm:p-8 flex flex-col justify-between shadow-[0_14px_44px_rgba(37,99,235,0.1)] hover:shadow-[0_18px_52px_rgba(37,99,235,0.14)] transition-shadow">
-            <div className="space-y-6">
+          <section className="group bg-white rounded-2xl border border-blue-200/90 p-5 sm:p-6 flex flex-col justify-between shadow-[0_14px_40px_rgba(37,99,235,0.1)] hover:shadow-[0_18px_48px_rgba(37,99,235,0.14)] transition-shadow">
+            <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-[20px] font-bold text-[#0F172A] tracking-tight">专业版</h2>
-                  <p className="text-xs text-slate-500 mt-1.5">高频使用订阅 · 更低分钟单价</p>
+                  <h2 className="text-[18px] font-bold text-[#0F172A] tracking-tight">专业版</h2>
+                  <p className="text-xs text-slate-500 mt-1">高频使用订阅 · 更低分钟单价</p>
                 </div>
                 <BlueDiamondEmblem />
               </div>
 
-              <div className="space-y-2.5 min-h-[104px]">
-                <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-slate-200/70">
+              <div className="space-y-1.5 min-h-[88px]">
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200/70">
                   <button
                     type="button"
                     onClick={() => setBillingCycle('monthly')}
-                    className={`h-7 px-3.5 rounded-lg text-xs font-medium transition-all ${
+                    className={`h-6 px-3 rounded-md text-xs font-medium transition-all ${
                       billingCycle === 'monthly'
                         ? 'bg-white text-[#2563EB] shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
@@ -498,7 +501,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setBillingCycle('yearly')}
-                    className={`h-7 px-3.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap ${
+                    className={`h-6 px-3 rounded-md text-xs font-medium transition-all whitespace-nowrap ${
                       billingCycle === 'yearly'
                         ? 'bg-white text-[#2563EB] shadow-2xs'
                         : 'text-slate-500 hover:text-slate-800'
@@ -509,12 +512,12 @@ export const PricingView: React.FC<PricingViewProps> = ({
                 </div>
 
                 <div className="flex items-baseline gap-1">
-                  <span className="text-[36px] font-bold text-[#2563EB] tracking-tight tabular-nums leading-none">
+                  <span className="text-[32px] font-bold text-[#2563EB] tracking-tight tabular-nums leading-none">
                     {billingCycle === 'monthly'
                       ? formatPriceCny(billingConfig.proMonthlyPriceCny)
                       : formatPriceCny(billingConfig.proYearlyPriceCny)}
                   </span>
-                  <span className="text-sm text-slate-500">
+                  <span className="text-xs text-slate-500">
                     {billingCycle === 'monthly' ? '/月' : '/年'}
                   </span>
                 </div>
@@ -535,20 +538,20 @@ export const PricingView: React.FC<PricingViewProps> = ({
                       : `专业月度版已生效：每月 ${billingConfig.proMonthlyMin.toLocaleString()} 分钟，立即生效且不清除已有充值余额`
                   );
                 }}
-                className="w-full h-11 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition-colors"
+                className="w-full h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-[13.5px] font-semibold text-white shadow-sm shadow-blue-600/20 transition-colors"
               >
                 {quota.planTier === 'pro' ? '续订 / 切换周期' : '开通专业版'}
               </button>
 
-              <ul className="space-y-3 text-[13px] text-slate-700 pt-1">
+              <ul className="space-y-2 text-[12.5px] text-slate-700 pt-0.5">
                 {[
                   `每月 ${billingConfig.proMonthlyMin.toLocaleString()} AI 服务分钟（${billingCycle === 'yearly' ? `全年 ${(billingConfig.proMonthlyMin * 12).toLocaleString()} 分钟按月发放` : '订阅周期刷新'}）`,
                   '与免费版共享全部已上线功能，不设权限锁',
                   '月度总额度不叠加免费额度，未用不结转',
                   '购买立即生效，不清除已有充值与奖励余额',
                 ].map((feat) => (
-                  <li key={feat} className="flex items-start gap-2.5">
-                    <Check className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                  <li key={feat} className="flex items-start gap-2">
+                    <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" />
                     <span className="leading-snug">{feat}</span>
                   </li>
                 ))}
@@ -557,22 +560,22 @@ export const PricingView: React.FC<PricingViewProps> = ({
           </section>
 
           {/* Card 3: 分钟充值 */}
-          <section className="group bg-white rounded-2xl border border-slate-200/75 p-7 sm:p-8 flex flex-col justify-between shadow-[0_12px_40px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_48px_rgba(15,23,42,0.09)] transition-shadow">
-            <div className="space-y-6">
+          <section className="group bg-white rounded-2xl border border-slate-200/75 p-5 sm:p-6 flex flex-col justify-between shadow-[0_12px_36px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_44px_rgba(15,23,42,0.09)] transition-shadow">
+            <div className="space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-[20px] font-bold text-[#0F172A] tracking-tight">分钟充值</h2>
-                  <p className="text-xs text-slate-500 mt-1.5">无需开通会员 · 按需购买</p>
+                  <h2 className="text-[18px] font-bold text-[#0F172A] tracking-tight">分钟充值</h2>
+                  <p className="text-xs text-slate-500 mt-1">无需开通会员 · 按需购买</p>
                 </div>
                 <GoldHexEmblem />
               </div>
 
-              <div className="pt-8 space-y-2 min-h-[104px]">
+              <div className="pt-7 space-y-1.5 min-h-[88px]">
                 <div className="flex items-baseline gap-1">
-                  <span className="text-[36px] font-bold text-[#0F172A] tracking-tight tabular-nums leading-none">
+                  <span className="text-[32px] font-bold text-[#0F172A] tracking-tight tabular-nums leading-none">
                     {formatPriceCny(minPackPrice)}
                   </span>
-                  <span className="text-sm text-slate-500">起/次</span>
+                  <span className="text-xs text-slate-500">起/次</span>
                 </div>
                 <div className="text-xs text-amber-700/90 tabular-nums">
                   大包低至 ¥{bestPackUnitPerHour.toFixed(2)} / 小时转写
@@ -582,20 +585,20 @@ export const PricingView: React.FC<PricingViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowTopupModal(true)}
-                className="w-full h-11 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-medium text-slate-800 transition-colors"
+                className="w-full h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[13.5px] font-medium text-slate-800 transition-colors"
               >
                 选择充值包
               </button>
 
-              <ul className="space-y-3 text-[13px] text-slate-700 pt-1">
+              <ul className="space-y-2 text-[12.5px] text-slate-700 pt-0.5">
                 {[
                   `${minPackMin.toLocaleString()} 至 ${maxPackMin.toLocaleString()} 分钟多档可选，所有用户直购`,
                   `到账起 ${billingConfig.topupValidityMonths} 个月有效，支持多次累计`,
                   '不受会员到期影响，最早到期额度优先扣减',
                   '失败不扣费，系统自动重试不重复扣费',
                 ].map((feat) => (
-                  <li key={feat} className="flex items-start gap-2.5">
-                    <Check className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                  <li key={feat} className="flex items-start gap-2">
+                    <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0 mt-0.5" />
                     <span className="leading-snug">{feat}</span>
                   </li>
                 ))}
@@ -605,8 +608,8 @@ export const PricingView: React.FC<PricingViewProps> = ({
         </div>
 
         {/* Bottom Compact Explanation Entries */}
-        <div className="pt-2 flex flex-col items-center gap-3">
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs">
+        <div className="pt-1 flex flex-col items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs">
             <button
               type="button"
               onClick={() => setInfoModal('minutes')}
@@ -625,7 +628,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
               <span>额度及有效期说明</span>
             </button>
           </div>
-          <p className="text-center text-xs text-slate-400">{billingConfig.note}</p>
+          <p className="text-center text-[11.5px] text-slate-400">{billingConfig.note}</p>
         </div>
       </div>
 
@@ -746,7 +749,6 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   <div className="space-y-1.5 text-[11px] text-slate-500 pt-1">
                     <p>· 扣减优先级：优先消耗最早到期的额度包，永久奖励额度最后使用</p>
                     <p>· 订阅专业版立即生效，不会清除您已有的充值包与邀请奖励余额</p>
-                    <p className="font-mono text-slate-400">配置版本 {billingConfig.version}</p>
                   </div>
                 </>
               )}

@@ -421,40 +421,53 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F9FC] flex flex-col lg:flex-row">
-      {/* Left Settings Sidebar */}
-      <aside className="w-full lg:w-[228px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200/80 px-3 py-5 lg:py-7">
-        <div className="px-3 mb-3 text-[11px] font-semibold tracking-wider text-slate-400 hidden lg:block">
-          账号与设置
+    <div className="h-full min-h-0 bg-[#F7F9FC] flex flex-col overflow-hidden">
+      {/* Fixed Horizontal Settings Sub-Navigation — Eliminates Double-Sidebar Crowding */}
+      <header className="shrink-0 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-5 sm:px-8 lg:px-10">
+        <div
+          className={`mx-auto w-full flex items-center justify-between gap-6 h-13 ${
+            subTab === 'plan' ? 'max-w-[1120px]' : 'max-w-[920px]'
+          }`}
+        >
+          <div className="flex items-center gap-6 min-w-0 h-full overflow-x-auto">
+            <span className="text-[13px] font-bold text-slate-900 whitespace-nowrap shrink-0 hidden sm:inline">
+              账号与设置
+            </span>
+            <span className="h-4 w-px bg-slate-200 shrink-0 hidden sm:inline" aria-hidden="true" />
+            <nav className="flex items-center gap-5 sm:gap-6 h-full shrink-0" aria-label="账号与设置导航">
+              {navItems.map((item) => {
+                const active = subTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSubTab(item.id)}
+                    className={`relative h-full inline-flex items-center gap-2 text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'text-[#2563EB] font-semibold'
+                        : 'text-slate-500 font-medium hover:text-slate-900'
+                    }`}
+                  >
+                    <span className={active ? 'text-[#2563EB]' : 'text-slate-400'}>
+                      {item.icon}
+                    </span>
+                    <span>{item.label}</span>
+                    {active && (
+                      <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#2563EB] rounded-full" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
         </div>
-        <nav className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0">
-          {navItems.map((item) => {
-            const active = subTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setSubTab(item.id)}
-                className={`shrink-0 lg:w-full px-3 py-2.5 rounded-xl text-[13px] font-medium flex items-center gap-2.5 transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#EEF4FF] text-[#2563EB] font-semibold'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <span className={active ? 'text-[#2563EB]' : 'text-slate-400'}>
-                  {item.icon}
-                </span>
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
+      </header>
 
-      {/* Main Content */}
+      {/* Independently Scrolling Content Viewport */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
       <main
-        className={`flex-1 px-5 sm:px-8 lg:px-10 py-8 lg:py-10 mx-auto w-full space-y-6 ${
-          subTab === 'plan' ? 'max-w-[1120px]' : 'max-w-[900px]'
+        className={`px-5 sm:px-8 lg:px-10 py-7 lg:py-8 mx-auto w-full space-y-6 ${
+          subTab === 'plan' ? 'max-w-[1120px]' : 'max-w-[920px]'
         }`}
       >
         {toast && (
@@ -1765,6 +1778,7 @@ export const AccountPlanView: React.FC<AccountPlanViewProps> = ({
           </>
         )}
       </main>
+      </div>
     </div>
   );
 };

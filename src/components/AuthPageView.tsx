@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { UI_LOCALE_OPTIONS, UiLocale } from '../i18n/translations';
@@ -24,43 +24,437 @@ const DIAL_CODES = [
   { code: '+44', label: '英国 +44' },
 ];
 
-// Seamless periodic harmonic wave paths across x=0..1200 (period 300/600)
-const WAVE_PRIMARY =
-  'M0,120 C75,68 225,68 300,120 C375,172 525,172 600,120 C675,68 825,68 900,120 C975,172 1125,172 1200,120';
-const WAVE_SECONDARY =
-  'M0,120 C50,86 100,86 150,120 C200,154 250,154 300,120 C350,86 400,86 450,120 C500,154 550,154 600,120 C650,86 700,86 750,120 C800,154 850,154 900,120 C950,86 1000,86 1050,120 C1100,154 1150,154 1200,120';
-const WAVE_WIDE =
-  'M0,120 C100,184 200,184 300,120 C400,56 500,56 600,120 C700,184 800,184 900,120 C1000,56 1100,56 1200,120';
-const WAVE_FINE =
-  'M0,120 C37.5,98 112.5,98 150,120 C187.5,142 262.5,142 300,120 C337.5,98 412.5,98 450,120 C487.5,142 562.5,142 600,120 C637.5,98 712.5,98 750,120 C787.5,142 862.5,142 900,120 C937.5,98 1012.5,98 1050,120 C1087.5,142 1162.5,142 1200,120';
-const WAVE_ECHO =
-  'M0,120 C75,156 225,156 300,120 C375,84 525,84 600,120 C675,156 825,156 900,120 C975,84 1125,84 1200,120';
+const AUTH_COPY: Record<
+  UiLocale,
+  {
+    dialogLabel: string;
+    titleLogin: string;
+    titleRegister: string;
+    titleForgot: string;
+    backToLogin: string;
+    tabAriaLabel: string;
+    tabPassword: string;
+    tabCode: string;
+    phoneLabel: string;
+    emailLabel: string;
+    switchToEmail: string;
+    switchToPhone: string;
+    dialCodeAria: string;
+    phonePlaceholder: string;
+    emailPlaceholder: string;
+    codeLabel: string;
+    codePlaceholder: string;
+    getCode: string;
+    passwordLabel: string;
+    setPasswordLabel: string;
+    newPasswordLabel: string;
+    passwordPlaceholder: string;
+    newPasswordHint: string;
+    newPasswordPlaceholder: string;
+    forgotLink: string;
+    showPasswordAria: string;
+    hidePasswordAria: string;
+    ruleMinLen: string;
+    ruleLetterNum: string;
+    agreePrefix: string;
+    termsLink: string;
+    agreeAnd: string;
+    privacyLink: string;
+    submitLogin: string;
+    submitRegister: string;
+    submitForgot: string;
+    submittingLogin: string;
+    submittingRegister: string;
+    submittingForgot: string;
+    noAccount: string;
+    registerNow: string;
+    hasAccount: string;
+    loginDirectly: string;
+    footerTagline: string;
+    footerRights: (year: number) => string;
+    errInvalidPhone: string;
+    errInvalidEmail: string;
+    errMissingPassword: string;
+    errInvalidCode: string;
+    errMissingCode: string;
+    errWeakPassword: string;
+    errWeakNewPassword: string;
+    errNeedAgree: string;
+    noticeCodeSent: (target: string) => string;
+    noticeLoginSuccess: string;
+    noticeRegisterSuccess: string;
+    noticeResetSuccess: string;
+    closeAria: string;
+    termsTitle: string;
+    privacyTitle: string;
+    termsBody: string[];
+    privacyBody: string[];
+    gotIt: string;
+  }
+> = {
+  zh: {
+    dialogLabel: '登录 VAMX',
+    titleLogin: '登录 VAMX',
+    titleRegister: '注册 VAMX',
+    titleForgot: '重设密码',
+    backToLogin: '返回登录',
+    tabAriaLabel: '登录方式',
+    tabPassword: '密码登录',
+    tabCode: '验证码登录',
+    phoneLabel: '手机号',
+    emailLabel: '邮箱',
+    switchToEmail: '邮箱登录',
+    switchToPhone: '手机号登录',
+    dialCodeAria: '国家或地区区号',
+    phonePlaceholder: '请输入手机号',
+    emailPlaceholder: '请输入邮箱地址',
+    codeLabel: '验证码',
+    codePlaceholder: '请输入 6 位验证码',
+    getCode: '获取验证码',
+    passwordLabel: '密码',
+    setPasswordLabel: '设置密码',
+    newPasswordLabel: '新密码',
+    passwordPlaceholder: '请输入密码',
+    newPasswordHint: '至少 8 位，含字母与数字',
+    newPasswordPlaceholder: '请输入新密码',
+    forgotLink: '忘记密码？',
+    showPasswordAria: '显示密码',
+    hidePasswordAria: '隐藏密码',
+    ruleMinLen: '至少 8 位',
+    ruleLetterNum: '含字母与数字',
+    agreePrefix: '同意',
+    termsLink: '《用户协议》',
+    agreeAnd: '与',
+    privacyLink: '《隐私条款》',
+    submitLogin: '登录',
+    submitRegister: '注册并继续',
+    submitForgot: '确认重置密码',
+    submittingLogin: '正在登录…',
+    submittingRegister: '正在创建…',
+    submittingForgot: '正在提交…',
+    noAccount: '还没有账号？',
+    registerNow: '立即注册',
+    hasAccount: '已有账号？',
+    loginDirectly: '直接登录',
+    footerTagline: '智能记录 · AI 内容处理 · 知识问答 · 多语言协作',
+    footerRights: (year) => `© ${year} VAMX. 保留所有权利`,
+    errInvalidPhone: '请输入有效的手机号',
+    errInvalidEmail: '请输入有效的邮箱地址',
+    errMissingPassword: '请输入登录密码',
+    errInvalidCode: '请输入正确的验证码',
+    errMissingCode: '请输入验证码',
+    errWeakPassword: '密码需至少 8 位，并同时包含字母和数字',
+    errWeakNewPassword: '新密码需至少 8 位，并同时包含字母和数字',
+    errNeedAgree: '请先阅读并勾选《用户协议》和《隐私条款》',
+    noticeCodeSent: (target) => `验证码已发送至 ${target}（演示环境可输入任意 6 位数字）`,
+    noticeLoginSuccess: '登录成功，正在进入工作台…',
+    noticeRegisterSuccess: '注册成功，正在为你创建工作空间…',
+    noticeResetSuccess: '密码已重置，请使用新密码登录。',
+    closeAria: '关闭',
+    termsTitle: '用户协议',
+    privacyTitle: '隐私条款',
+    termsBody: [
+      '欢迎使用 VAMX 多语会议与音视频智能工作台。使用本服务前，请仔细阅读并遵守本协议。',
+      '你需保证提交的音频、视频及链接内容拥有合法使用权限，不得用于违法违规或侵犯第三方权益的用途。',
+      'AI 生成的转写、翻译及纪要内容仅供辅助参考，重要决策前请结合原声核对确认。',
+    ],
+    privacyBody: [
+      'VAMX 重视你的数据安全与隐私保护，仅在提供转写、翻译、纪要和账户管理服务所必需的范围内处理你的信息。',
+      '未经你的明确授权，我们不会向无关第三方共享你的会议录音、转写文本或个人信息。',
+      '你可以随时在账户设置中管理、导出或申请删除已归档的记录。',
+    ],
+    gotIt: '我知道了',
+  },
+  en: {
+    dialogLabel: 'Sign in to VAMX',
+    titleLogin: 'Sign in to VAMX',
+    titleRegister: 'Create VAMX account',
+    titleForgot: 'Reset password',
+    backToLogin: 'Back to sign in',
+    tabAriaLabel: 'Sign-in method',
+    tabPassword: 'Password',
+    tabCode: 'Verification code',
+    phoneLabel: 'Phone number',
+    emailLabel: 'Email',
+    switchToEmail: 'Sign in with email',
+    switchToPhone: 'Sign in with phone',
+    dialCodeAria: 'Country calling code',
+    phonePlaceholder: 'Enter phone number',
+    emailPlaceholder: 'Enter email address',
+    codeLabel: 'Verification code',
+    codePlaceholder: 'Enter 6-digit code',
+    getCode: 'Send code',
+    passwordLabel: 'Password',
+    setPasswordLabel: 'Create password',
+    newPasswordLabel: 'New password',
+    passwordPlaceholder: 'Enter password',
+    newPasswordHint: '8+ chars with letters and numbers',
+    newPasswordPlaceholder: 'Enter new password',
+    forgotLink: 'Forgot password?',
+    showPasswordAria: 'Show password',
+    hidePasswordAria: 'Hide password',
+    ruleMinLen: 'At least 8 characters',
+    ruleLetterNum: 'Letters and numbers',
+    agreePrefix: 'I agree to the',
+    termsLink: 'Terms of Service',
+    agreeAnd: 'and',
+    privacyLink: 'Privacy Policy',
+    submitLogin: 'Sign in',
+    submitRegister: 'Create account',
+    submitForgot: 'Reset password',
+    submittingLogin: 'Signing in…',
+    submittingRegister: 'Creating…',
+    submittingForgot: 'Submitting…',
+    noAccount: "Don't have an account?",
+    registerNow: 'Sign up',
+    hasAccount: 'Already have an account?',
+    loginDirectly: 'Sign in',
+    footerTagline: 'Smart Recording · AI Processing · Knowledge Q&A · Multilingual Collaboration',
+    footerRights: (year) => `© ${year} VAMX. All rights reserved`,
+    errInvalidPhone: 'Please enter a valid phone number',
+    errInvalidEmail: 'Please enter a valid email address',
+    errMissingPassword: 'Please enter your password',
+    errInvalidCode: 'Please enter a valid verification code',
+    errMissingCode: 'Please enter the verification code',
+    errWeakPassword: 'Password must be at least 8 characters with letters and numbers',
+    errWeakNewPassword: 'New password must be at least 8 characters with letters and numbers',
+    errNeedAgree: 'Please read and accept the Terms of Service and Privacy Policy',
+    noticeCodeSent: (target) => `Code sent to ${target} (demo: enter any 6 digits)`,
+    noticeLoginSuccess: 'Signed in. Opening your workspace…',
+    noticeRegisterSuccess: 'Account created. Setting up your workspace…',
+    noticeResetSuccess: 'Password reset. Please sign in with your new password.',
+    closeAria: 'Close',
+    termsTitle: 'Terms of Service',
+    privacyTitle: 'Privacy Policy',
+    termsBody: [
+      'Welcome to VAMX, your multilingual meeting and audio-video AI workspace. Please read and follow these terms before using the service.',
+      'You represent that you have lawful rights to any audio, video, or links you submit, and will not use the service for unlawful purposes or infringe third-party rights.',
+      'AI-generated transcripts, translations, and summaries are for reference only. Please verify important decisions against the original audio.',
+    ],
+    privacyBody: [
+      'VAMX values your privacy and processes your data only as necessary to provide transcription, translation, summary, and account services.',
+      'Without your explicit authorization, we do not share your recordings, transcripts, or personal information with unrelated third parties.',
+      'You may manage, export, or request deletion of archived records at any time in your account settings.',
+    ],
+    gotIt: 'Got it',
+  },
+  vi: {
+    dialogLabel: 'Đăng nhập VAMX',
+    titleLogin: 'Đăng nhập VAMX',
+    titleRegister: 'Đăng ký VAMX',
+    titleForgot: 'Đặt lại mật khẩu',
+    backToLogin: 'Quay lại đăng nhập',
+    tabAriaLabel: 'Phương thức đăng nhập',
+    tabPassword: 'Mật khẩu',
+    tabCode: 'Mã xác thực',
+    phoneLabel: 'Số điện thoại',
+    emailLabel: 'Email',
+    switchToEmail: 'Đăng nhập bằng email',
+    switchToPhone: 'Đăng nhập bằng SĐT',
+    dialCodeAria: 'Mã vùng quốc gia',
+    phonePlaceholder: 'Nhập số điện thoại',
+    emailPlaceholder: 'Nhập địa chỉ email',
+    codeLabel: 'Mã xác thực',
+    codePlaceholder: 'Nhập mã 6 chữ số',
+    getCode: 'Gửi mã',
+    passwordLabel: 'Mật khẩu',
+    setPasswordLabel: 'Tạo mật khẩu',
+    newPasswordLabel: 'Mật khẩu mới',
+    passwordPlaceholder: 'Nhập mật khẩu',
+    newPasswordHint: 'Tối thiểu 8 ký tự, gồm chữ và số',
+    newPasswordPlaceholder: 'Nhập mật khẩu mới',
+    forgotLink: 'Quên mật khẩu?',
+    showPasswordAria: 'Hiện mật khẩu',
+    hidePasswordAria: 'Ẩn mật khẩu',
+    ruleMinLen: 'Ít nhất 8 ký tự',
+    ruleLetterNum: 'Gồm chữ và số',
+    agreePrefix: 'Tôi đồng ý với',
+    termsLink: 'Điều khoản dịch vụ',
+    agreeAnd: 'và',
+    privacyLink: 'Chính sách bảo mật',
+    submitLogin: 'Đăng nhập',
+    submitRegister: 'Đăng ký & tiếp tục',
+    submitForgot: 'Xác nhận đặt lại',
+    submittingLogin: 'Đang đăng nhập…',
+    submittingRegister: 'Đang tạo…',
+    submittingForgot: 'Đang gửi…',
+    noAccount: 'Chưa có tài khoản?',
+    registerNow: 'Đăng ký ngay',
+    hasAccount: 'Đã có tài khoản?',
+    loginDirectly: 'Đăng nhập',
+    footerTagline: 'Ghi âm thông minh · Xử lý AI · Hỏi đáp tri thức · Cộng tác đa ngôn ngữ',
+    footerRights: (year) => `© ${year} VAMX. Bảo lưu mọi quyền`,
+    errInvalidPhone: 'Vui lòng nhập số điện thoại hợp lệ',
+    errInvalidEmail: 'Vui lòng nhập địa chỉ email hợp lệ',
+    errMissingPassword: 'Vui lòng nhập mật khẩu',
+    errInvalidCode: 'Vui lòng nhập mã xác thực hợp lệ',
+    errMissingCode: 'Vui lòng nhập mã xác thực',
+    errWeakPassword: 'Mật khẩu cần tối thiểu 8 ký tự, gồm cả chữ và số',
+    errWeakNewPassword: 'Mật khẩu mới cần tối thiểu 8 ký tự, gồm cả chữ và số',
+    errNeedAgree: 'Vui lòng đọc và đồng ý với Điều khoản dịch vụ và Chính sách bảo mật',
+    noticeCodeSent: (target) => `Đã gửi mã tới ${target} (demo: nhập 6 số bất kỳ)`,
+    noticeLoginSuccess: 'Đăng nhập thành công. Đang vào không gian làm việc…',
+    noticeRegisterSuccess: 'Đăng ký thành công. Đang tạo không gian làm việc…',
+    noticeResetSuccess: 'Đã đặt lại mật khẩu. Vui lòng đăng nhập bằng mật khẩu mới.',
+    closeAria: 'Đóng',
+    termsTitle: 'Điều khoản dịch vụ',
+    privacyTitle: 'Chính sách bảo mật',
+    termsBody: [
+      'Chào mừng bạn đến với VAMX — không gian làm việc AI cho cuộc họp và âm thanh/video đa ngôn ngữ. Vui lòng đọc và tuân thủ các điều khoản trước khi sử dụng.',
+      'Bạn đảm bảo có quyền hợp pháp đối với nội dung âm thanh, video và liên kết tải lên, không sử dụng cho mục đích vi phạm pháp luật hoặc xâm phạm quyền bên thứ ba.',
+      'Nội dung phiên âm, dịch thuật và biên bản do AI tạo chỉ mang tính tham khảo; vui lòng đối chiếu âm thanh gốc trước các quyết định quan trọng.',
+    ],
+    privacyBody: [
+      'VAMX coi trọng an toàn dữ liệu và quyền riêng tư của bạn, chỉ xử lý thông tin trong phạm vi cần thiết để cung cấp dịch vụ phiên âm, dịch thuật, biên bản và tài khoản.',
+      'Khi chưa có sự đồng ý rõ ràng của bạn, chúng tôi không chia sẻ bản ghi, nội dung phiên âm hoặc thông tin cá nhân với bên thứ ba không liên quan.',
+      'Bạn có thể quản lý, xuất hoặc yêu cầu xóa các bản ghi đã lưu bất kỳ lúc nào trong cài đặt tài khoản.',
+    ],
+    gotIt: 'Đã hiểu',
+  },
+};
 
-const WaveLayer: React.FC<{
-  d: string;
-  stroke: string;
-  strokeWidth: number;
-  className: string;
-}> = ({ d, stroke, strokeWidth, className }) => (
-  <div className={`absolute inset-0 flex w-[200%] pointer-events-none ${className}`}>
-    <svg
-      viewBox="0 0 1200 240"
-      preserveAspectRatio="none"
-      className="w-1/2 h-full shrink-0"
+function buildWaveRibbonPath(
+  width: number,
+  height: number,
+  strandIndex: number,
+  totalStrands: number,
+  direction: 1 | -1
+): string {
+  const midY = height / 2;
+  const centerRatio = (strandIndex / Math.max(1, totalStrands - 1)) * 2 - 1; // -1..1
+  const steps = 120;
+  const points: string[] = [];
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps; // 0..1 across screen
+    const x = t * width;
+    // Envelope swells gracefully flanking the center card and tapers near edges
+    const leftLobe = Math.exp(-Math.pow((t - 0.24) / 0.13, 2));
+    const rightLobe = Math.exp(-Math.pow((t - 0.76) / 0.13, 2));
+    const centerDip = Math.exp(-Math.pow((t - 0.5) / 0.11, 2));
+    const envelope = Math.max(0.02, (leftLobe * 0.92 + rightLobe * 1.0) * (1 - centerDip * 0.65));
+
+    const freq = 2.6 + (strandIndex % 3) * 0.35;
+    const phase = strandIndex * 0.24 + (direction === 1 ? 0 : 1.1);
+    const wave =
+      Math.sin(t * Math.PI * 2 * freq + phase) * 0.68 +
+      Math.sin(t * Math.PI * 2 * (freq * 1.75) - phase * 0.8) * 0.32;
+
+    const spread = centerRatio * 34 * envelope;
+    const amp = (42 + (1 - Math.abs(centerRatio)) * 26) * envelope * direction;
+    const y = midY + spread + wave * amp;
+
+    points.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+
+  return points.join(' ');
+}
+
+const TRAVEL_WAVE_A =
+  'M0,170 C90,108 270,108 360,170 C450,232 630,232 720,170 C810,108 990,108 1080,170 C1170,232 1350,232 1440,170';
+const TRAVEL_WAVE_B =
+  'M0,170 C60,126 120,126 180,170 C240,214 300,214 360,170 C420,126 480,126 540,170 C600,214 660,214 720,170 C780,126 840,126 900,170 C960,214 1020,214 1080,170 C1140,126 1200,126 1260,170 C1320,214 1380,214 1440,170';
+
+const AcousticRibbonBackdrop: React.FC = () => {
+  const { primaryStrands, echoStrands } = useMemo(() => {
+    const width = 1440;
+    const height = 340;
+    const primary: { d: string; stroke: string; strokeWidth: number }[] = [];
+    const primaryCount = 14;
+    for (let i = 0; i < primaryCount; i++) {
+      const dist = Math.abs((i / (primaryCount - 1)) * 2 - 1);
+      const opacity = (0.075 + (1 - dist) * 0.165).toFixed(3);
+      primary.push({
+        d: buildWaveRibbonPath(width, height, i, primaryCount, 1),
+        stroke: `rgba(59, 130, 246, ${opacity})`,
+        strokeWidth: 0.95,
+      });
+    }
+    const echo: { d: string; stroke: string; strokeWidth: number }[] = [];
+    const echoCount = 10;
+    for (let i = 0; i < echoCount; i++) {
+      const dist = Math.abs((i / (echoCount - 1)) * 2 - 1);
+      const opacity = (0.055 + (1 - dist) * 0.115).toFixed(3);
+      echo.push({
+        d: buildWaveRibbonPath(width, height, i, echoCount, -1),
+        stroke: `rgba(100, 116, 139, ${opacity})`,
+        strokeWidth: 0.85,
+      });
+    }
+    return { primaryStrands: primary, echoStrands: echo };
+  }, []);
+
+  return (
+    <div
+      className="pointer-events-none select-none fixed inset-0 overflow-hidden z-0"
       aria-hidden="true"
     >
-      <path d={d} fill="none" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" />
-    </svg>
-    <svg
-      viewBox="0 0 1200 240"
-      preserveAspectRatio="none"
-      className="w-1/2 h-full shrink-0"
-      aria-hidden="true"
-    >
-      <path d={d} fill="none" stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" />
-    </svg>
-  </div>
-);
+      {/* Luminous airy base gradient */}
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_68%_54%_at_50%_46%,rgba(255,255,255,0.95)_0%,rgba(241,246,253,0.72)_58%,rgba(235,242,252,0.88)_100%)]" />
+      <div className="absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full bg-[#E8F1FE]/60 blur-3xl vamx-ribbon-glow" />
+      <div className="absolute -bottom-28 -right-20 w-[460px] h-[460px] rounded-full bg-[#E4EEFD]/60 blur-3xl vamx-ribbon-glow" />
+
+      {/* Layered dynamic acoustic wave ribbons across vertical center */}
+      <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[300px] sm:h-[360px] overflow-hidden [mask-image:linear-gradient(to_right,transparent_0%,black_10%,black_90%,transparent_100%)]">
+        {/* Counter-phase slate-blue echo ribbon */}
+        <svg
+          viewBox="0 0 1440 340"
+          preserveAspectRatio="none"
+          className="absolute inset-0 w-full h-full vamx-ribbon-echo"
+        >
+          {echoStrands.map((s, idx) => (
+            <path
+              key={idx}
+              d={s.d}
+              fill="none"
+              stroke={s.stroke}
+              strokeWidth={s.strokeWidth}
+              strokeLinecap="round"
+            />
+          ))}
+        </svg>
+
+        {/* Primary breathing cobalt-blue ribbon */}
+        <svg
+          viewBox="0 0 1440 340"
+          preserveAspectRatio="none"
+          className="absolute inset-0 w-full h-full vamx-ribbon-primary"
+        >
+          {primaryStrands.map((s, idx) => (
+            <path
+              key={idx}
+              d={s.d}
+              fill="none"
+              stroke={s.stroke}
+              strokeWidth={s.strokeWidth}
+              strokeLinecap="round"
+            />
+          ))}
+        </svg>
+
+        {/* Seamless traveling harmonic highlight wave A */}
+        <div className="absolute inset-0 flex w-[200%] vamx-wave-drift-mid">
+          <svg viewBox="0 0 1440 340" preserveAspectRatio="none" className="w-1/2 h-full shrink-0">
+            <path d={TRAVEL_WAVE_A} fill="none" stroke="rgba(37, 99, 235, 0.22)" strokeWidth={1.1} strokeLinecap="round" />
+          </svg>
+          <svg viewBox="0 0 1440 340" preserveAspectRatio="none" className="w-1/2 h-full shrink-0">
+            <path d={TRAVEL_WAVE_A} fill="none" stroke="rgba(37, 99, 235, 0.22)" strokeWidth={1.1} strokeLinecap="round" />
+          </svg>
+        </div>
+
+        {/* Seamless traveling harmonic highlight wave B */}
+        <div className="absolute inset-0 flex w-[200%] vamx-wave-drift-slow">
+          <svg viewBox="0 0 1440 340" preserveAspectRatio="none" className="w-1/2 h-full shrink-0">
+            <path d={TRAVEL_WAVE_B} fill="none" stroke="rgba(59, 130, 246, 0.14)" strokeWidth={0.95} strokeLinecap="round" />
+          </svg>
+          <svg viewBox="0 0 1440 340" preserveAspectRatio="none" className="w-1/2 h-full shrink-0">
+            <path d={TRAVEL_WAVE_B} fill="none" stroke="rgba(59, 130, 246, 0.14)" strokeWidth={0.95} strokeLinecap="round" />
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const AuthPageView: React.FC<AuthPageViewProps> = ({
   isOpen,
@@ -79,18 +473,26 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [agreed, setAgreed] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    identifier?: string;
+    code?: string;
+    password?: string;
+    agreed?: string;
+  }>({});
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(0);
   const [showLangMenu, setShowLangMenu] = useState(false);
   const [legalDoc, setLegalDoc] = useState<'terms' | 'privacy' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+  const pendingEmailFocusRef = useRef(false);
 
   useEffect(() => {
     if (isOpen) {
       setMode(initialMode);
-      setErrorMsg(null);
+      setAgreed(false);
+      setFieldErrors({});
       setNoticeMsg(null);
       setIsSubmitting(false);
     }
@@ -111,20 +513,63 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
         setShowLangMenu(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowLangMenu(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [showLangMenu]);
+
+  useEffect(() => {
+    if (!legalDoc) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLegalDoc(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [legalDoc]);
+
+  useEffect(() => {
+    if (identifierType === 'email' && pendingEmailFocusRef.current) {
+      pendingEmailFocusRef.current = false;
+      emailInputRef.current?.focus();
+    }
+  }, [identifierType]);
+
+  useEffect(() => {
+    if (!noticeMsg || isSubmitting) return;
+    const timer = window.setTimeout(() => setNoticeMsg(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [noticeMsg, isSubmitting]);
 
   if (!isOpen) return null;
 
+  const copy = AUTH_COPY[locale] || AUTH_COPY.zh;
   const activeIdentifier = identifierType === 'phone' ? phone.trim() : email.trim();
   const hasMinLen = password.length >= 8;
   const hasLetterAndNum = /[A-Za-z]/.test(password) && /\d/.test(password);
   const isPasswordStrong = hasMinLen && hasLetterAndNum;
 
   const resetMessages = () => {
-    setErrorMsg(null);
+    setFieldErrors({});
     setNoticeMsg(null);
+  };
+
+  const clearFieldError = (field: 'identifier' | 'code' | 'password' | 'agreed') => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
   };
 
   const switchMode = (next: AuthMode) => {
@@ -133,9 +578,6 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
     setCode('');
     setShowPassword(false);
     resetMessages();
-    if (next === 'register') {
-      setIdentifierType('email');
-    }
   };
 
   const handleToggleIdentifier = () => {
@@ -144,14 +586,28 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
     resetMessages();
   };
 
+  const handlePhoneInputChange = (raw: string) => {
+    // Seamlessly switch to email input (hiding international dial code) if user enters letters or '@'
+    if (/[A-Za-z@]/.test(raw)) {
+      pendingEmailFocusRef.current = true;
+      setIdentifierType('email');
+      setEmail(raw);
+      setPhone('');
+      clearFieldError('identifier');
+      return;
+    }
+    setPhone(raw.replace(/[^\d]/g, ''));
+    clearFieldError('identifier');
+  };
+
   const validateIdentifier = (): boolean => {
     if (identifierType === 'phone') {
       if (!/^\d{6,15}$/.test(phone.trim())) {
-        setErrorMsg('请输入有效的手机号');
+        setFieldErrors({ identifier: copy.errInvalidPhone });
         return false;
       }
     } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setErrorMsg('请输入有效的邮箱地址');
+      setFieldErrors({ identifier: copy.errInvalidEmail });
       return false;
     }
     return true;
@@ -162,9 +618,9 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
     if (!validateIdentifier()) return;
     setCountdown(60);
     setNoticeMsg(
-      identifierType === 'phone'
-        ? `验证码已发送至 ${dialCode} ${phone.trim()}（演示环境可输入任意 6 位数字）`
-        : `验证码已发送至 ${email.trim()}（演示环境可输入任意 6 位数字）`
+      copy.noticeCodeSent(
+        identifierType === 'phone' ? `${dialCode} ${phone.trim()}` : email.trim()
+      )
     );
   };
 
@@ -177,21 +633,21 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
     if (mode === 'login') {
       if (loginTab === 'password') {
         if (!password.trim()) {
-          setErrorMsg('请输入登录密码');
+          setFieldErrors({ password: copy.errMissingPassword });
           return;
         }
       } else if (!/^\d{4,8}$/.test(code.trim())) {
-        setErrorMsg('请输入正确的验证码');
+        setFieldErrors({ code: copy.errInvalidCode });
         return;
       }
       if (!agreed) {
-        setErrorMsg('请先阅读并勾选《用户协议》和《隐私条款》');
+        setFieldErrors({ agreed: copy.errNeedAgree });
         return;
       }
       const label =
         identifierType === 'phone' ? `${dialCode} ${phone.trim()}` : email.trim();
       setIsSubmitting(true);
-      setNoticeMsg('登录成功，正在进入工作台…');
+      setNoticeMsg(copy.noticeLoginSuccess);
       window.setTimeout(() => {
         setIsSubmitting(false);
         onAuthenticated?.(label);
@@ -202,21 +658,21 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
 
     if (mode === 'register') {
       if (!/^\d{4,8}$/.test(code.trim())) {
-        setErrorMsg('请输入验证码');
+        setFieldErrors({ code: copy.errMissingCode });
         return;
       }
       if (!isPasswordStrong) {
-        setErrorMsg('密码需至少 8 位，并同时包含字母和数字');
+        setFieldErrors({ password: copy.errWeakPassword });
         return;
       }
       if (!agreed) {
-        setErrorMsg('请先阅读并勾选《用户协议》和《隐私条款》');
+        setFieldErrors({ agreed: copy.errNeedAgree });
         return;
       }
       const label =
         identifierType === 'phone' ? `${dialCode} ${phone.trim()}` : email.trim();
       setIsSubmitting(true);
-      setNoticeMsg('注册成功，正在为你创建工作空间…');
+      setNoticeMsg(copy.noticeRegisterSuccess);
       window.setTimeout(() => {
         setIsSubmitting(false);
         onAuthenticated?.(label);
@@ -226,15 +682,15 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
     }
 
     if (!/^\d{4,8}$/.test(code.trim())) {
-      setErrorMsg('请输入验证码');
+      setFieldErrors({ code: copy.errMissingCode });
       return;
     }
     if (!isPasswordStrong) {
-      setErrorMsg('新密码需至少 8 位，并同时包含字母和数字');
+      setFieldErrors({ password: copy.errWeakNewPassword });
       return;
     }
     setIsSubmitting(true);
-    setNoticeMsg('密码已重置，请使用新密码登录。');
+    setNoticeMsg(copy.noticeResetSuccess);
     window.setTimeout(() => {
       setIsSubmitting(false);
       setMode('login');
@@ -247,40 +703,45 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
   const currentLocaleLabel =
     UI_LOCALE_OPTIONS.find((opt) => opt.code === locale)?.label || '简体中文';
 
-  // Light, soft-tinted, airy input style without rigid admin-panel boxes
-  const fieldFrameClass =
-    'h-12 w-full bg-[#F5F7FA] border border-transparent rounded-xl hover:bg-[#EFF2F7] focus-within:bg-white focus-within:border-[#2563EB]/45 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.07] transition-all';
+  const getFieldFrameClass = (hasError?: boolean) =>
+    hasError
+      ? 'h-11 w-full bg-white border border-rose-400 rounded-[10px] focus-within:border-rose-500 focus-within:ring-3 focus-within:ring-rose-500/10 transition-all'
+      : 'h-11 w-full bg-white border border-slate-200/90 rounded-[10px] hover:border-slate-300 focus-within:border-[#2563EB] focus-within:ring-3 focus-within:ring-[#2563EB]/10 transition-all';
 
-  const singleInputClass =
-    'h-12 w-full px-4 text-[14.5px] text-slate-900 placeholder:text-slate-400 bg-[#F5F7FA] border border-transparent rounded-xl hover:bg-[#EFF2F7] focus:bg-white focus:border-[#2563EB]/45 focus:outline-none focus:ring-4 focus:ring-[#2563EB]/[0.07] transition-all';
+  const renderFieldError = (msg?: string) =>
+    msg ? (
+      <p role="alert" className="text-[12px] text-rose-500 leading-snug pt-0.5">
+        {msg}
+      </p>
+    ) : null;
 
-  const renderIdentifierField = (switchLabel: string) => (
-    <div className="space-y-2">
+  const renderIdentifierField = () => (
+    <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <label
           htmlFor={identifierType === 'phone' ? 'auth-phone' : 'auth-email'}
-          className="text-[13px] font-medium text-slate-600"
+          className="text-[13px] font-medium text-[#0F172A]"
         >
-          {identifierType === 'phone' ? '手机号' : '邮箱'}
+          {identifierType === 'phone' ? copy.phoneLabel : copy.emailLabel}
         </label>
         <button
           type="button"
           onClick={handleToggleIdentifier}
-          className="text-[12.5px] text-[#2563EB] hover:text-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="text-[12.5px] text-[#2563EB] hover:text-[#1D4ED8] focus-visible:outline-none focus-visible:underline underline-offset-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          {switchLabel}
+          {identifierType === 'phone' ? copy.switchToEmail : copy.switchToPhone}
         </button>
       </div>
 
       {identifierType === 'phone' ? (
-        <div className={`${fieldFrameClass} flex items-center`}>
+        <div className={`${getFieldFrameClass(Boolean(fieldErrors.identifier))} flex items-center`}>
           <div className="relative flex items-center shrink-0 h-full">
             <select
               data-native-select="true"
               value={dialCode}
               onChange={(e) => setDialCode(e.target.value)}
-              aria-label="国家或地区区号"
-              className="h-full pl-4 pr-6 bg-transparent text-[14.5px] font-medium text-slate-700 tabular-nums appearance-none focus:outline-none cursor-pointer"
+              aria-label={copy.dialCodeAria}
+              className="h-full pl-3.5 pr-6 bg-transparent text-[13.5px] font-medium text-[#0F172A] tabular-nums appearance-none focus:outline-none cursor-pointer"
             >
               {DIAL_CODES.map((d) => (
                 <option key={d.code} value={d.code}>
@@ -289,47 +750,51 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
               ))}
             </select>
             <ChevronDown
-              className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-1.5"
+              className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2"
               aria-hidden="true"
             />
           </div>
+          <span className="h-4.5 w-px bg-slate-200 shrink-0" aria-hidden="true" />
           <input
             id="auth-phone"
-            type="tel"
-            inputMode="numeric"
+            type="text"
+            inputMode="tel"
             value={phone}
-            onChange={(e) => {
-              setPhone(e.target.value.replace(/[^\d]/g, ''));
-              if (errorMsg) setErrorMsg(null);
-            }}
-            placeholder="请输入手机号"
+            onChange={(e) => handlePhoneInputChange(e.target.value)}
+            placeholder={copy.phonePlaceholder}
             autoComplete="tel"
-            className="flex-1 min-w-0 h-full pl-2.5 pr-4 bg-transparent text-[14.5px] text-slate-900 placeholder:text-slate-400 tabular-nums focus:outline-none"
+            aria-invalid={Boolean(fieldErrors.identifier)}
+            className="flex-1 min-w-0 h-full px-3 bg-transparent text-[14px] text-[#0F172A] placeholder:text-slate-400 tabular-nums focus:outline-none"
           />
         </div>
       ) : (
-        <input
-          id="auth-email"
-          type="email"
-          value={email}
-          onChange={(e) => {
-            setEmail(e.target.value);
-            if (errorMsg) setErrorMsg(null);
-          }}
-          placeholder="name@company.com"
-          autoComplete="email"
-          className={singleInputClass}
-        />
+        <div className={`${getFieldFrameClass(Boolean(fieldErrors.identifier))} flex items-center`}>
+          <input
+            ref={emailInputRef}
+            id="auth-email"
+            type="email"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              clearFieldError('identifier');
+            }}
+            placeholder={copy.emailPlaceholder}
+            autoComplete="email"
+            aria-invalid={Boolean(fieldErrors.identifier)}
+            className="flex-1 min-w-0 h-full px-3.5 bg-transparent text-[14px] text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
+          />
+        </div>
       )}
+      {renderFieldError(fieldErrors.identifier)}
     </div>
   );
 
   const renderCodeField = () => (
-    <div className="space-y-2">
-      <label htmlFor="auth-code" className="block text-[13px] font-medium text-slate-600">
-        验证码
+    <div className="space-y-1.5">
+      <label htmlFor="auth-code" className="block text-[13px] font-medium text-[#0F172A]">
+        {copy.codeLabel}
       </label>
-      <div className={`${fieldFrameClass} flex items-center`}>
+      <div className={`${getFieldFrameClass(Boolean(fieldErrors.code))} flex items-center`}>
         <input
           id="auth-code"
           type="text"
@@ -338,26 +803,29 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
           value={code}
           onChange={(e) => {
             setCode(e.target.value.replace(/[^\d]/g, ''));
-            if (errorMsg) setErrorMsg(null);
+            clearFieldError('code');
           }}
-          placeholder="6 位数字"
-          className="flex-1 min-w-0 h-full px-4 bg-transparent text-[14.5px] text-slate-900 placeholder:text-slate-400 tabular-nums focus:outline-none"
+          placeholder={copy.codePlaceholder}
+          aria-invalid={Boolean(fieldErrors.code)}
+          className="flex-1 min-w-0 h-full px-3.5 bg-transparent text-[14px] text-[#0F172A] placeholder:text-slate-400 tabular-nums focus:outline-none"
         />
+        <span className="h-4.5 w-px bg-slate-200 shrink-0" aria-hidden="true" />
         <button
           type="button"
           onClick={handleSendCode}
           disabled={countdown > 0}
-          className={`h-full px-4 text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+          className={`h-full px-3.5 text-[13px] font-medium whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:underline underline-offset-2 transition-colors ${
             countdown > 0
               ? 'text-slate-400 cursor-not-allowed tabular-nums'
               : activeIdentifier
               ? 'text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer'
-              : 'text-slate-500 hover:text-slate-900 cursor-pointer'
+              : 'text-[#64748B] hover:text-[#0F172A] cursor-pointer'
           }`}
         >
-          {countdown > 0 ? `${countdown}s` : '获取验证码'}
+          {countdown > 0 ? `${countdown}s` : copy.getCode}
         </button>
       </div>
+      {renderFieldError(fieldErrors.code)}
     </div>
   );
 
@@ -367,52 +835,54 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
     showForgotLink: boolean,
     showRules: boolean
   ) => (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor="auth-password" className="text-[13px] font-medium text-slate-600">
+        <label htmlFor="auth-password" className="text-[13px] font-medium text-[#0F172A]">
           {label}
         </label>
         {showForgotLink && (
           <button
             type="button"
             onClick={() => switchMode('forgot')}
-            className="text-[12.5px] text-slate-400 hover:text-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="text-[12.5px] text-[#2563EB] hover:text-[#1D4ED8] focus-visible:outline-none focus-visible:underline underline-offset-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            忘记密码？
+            {copy.forgotLink}
           </button>
         )}
       </div>
-      <div className={`${fieldFrameClass} flex items-center`}>
+      <div className={`${getFieldFrameClass(Boolean(fieldErrors.password))} flex items-center`}>
         <input
           id="auth-password"
           type={showPassword ? 'text' : 'password'}
           value={password}
           onChange={(e) => {
             setPassword(e.target.value);
-            if (errorMsg) setErrorMsg(null);
+            clearFieldError('password');
           }}
           placeholder={placeholder}
           autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-          className="flex-1 min-w-0 h-full px-4 bg-transparent text-[14.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
+          aria-invalid={Boolean(fieldErrors.password)}
+          className="flex-1 min-w-0 h-full px-3.5 bg-transparent text-[14px] text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
         />
         <button
           type="button"
           onClick={() => setShowPassword((v) => !v)}
-          aria-label={showPassword ? '隐藏密码' : '显示密码'}
-          className="h-full px-3.5 flex items-center justify-center text-slate-400 hover:text-slate-600 transition-colors shrink-0 cursor-pointer"
+          aria-label={showPassword ? copy.hidePasswordAria : copy.showPasswordAria}
+          className="h-full px-3 flex items-center justify-center text-slate-400 hover:text-slate-600 focus-visible:outline-none focus-visible:text-[#0F172A] transition-colors shrink-0 cursor-pointer"
         >
           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
         </button>
       </div>
-      {showRules && (
-        <div className="flex items-center gap-4 pt-1 text-[12px]">
+      {renderFieldError(fieldErrors.password)}
+      {showRules && password.length > 0 && !fieldErrors.password && (
+        <div className="flex items-center gap-4 pt-0.5 text-[12px]">
           <span
             className={`inline-flex items-center gap-1 transition-colors ${
               hasMinLen ? 'text-emerald-600 font-medium' : 'text-slate-400'
             }`}
           >
             <Check className="w-3.5 h-3.5 shrink-0" />
-            至少 8 位
+            {copy.ruleMinLen}
           </span>
           <span
             className={`inline-flex items-center gap-1 transition-colors ${
@@ -420,7 +890,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
             }`}
           >
             <Check className="w-3.5 h-3.5 shrink-0" />
-            含字母与数字
+            {copy.ruleLetterNum}
           </span>
         </div>
       )}
@@ -429,360 +899,283 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 h-dvh w-full bg-white grid grid-cols-1 lg:grid-cols-[45%_55%] overflow-hidden"
+      className="fixed inset-0 z-50 h-dvh w-full bg-[#F7FAFE] flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="登录或注册 VAMX"
+      aria-label={copy.dialogLabel}
     >
-      {/* Left Light Brand Canvas (45%) — Only VAMX Logo, Flowing Acoustic Wave & One Tagline */}
-      <aside className="hidden lg:flex flex-col justify-between bg-[#F5F8FC] py-11 xl:py-14 overflow-hidden select-none">
-        {/* Official VAMX Logo — No Box or Container */}
-        <div className="px-11 xl:px-14 shrink-0">
-          <img
-            src="/assets/aistudio/image_2b016d2a.png"
-            alt="VAMX"
-            className="h-6 w-auto object-contain shrink-0"
-          />
-        </div>
+      <AcousticRibbonBackdrop />
 
-        {/* Sculptural Minimal Animated Harmonic Soundwave */}
+      {/* Top Floating Status Toast — Zero Layout Shift inside Card */}
+      {noticeMsg && (
         <div
-          className="relative w-full h-56 xl:h-64 my-auto overflow-hidden [mask-image:linear-gradient(to_right,transparent_0%,black_15%,black_85%,transparent_100%)]"
-          aria-hidden="true"
+          role="status"
+          className="fixed top-5 left-1/2 -translate-x-1/2 z-60 max-w-[90vw] px-4 py-2 rounded-full bg-white border border-emerald-200/80 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.12)] text-[13px] text-emerald-700 inline-flex items-center gap-2 vamx-pill-down"
         >
-          <div className="relative w-full h-full vamx-wave-breathe">
-            <WaveLayer
-              d={WAVE_ECHO}
-              stroke="rgba(100, 116, 139, 0.14)"
-              strokeWidth={1}
-              className="vamx-wave-drift-ultra"
-            />
-            <WaveLayer
-              d={WAVE_WIDE}
-              stroke="rgba(37, 99, 235, 0.16)"
-              strokeWidth={1.15}
-              className="vamx-wave-drift-slow"
-            />
-            <WaveLayer
-              d={WAVE_SECONDARY}
-              stroke="rgba(59, 130, 246, 0.28)"
-              strokeWidth={1.25}
-              className="vamx-wave-drift-fast"
-            />
-            <WaveLayer
-              d={WAVE_FINE}
-              stroke="rgba(37, 99, 235, 0.22)"
-              strokeWidth={1}
-              className="vamx-wave-drift-ultra"
-            />
-            <WaveLayer
-              d={WAVE_PRIMARY}
-              stroke="rgba(37, 99, 235, 0.72)"
-              strokeWidth={1.6}
-              className="vamx-wave-drift-mid"
-            />
-          </div>
+          <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+          <span className="truncate">{noticeMsg}</span>
         </div>
+      )}
 
-        {/* Single Calm Brand Tagline */}
-        <div className="px-11 xl:px-14 shrink-0">
-          <h2 className="text-[26px] xl:text-[30px] font-medium tracking-[-0.025em] leading-[1.35] text-slate-900">
-            让每一场对话，
-            <br />
-            清晰跨语言。
-          </h2>
-        </div>
-      </aside>
-
-      {/* Right Authentication Canvas (55%) — Airy Pure White, Generous Whitespace */}
-      <main className="flex flex-col h-dvh bg-white overflow-y-auto px-7 sm:px-12 lg:px-16 py-7">
-        {/* Whisper-Minimal Top Bar */}
-        <header className="flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex items-center gap-1.5 text-[13px] text-slate-400 hover:text-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+      {/* Top Bar — Language Switcher Only */}
+      <header className="relative z-30 flex items-center justify-end px-5 sm:px-9 py-4 sm:py-5 shrink-0">
+        <div className="relative shrink-0" ref={langMenuRef}>
+          <button
+            type="button"
+            onClick={() => setShowLangMenu((v) => !v)}
+            className="min-h-[36px] px-2.5 rounded-lg text-[13.5px] text-[#475569] hover:text-[#0F172A] hover:bg-white/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/25 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-expanded={showLangMenu}
+            aria-haspopup="listbox"
+          >
+            <span>{currentLocaleLabel}</span>
+            <Globe className="w-3.5 h-3.5 text-slate-500" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+          </button>
+          {showLangMenu && (
+            <div
+              role="listbox"
+              className="absolute right-0 top-10 w-36 rounded-xl bg-white border border-slate-200/80 shadow-[0_12px_28px_-12px_rgba(15,23,42,0.12)] py-1.5 z-30 text-[13px]"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>返回</span>
-            </button>
+              {UI_LOCALE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  role="option"
+                  aria-selected={locale === opt.code}
+                  onClick={() => {
+                    setLocale(opt.code as UiLocale);
+                    resetMessages();
+                    setShowLangMenu(false);
+                  }}
+                  className={`w-full px-3.5 py-2 text-left flex items-center justify-between hover:bg-slate-50 transition-colors cursor-pointer ${
+                    locale === opt.code
+                      ? 'text-[#2563EB] font-medium'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {locale === opt.code && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Vertically Centered Compact Auth Card */}
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-4">
+        <div className="w-full max-w-[420px] rounded-[20px] bg-white border border-slate-200/75 shadow-[0_10px_28px_-16px_rgba(15,23,42,0.08),0_1px_3px_rgba(15,23,42,0.03)] px-7 sm:px-9 py-8 vamx-auth-enter">
+          {/* Standalone Official VAMX Blue Icon (40x40px) + Title */}
+          <div className="flex flex-col items-center text-center mb-6">
             <img
-              src="/assets/aistudio/image_2b016d2a.png"
+              src="/assets/aistudio/vamx_icon_blue.png"
               alt="VAMX"
-              className="lg:hidden h-5 w-auto object-contain shrink-0 select-none ml-2"
+              className="w-10 h-10 object-contain select-none mb-4"
             />
-          </div>
 
-          <div className="relative shrink-0" ref={langMenuRef}>
-            <button
-              type="button"
-              onClick={() => setShowLangMenu((v) => !v)}
-              className="h-8 px-2 rounded-lg text-[12.5px] text-slate-500 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              aria-expanded={showLangMenu}
-              aria-haspopup="listbox"
-            >
-              <Globe className="w-3.5 h-3.5 text-slate-400" />
-              <span>{currentLocaleLabel}</span>
-            </button>
-            {showLangMenu && (
-              <div
-                role="listbox"
-                className="absolute right-0 top-9 w-36 rounded-xl bg-white border border-slate-100 shadow-[0_12px_32px_-12px_rgba(15,23,42,0.12)] py-1.5 z-20 text-[13px]"
-              >
-                {UI_LOCALE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.code}
-                    type="button"
-                    role="option"
-                    aria-selected={locale === opt.code}
-                    onClick={() => {
-                      setLocale(opt.code as UiLocale);
-                      setShowLangMenu(false);
-                    }}
-                    className={`w-full px-3.5 py-1.5 text-left flex items-center justify-between hover:bg-slate-50 transition-colors cursor-pointer ${
-                      locale === opt.code
-                        ? 'text-[#2563EB] font-medium'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    {locale === opt.code && <Check className="w-3.5 h-3.5 shrink-0" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </header>
-
-        {/* Calm Centered Form with Generous Breathing Room */}
-        <div className="flex-1 flex items-center justify-center py-10">
-          <div className="w-full max-w-[392px] space-y-8 vamx-auth-enter">
-            {/* Concise Heading */}
             {mode === 'forgot' ? (
-              <div className="space-y-3">
+              <div className="w-full space-y-2">
                 <button
                   type="button"
                   onClick={() => switchMode('login')}
-                  className="inline-flex items-center gap-1 text-[12.5px] text-slate-400 hover:text-slate-800 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12.5px] text-slate-400 hover:text-[#0F172A] focus-visible:outline-none focus-visible:text-[#0F172A] transition-colors cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>返回登录</span>
+                  <span>{copy.backToLogin}</span>
                 </button>
-                <h1 className="text-[28px] sm:text-[30px] font-semibold tracking-[-0.03em] text-slate-900 leading-tight">
-                  重设密码
+                <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0F172A] leading-tight">
+                  {copy.titleForgot}
                 </h1>
               </div>
             ) : (
-              <div className="space-y-2">
-                <h1 className="text-[28px] sm:text-[30px] font-semibold tracking-[-0.03em] text-slate-900 leading-tight">
-                  {mode === 'login' ? '欢迎回来' : '创建账号'}
-                </h1>
-                <p className="text-[14px] text-slate-400">
-                  {mode === 'login' ? '登录你的 VAMX 账号' : '开启你的 VAMX 工作空间'}
-                </p>
-              </div>
+              <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0F172A] leading-tight">
+                {mode === 'login' ? copy.titleLogin : copy.titleRegister}
+              </h1>
             )}
+          </div>
 
-            {/* Borderless Minimal Text Tabs (No Heavy Divider Line) */}
-            {mode === 'login' && (
-              <div
-                className="flex items-center gap-6"
-                role="tablist"
-                aria-label="登录方式"
+          {/* Balanced Underline Tabs */}
+          {mode === 'login' && (
+            <div
+              className="grid grid-cols-2 border-b border-slate-200/80 mb-5"
+              role="tablist"
+              aria-label={copy.tabAriaLabel}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={loginTab === 'password'}
+                onClick={() => {
+                  setLoginTab('password');
+                  resetMessages();
+                }}
+                className={`relative pb-2.5 text-[14px] font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none ${
+                  loginTab === 'password'
+                    ? 'text-[#0F172A]'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
+                }`}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={loginTab === 'password'}
-                  onClick={() => {
-                    setLoginTab('password');
-                    resetMessages();
-                  }}
-                  className={`relative pb-2 text-[14px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    loginTab === 'password'
-                      ? 'text-slate-900'
-                      : 'text-slate-400 hover:text-slate-700'
-                  }`}
-                >
-                  密码登录
-                  {loginTab === 'password' && (
-                    <span className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full bg-[#2563EB]" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={loginTab === 'code'}
-                  onClick={() => {
-                    setLoginTab('code');
-                    resetMessages();
-                  }}
-                  className={`relative pb-2 text-[14px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    loginTab === 'code'
-                      ? 'text-slate-900'
-                      : 'text-slate-400 hover:text-slate-700'
-                  }`}
-                >
-                  验证码登录
-                  {loginTab === 'code' && (
-                    <span className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full bg-[#2563EB]" />
-                  )}
-                </button>
-              </div>
+                {copy.tabPassword}
+                {loginTab === 'password' && (
+                  <span className="absolute left-0 right-0 -bottom-px h-[2px] bg-[#2563EB] rounded-full" />
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={loginTab === 'code'}
+                onClick={() => {
+                  setLoginTab('code');
+                  resetMessages();
+                }}
+                className={`relative pb-2.5 text-[14px] font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none ${
+                  loginTab === 'code'
+                    ? 'text-[#0F172A]'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                {copy.tabCode}
+                {loginTab === 'code' && (
+                  <span className="absolute left-0 right-0 -bottom-px h-[2px] bg-[#2563EB] rounded-full" />
+                )}
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {renderIdentifierField()}
+
+            {mode === 'login' &&
+              loginTab === 'password' &&
+              renderPasswordField(copy.passwordLabel, copy.passwordPlaceholder, true, false)}
+
+            {mode === 'login' && loginTab === 'code' && renderCodeField()}
+
+            {mode === 'register' && (
+              <>
+                {renderCodeField()}
+                {renderPasswordField(copy.setPasswordLabel, copy.newPasswordHint, false, true)}
+              </>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {renderIdentifierField(
-                mode === 'register'
-                  ? identifierType === 'phone'
-                    ? '改用邮箱'
-                    : '改用手机号'
-                  : identifierType === 'phone'
-                  ? '改用邮箱'
-                  : '改用手机号'
-              )}
+            {mode === 'forgot' && (
+              <>
+                {renderCodeField()}
+                {renderPasswordField(copy.newPasswordLabel, copy.newPasswordPlaceholder, false, true)}
+              </>
+            )}
 
-              {mode === 'login' &&
-                loginTab === 'password' &&
-                renderPasswordField('密码', '请输入密码', true, false)}
-
-              {mode === 'login' && loginTab === 'code' && renderCodeField()}
-
-              {mode === 'register' && (
-                <>
-                  {renderCodeField()}
-                  {renderPasswordField('设置密码', '至少 8 位，含字母与数字', false, true)}
-                </>
-              )}
-
-              {mode === 'forgot' && (
-                <>
-                  {renderCodeField()}
-                  {renderPasswordField('新密码', '请输入新密码', false, true)}
-                </>
-              )}
-
-              {mode !== 'forgot' && (
-                <label className="flex items-start gap-2.5 text-[12.5px] text-slate-400 leading-relaxed cursor-pointer pt-1 select-none">
+            {mode !== 'forgot' && (
+              <div className="space-y-1 pt-0.5">
+                <label className="flex items-start gap-2 text-[12.5px] text-[#64748B] cursor-pointer select-none leading-snug">
                   <input
                     type="checkbox"
                     checked={agreed}
                     onChange={(e) => {
                       setAgreed(e.target.checked);
-                      if (errorMsg) setErrorMsg(null);
+                      clearFieldError('agreed');
                     }}
-                    className="mt-0.5 w-3.5 h-3.5 rounded-[4px] border border-slate-300 accent-[#2563EB] cursor-pointer shrink-0"
+                    className={`mt-0.5 w-3.5 h-3.5 rounded-[4px] border accent-[#2563EB] cursor-pointer shrink-0 ${
+                      fieldErrors.agreed ? 'border-rose-400' : 'border-slate-300'
+                    }`}
                   />
                   <span>
-                    同意
+                    {copy.agreePrefix}{' '}
                     <button
                       type="button"
                       onClick={(e) => {
                         e.preventDefault();
                         setLegalDoc('terms');
                       }}
-                      className="text-slate-600 hover:text-[#2563EB] hover:underline underline-offset-2 mx-1 transition-colors cursor-pointer"
+                      className="text-[#2563EB] hover:text-[#1D4ED8] hover:underline underline-offset-2 transition-colors cursor-pointer"
                     >
-                      用户协议
-                    </button>
-                    与
+                      {copy.termsLink}
+                    </button>{' '}
+                    {copy.agreeAnd}{' '}
                     <button
                       type="button"
                       onClick={(e) => {
                         e.preventDefault();
                         setLegalDoc('privacy');
                       }}
-                      className="text-slate-600 hover:text-[#2563EB] hover:underline underline-offset-2 ml-1 transition-colors cursor-pointer"
+                      className="text-[#2563EB] hover:text-[#1D4ED8] hover:underline underline-offset-2 transition-colors cursor-pointer"
                     >
-                      隐私条款
+                      {copy.privacyLink}
                     </button>
                   </span>
                 </label>
-              )}
-
-              {errorMsg && (
-                <div
-                  role="alert"
-                  className="px-4 py-2.5 rounded-xl bg-rose-50/80 text-[13px] text-rose-600"
-                >
-                  {errorMsg}
-                </div>
-              )}
-
-              {noticeMsg && (
-                <div
-                  role="status"
-                  className="px-4 py-2.5 rounded-xl bg-emerald-50/80 text-[13px] text-emerald-700"
-                >
-                  {noticeMsg}
-                </div>
-              )}
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full h-12 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] disabled:bg-[#2563EB]/80 disabled:cursor-not-allowed text-white text-[14.5px] font-medium transition-all cursor-pointer inline-flex items-center justify-center gap-2"
-                >
-                  {isSubmitting && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
-                  <span>
-                    {isSubmitting
-                      ? mode === 'login'
-                        ? '正在登录…'
-                        : mode === 'register'
-                        ? '正在创建…'
-                        : '正在提交…'
-                      : mode === 'login'
-                      ? '登录'
-                      : mode === 'register'
-                      ? '注册并继续'
-                      : '确认重置密码'}
-                  </span>
-                </button>
-              </div>
-            </form>
-
-            {/* Open Footer Switch (No Divider Line) */}
-            {mode !== 'forgot' && (
-              <div className="text-center text-[13px] text-slate-400">
-                {mode === 'login' ? (
-                  <>
-                    还没有账号？
-                    <button
-                      type="button"
-                      onClick={() => switchMode('register')}
-                      className="ml-1.5 font-medium text-[#2563EB] hover:text-[#1D4ED8] transition-colors cursor-pointer"
-                    >
-                      立即注册
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    已有账号？
-                    <button
-                      type="button"
-                      onClick={() => switchMode('login')}
-                      className="ml-1.5 font-medium text-[#2563EB] hover:text-[#1D4ED8] transition-colors cursor-pointer"
-                    >
-                      直接登录
-                    </button>
-                  </>
-                )}
+                {renderFieldError(fieldErrors.agreed)}
               </div>
             )}
-          </div>
-        </div>
 
-        <footer className="text-center lg:text-right text-[11.5px] text-slate-300 shrink-0">
-          © {new Date().getFullYear()} VAMX
-        </footer>
+            <div className="pt-1">
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full h-11 rounded-[10px] bg-[#2563EB] hover:bg-[#1D4ED8] active:scale-[0.99] disabled:bg-[#2563EB]/80 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2563EB]/20 text-white text-[14.5px] font-medium transition-all cursor-pointer inline-flex items-center justify-center gap-2"
+              >
+                {isSubmitting && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
+                <span>
+                  {isSubmitting
+                    ? mode === 'login'
+                      ? copy.submittingLogin
+                      : mode === 'register'
+                      ? copy.submittingRegister
+                      : copy.submittingForgot
+                    : mode === 'login'
+                    ? copy.submitLogin
+                    : mode === 'register'
+                    ? copy.submitRegister
+                    : copy.submitForgot}
+                </span>
+              </button>
+            </div>
+          </form>
+
+          {mode !== 'forgot' && (
+            <div className="mt-5 text-center text-[13px] text-[#64748B]">
+              {mode === 'login' ? (
+                <>
+                  {copy.noAccount}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('register')}
+                    className="ml-1 font-medium text-[#2563EB] hover:text-[#1D4ED8] hover:underline underline-offset-2 focus-visible:outline-none transition-colors cursor-pointer"
+                  >
+                    {copy.registerNow}
+                  </button>
+                </>
+              ) : (
+                <>
+                  {copy.hasAccount}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className="ml-1 font-medium text-[#2563EB] hover:text-[#1D4ED8] hover:underline underline-offset-2 focus-visible:outline-none transition-colors cursor-pointer"
+                  >
+                    {copy.loginDirectly}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </main>
 
-      {/* Inline Legal Document Modal */}
+      {/* Bottom Brand Footer */}
+      <footer className="relative z-10 text-center px-4 py-5 space-y-1.5 shrink-0 select-none">
+        <p className="text-[12.5px] text-[#64748B] tracking-[0.01em]">
+          {copy.footerTagline}
+        </p>
+        <p className="text-[12px] text-[#94A3B8]">
+          {copy.footerRights(new Date().getFullYear())}
+        </p>
+      </footer>
+
+      {/* Legal Document Modal */}
       {legalDoc && (
         <div
-          className="fixed inset-0 z-60 bg-slate-950/35 flex items-center justify-center p-4"
+          className="fixed inset-0 z-60 bg-slate-950/30 flex items-center justify-center p-4"
           onClick={() => setLegalDoc(null)}
         >
           <div
@@ -790,32 +1183,22 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-6 py-4 flex items-center justify-between">
-              <h3 className="text-[15px] font-semibold text-slate-900">
-                {legalDoc === 'terms' ? '用户协议' : '隐私条款'}
+              <h3 className="text-[15px] font-semibold text-[#0F172A]">
+                {legalDoc === 'terms' ? copy.termsTitle : copy.privacyTitle}
               </h3>
               <button
                 type="button"
                 onClick={() => setLegalDoc(null)}
-                className="w-8 h-8 rounded-lg hover:bg-slate-50 text-slate-400 hover:text-slate-700 flex items-center justify-center transition-colors cursor-pointer"
-                aria-label="关闭"
+                className="w-8 h-8 rounded-lg hover:bg-[#F4F6FA] text-slate-400 hover:text-[#0F172A] flex items-center justify-center transition-colors cursor-pointer"
+                aria-label={copy.closeAria}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="px-6 pb-5 text-[13.5px] text-slate-500 leading-relaxed space-y-3 max-h-72 overflow-y-auto">
-              {legalDoc === 'terms' ? (
-                <>
-                  <p>欢迎使用 VAMX 多语会议与音视频智能工作台。使用本服务前，请仔细阅读并遵守本协议。</p>
-                  <p>你需保证提交的音频、视频及链接内容拥有合法使用权限，不得用于违法违规或侵犯第三方权益的用途。</p>
-                  <p>AI 生成的转写、翻译及纪要内容仅供辅助参考，重要决策前请结合原声核对确认。</p>
-                </>
-              ) : (
-                <>
-                  <p>VAMX 重视你的数据安全与隐私保护，仅在提供转写、翻译、纪要和账户管理服务所必需的范围内处理你的信息。</p>
-                  <p>未经你的明确授权，我们不会向无关第三方共享你的会议录音、转写文本或个人信息。</p>
-                  <p>你可以随时在账户设置中管理、导出或申请删除已归档的记录。</p>
-                </>
-              )}
+            <div className="px-6 pb-5 text-[13.5px] text-[#64748B] leading-relaxed space-y-3 max-h-72 overflow-y-auto">
+              {(legalDoc === 'terms' ? copy.termsBody : copy.privacyBody).map((para, idx) => (
+                <p key={idx}>{para}</p>
+              ))}
             </div>
             <div className="px-6 pb-5 flex justify-end">
               <button
@@ -823,7 +1206,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
                 onClick={() => setLegalDoc(null)}
                 className="h-9 px-5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[13px] font-medium transition-colors cursor-pointer"
               >
-                我知道了
+                {copy.gotIt}
               </button>
             </div>
           </div>
